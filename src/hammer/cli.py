@@ -1,12 +1,15 @@
 """Command-line entry point."""
 
 import argparse
+import json
 import platform
+import re
 import sys
+import threading
 import time
 from pathlib import Path
 
-from . import __version__, engine, launch, providers, skills, store, view
+from . import VERSION_LINE, __version__, engine, launch, providers, skills, store, view
 from .compat import MINIMUM_PYTHON, python_problem
 from .plans import format_plan, load_plan
 
@@ -64,16 +67,65 @@ def _port(value):
 
 
 FIRST_RUN = """\
-a first run:
+the short way, from the directory the agents should work in:
+  hammer                         open hammer in your browser: choose or start a campaign there, and the page says what to do next
+  hammer ask "what to do"        give the agent work, run its turn and print the reply, all in this terminal
+  hammer show                    print the latest turn again: its input, how it ended and the reply
+  hammer status                  what each agent is doing, and whether an engine is running
+  hammer retry, release, stop    steer an agent whose turn did not complete, or end one that is running
+
+These use the campaign of the directory you are in and its only agent. With several, add --campaign NAME and name the agent.
+
+the same, command by command:
   hammer doctor                                  check Python, the AI tools and the skills
-  hammer config init                             write config.toml; set the tool and model of each role in it
+  hammer config set defaults.provider TOOL       choose the AI tool, by the short name doctor shows for it
+  hammer config set models.TOOL MODEL            choose the model that tool is asked for
   hammer campaign new NAME --workspace DIR       create a campaign for a directory
   hammer agent add NAME AGENT --role coordinator add an agent with a role
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
+  hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
 
+the words used here:
+  campaign  a project: one directory, its workspace, with the agents that work on it
+  agent     a named worker in a campaign; everything it does is done in turns
+  role      what an agent is for; today a role decides only which tool and model its turns ask for
+  turn      one run of the AI tool: the agent is given its queued input, works, replies, and hammer records it
+  session   the tool's own memory of the conversation; an agent's turns continue one session until hammer
+            starts a fresh one from the agent's records
+  engine    the running "hammer run"; turns start only while one is running
+  blocked   an agent whose last turn did not complete; it waits for you to retry or release it
+  ledger    an agent's notes of decisions and reasons, given to each fresh session
+
+for scripts and for agents that drive hammer:
+  Every command works without a terminal and asks nothing there. Name the campaign and the agent in full:
+  hammer agent send NAME AGENT --file PATH, hammer run NAME, hammer agent show NAME AGENT --json.
+  --json on status and show prints what the page itself reads, blocked agents and their reasons included.
+  Exit status 0 means the command did what it says; 1 means it was refused, with the reason on standard
+  error; 2 means the command line was not understood. hammer run and hammer ask also end with 1 when a turn
+  did not complete and its agent is blocked. status and show end with 0 whatever they show.
+  hammer ask prints only the reply on standard output, and its progress and questions' answers on standard error.
+  Several inputs queued for one agent are given to it together, in one turn.
+  HAMMER_HOME names the folder for configuration and records when it should not be beside the program.
+
+Everything hammer keeps is plain text in one folder beside the program; hammer doctor says where.
 Every command explains itself: hammer COMMAND --help, and hammer COMMAND ACTION --help.
 """
+
+
+def _add_show_options(parser):
+    parser.add_argument("--list", action="store_true", help="List every turn with how it ended, and the input that is queued, instead of printing one turn.")
+    parser.add_argument("--ledger", action="store_true", help="Print the agent's ledger, its notes of decisions and reasons, instead of a turn.")
+    parser.add_argument("--json", action="store_true", help="Print JSON, as the page reads it: one turn in full, or with --list the turns, queued input and ledger.")
+
+
+def _add_campaign_option(parser):
+    parser.add_argument("--campaign", "-c", metavar="NAME", help="The campaign (default: the one for the directory you are in).")
+
+
+def _add_agent_argument(parser):
+    parser.add_argument("agent", nargs="?", help="The agent (default: the campaign's only agent).")
+    _add_campaign_option(parser)
 
 
 def _add(group, name, text):
@@ -88,15 +140,57 @@ def _parser():
         epilog=FIRST_RUN,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", action="version", version=f"hammer {__version__}")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--version", action="version", version=VERSION_LINE)
+    commands = parser.add_subparsers(dest="command")
+    # Named without an action, a group shows its own help.
+    parser.groups = {}
 
+    start = _add(
+        commands,
+        "start",
+        "Open hammer in your browser: choose a campaign or start one in any directory there, and its turns run from here. hammer with no command does the same in a terminal.",
+    )
+    _add_view_options(start)
+    ask = _add(commands, "ask", "Give an agent input, run its turn and print the reply. In a terminal, a first use asks for what is missing.")
+    ask.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
+    ask.add_argument("--file", help="Read the input from this UTF-8 file.")
+    ask.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
+    _add_campaign_option(ask)
+    send = _add(commands, "send", "Queue input for an agent's next turn without running it. Short for agent send.")
+    send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
+    send.add_argument("--file", help="Read the input from this UTF-8 file.")
+    send.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
+    _add_campaign_option(send)
+    show = _add(commands, "show", "Print one of an agent's turns: its input, how it ended and the reply. Short for agent show.")
+    _add_agent_argument(show)
+    show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
+    show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn.")
+    _add_show_options(show)
+    withdraw = _add(commands, "withdraw", "Take queued input back before a turn is given it. Short for agent withdraw.")
+    _add_agent_argument(withdraw)
+    withdraw.add_argument("--input", type=_positive_count, metavar="N", help="The number of the queued input to take back (default: the one queued last).")
+    stop = _add(commands, "stop", "End an agent's running turn. Short for agent stop.")
+    _add_agent_argument(stop)
+    stop.add_argument("--turn", type=_positive_count, metavar="N", help="Stop only if this is the turn that is running.")
+    retry = _add(commands, "retry", "Give a blocked agent its unfinished input again in a new turn. Short for agent retry.")
+    _add_agent_argument(retry)
+    retry.add_argument("--new-session", action="store_true", help="Start a fresh session instead of continuing the recorded one.")
+    retry.add_argument("--turn", type=_positive_count, metavar="N", help="Retry only if this is the turn the agent is blocked on.")
+    release = _add(commands, "release", "Clear a blocked agent without giving it its unfinished input again. Short for agent release.")
+    _add_agent_argument(release)
+    release.add_argument("--turn", type=_positive_count, metavar="N", help="Release only if this is the turn the agent is blocked on.")
+    _add_agent_argument(_add(commands, "renew", "Start the agent's next turn in a fresh session built from its records. Short for agent renew."))
+    note = _add(commands, "note", "Record a decision and its reason in an agent's ledger. Short for agent note.")
+    note.add_argument("text", nargs="?", help="The note. Use --file for anything longer than a line.")
+    note.add_argument("--file", help="Read the note from this UTF-8 file.")
+    note.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
+    _add_campaign_option(note)
     _add(commands, "doctor", "Check this machine: Python, AI tools and installed skills.")
     listing = _add(commands, "providers", "List supported and installed AI tools.")
     listing.add_argument("--probe", action="store_true", help="Run each installed tool to read its version and capabilities.")
 
-    skill = _add(commands, "skills", "List, install, verify or remove the bundled skills.")
-    actions = skill.add_subparsers(dest="action", required=True)
+    skill = parser.groups["skills"] = _add(commands, "skills", "List, install, verify or remove the bundled skills.")
+    actions = skill.add_subparsers(dest="action")
     _add(actions, "list", "List the skills carried in this copy of hammer.")
     install = _add(actions, "install", "Copy bundled skills into a skill directory.")
     install.add_argument("names", nargs="*", help="Skills to install (default: all).")
@@ -109,9 +203,9 @@ def _parser():
     uninstall.add_argument("--force", action="store_true", help="Remove a skill that was changed after installation.")
     _add_destination(uninstall)
 
-    config = _add(commands, "config", "Create, show or change the configuration: the tool and model of each role.")
-    actions = config.add_subparsers(dest="action", required=True)
-    _add(actions, "init", "Write a new config.toml in the hammer home for you to fill in.")
+    config = parser.groups["config"] = _add(commands, "config", "Create, show or change the configuration: the tool and model of each role.")
+    actions = config.add_subparsers(dest="action")
+    _add(actions, "init", "Write a new config.toml in the hammer home, with every setting explained, for you to fill in.")
     shown = _add(actions, "show", "Show the tool and model each role, pair set and profile uses.")
     shown.add_argument("campaign", nargs="?", help="Include this campaign's own config.toml.")
     setting = _add(actions, "set", "Set one value, for example roles.coordinator.model, keeping the file's comments.")
@@ -122,8 +216,8 @@ def _parser():
     unset.add_argument("key", help="The setting to remove, named as for set.")
     unset.add_argument("--campaign", help="Change this campaign's own config.toml instead of the one in the hammer home.")
 
-    campaign = _add(commands, "campaign", "Create, list or inspect campaigns.")
-    actions = campaign.add_subparsers(dest="action", required=True)
+    campaign = parser.groups["campaign"] = _add(commands, "campaign", "Create, list or inspect campaigns.")
+    actions = campaign.add_subparsers(dest="action")
     new = _add(actions, "new", "Create a campaign for a workspace directory.")
     new.add_argument("name", help="Campaign name: lower-case words joined by hyphens.")
     new.add_argument("--workspace", default=".", help="Directory the agents work in (default: the current directory).")
@@ -135,14 +229,21 @@ def _parser():
     _add(actions, "list", "List the campaigns in the hammer home.")
     shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.")
     shown.add_argument("campaign", help="Campaign name.")
+    shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
-    agent = _add(commands, "agent", "Add an agent, queue input for it, and steer it: stop, retry, release, renew or note.")
-    actions = agent.add_subparsers(dest="action", required=True)
+    agent = parser.groups["agent"] = _add(
+        commands, "agent", "Add an agent, queue input for it, read its turns, and steer it: withdraw, stop, retry, release, renew or note."
+    )
+    actions = agent.add_subparsers(dest="action")
     add = _add(actions, "add", "Add an agent to a campaign.")
     add.add_argument("campaign", help="Campaign name.")
     add.add_argument("name", help="Agent name: lower-case words joined by hyphens.")
-    chosen = add.add_mutually_exclusive_group(required=True)
-    chosen.add_argument("--role", choices=store.ALL_ROLES, help="The agent's role; config.toml sets each role's tool and model.")
+    chosen = add.add_mutually_exclusive_group()
+    chosen.add_argument(
+        "--role",
+        choices=store.ALL_ROLES,
+        help="What the agent is for. Today a role decides only which tool and model its turns ask for, as config.toml sets them; what the agent does comes from the input you send it.",
+    )
     chosen.add_argument("--profile", help="Or a profile from config.toml that names a tool and model.")
     add.add_argument("--set", dest="pair_set", metavar="NAME", help=f"Pair set of a peer-writer or peer-reviewer (default: {store.DEFAULT_SET}).")
     send = _add(actions, "send", "Queue input for an agent's next turn.")
@@ -150,13 +251,25 @@ def _parser():
     send.add_argument("name", help="Agent name.")
     send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
+    show = _add(actions, "show", "Print one of an agent's turns: its input, how it ended and the reply. The latest turn unless you name one.")
+    show.add_argument("campaign", help="Campaign name.")
+    show.add_argument("name", help="Agent name.")
+    show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
+    show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn: what it said, the tools it called and what failed.")
+    _add_show_options(show)
+    withdraw = _add(actions, "withdraw", "Take queued input back before a turn is given it. The input queued last unless you name one.")
+    withdraw.add_argument("campaign", help="Campaign name.")
+    withdraw.add_argument("name", help="Agent name.")
+    withdraw.add_argument("--input", type=_positive_count, metavar="N", help="The number of the queued input to take back, as agent send printed it.")
     retry = _add(actions, "retry", "Deliver a blocked agent's unfinished input again in a new turn.")
     retry.add_argument("campaign", help="Campaign name.")
     retry.add_argument("name", help="Agent name.")
     retry.add_argument("--new-session", action="store_true", help="Start a fresh session instead of continuing the recorded one.")
+    retry.add_argument("--turn", type=_positive_count, metavar="N", help="Retry only if this is the turn the agent is blocked on.")
     release = _add(actions, "release", "Clear a blocked agent without delivering its unfinished input again.")
     release.add_argument("campaign", help="Campaign name.")
     release.add_argument("name", help="Agent name.")
+    release.add_argument("--turn", type=_positive_count, metavar="N", help="Release only if this is the turn the agent is blocked on.")
     renew = _add(actions, "renew", "Start the agent's next turn in a fresh session built from its records.")
     renew.add_argument("campaign", help="Campaign name.")
     renew.add_argument("name", help="Agent name.")
@@ -171,18 +284,19 @@ def _parser():
     note.add_argument("--file", help="Read the note from this UTF-8 file.")
 
     run = _add(commands, "run", "Run a campaign's agents through their turns.")
-    run.add_argument("campaign", help="Campaign name.")
+    run.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
     run.add_argument("--watch", action="store_true", help="Keep running and wait for new input until interrupted.")
     run.add_argument("--view", action="store_true", help="Also open the browser view of this campaign; implies --watch.")
     _add_view_options(run)
 
     viewing = _add(commands, "view", "Watch a campaign and steer its agents from a page in your browser.")
-    viewing.add_argument("campaign", help="Campaign name.")
+    viewing.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
     _add_view_options(viewing)
 
-    status = _add(commands, "status", "Show a plan status snapshot.")
-    status.add_argument("plan", help="Path to a plan JSON file.")
-    monitor = _add(commands, "monitor", "Watch a plan status snapshot.")
+    status = _add(commands, "status", "Show a campaign's status: the one for the directory you are in, or the one named. Given a plan file, show the status in it.")
+    status.add_argument("plan", nargs="?", help="A campaign name or the path to a plan JSON file (default: the campaign for the directory you are in).")
+    status.add_argument("--json", action="store_true", help="For a campaign: print JSON, as the page reads it.")
+    monitor = _add(commands, "monitor", "Watch the status in a plan file.")
     monitor.add_argument("plan", help="Path to a plan JSON file.")
     monitor.add_argument("--interval", type=_positive_interval, default=5.0, help="Refresh interval in seconds (default: 5).")
     return parser
@@ -222,7 +336,8 @@ def _print_probe(result):
 
 
 def _doctor():
-    print(f"hammer {__version__}")
+    print(f"hammer {VERSION_LINE}")
+    print(f"Data: {store.home()}   (configuration, campaigns and every record; set HAMMER_HOME to keep it elsewhere)")
     problem = python_problem()
     minimum = ".".join(str(part) for part in MINIMUM_PYTHON)
     print(f"Python {platform.python_version()}: {problem or f'supported ({minimum} or later)'}")
@@ -261,6 +376,13 @@ def _doctor():
         return 1
     names = [f"{result.provider.name}{' (unverified)' if result.provider.unverified else ''}" for result in launchable]
     print(f"Ready to launch turns with: {', '.join(names)}.")
+    try:
+        chosen = store.configuration(store.configuration_files(store.home())).default_provider
+    except store.StoreError:
+        chosen = True  # The configuration says what is wrong with it when it is used.
+    if not chosen:
+        key = launchable[0].provider.key
+        print(f"Next, choose the tool and its model: hammer config set defaults.provider {key}   then   hammer config set models.{key} MODEL")
     return 0
 
 
@@ -296,6 +418,10 @@ def _skills(args):
     return _report(skills.uninstall(directory, args.names, args.force), directory, f"hammer has installed no skills in {directory}.")
 
 
+def _nth(number):
+    return f"{number}{'th' if 10 <= number % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')}"
+
+
 def _print_status(campaign):
     agents = store.agents(campaign)
     print(f"Campaign {campaign.name}: workspace {campaign.workspace}")
@@ -303,10 +429,13 @@ def _print_status(campaign):
         print("  no agents")
     for agent in agents:
         sessions = len(agent.get("sessions") or [])
-        session = f", {agent.get('session_turns', 0)} in session {sessions}" if sessions > 1 else ""
+        session = f", {agent.get('session_turns', 0)} of them in its current session, its {_nth(sessions)}" if sessions > 1 else ""
         print(f"  {agent['name']}: {store.status(campaign, agent)}, {store.assigned(agent)}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
+            print(f"    to give it that input again: hammer agent retry {campaign.name} {agent['name']}   to drop that input: hammer agent release {campaign.name} {agent['name']}")
+    if any(agent["turns"] for agent in agents):
+        print(f"Read a turn and its reply: hammer agent show {campaign.name} AGENT")
 
 
 def _engine_note(campaign):
@@ -337,26 +466,41 @@ def _config(args):
         path = store.create_configuration(home)
         print(f"Wrote {path}")
         print("Open it in a text editor and set the default tool, a model for it, and a model for each role that should differ.")
+        print("Or set them from here: hammer config set defaults.provider TOOL   then   hammer config set models.TOOL MODEL")
         return 0
     campaign = store.open_campaign(home, args.campaign) if args.campaign else None
     files = store.configuration_files(home, campaign)
     if args.action in ("set", "unset"):
         value = args.value if args.action == "set" else None
-        path = store.set_values(files[-1], {args.key: value})
+        store.check_setting(args.key, value)
+        target = Path(files[-1])
+        if value is not None and not campaign and not target.exists():
+            # The first value goes into a file that explains every setting.
+            store.create_configuration(home)
+        before = target.read_bytes() if target.exists() else None
+        path = store.set_values(target, {args.key: value})
+        if (target.read_bytes() if target.exists() else None) == before:
+            print(f"{args.key} {'was not set' if value is None else f'is already {value}'} in {path}; nothing was changed.")
+            return 0
         print(f"{'Set' if value is not None else 'Removed'} {args.key} in {path}. It applies from each agent's next turn.")
+        if value is not None and args.key.rsplit(".", 1)[-1] != "provider":
+            print("hammer does not check a model or effort name: a tool that does not accept it fails the turn and says so.")
         return 0
     found = store.configuration(files)
-    print(f"Configuration: {' and '.join(str(path) for path in files)}")
+    print(f"Configuration: {' and '.join(f'{path}' if Path(path).exists() else f'{path} (not written yet)' for path in files)}")
     print(f"Default tool: {found.default_provider or 'not set'}")
     print("Models")
     for item in providers.PROVIDERS:
         print(f"  {item.key}: {found.models.get(item.key) or 'not set'}")
     print("Roles")
+    hints = []
     for role, set_name in store.role_slots(found):
         try:
             print(f"  {store.role_label(role, set_name)}: {_chosen(store.settle_role(files, role, set_name))}")
         except store.StoreError as exc:
             print(f"  {store.role_label(role, set_name)}: cannot be used: {exc}")
+            if exc.hint and exc.hint not in hints:
+                hints.append(exc.hint)
     print("Profiles")
     if not found.profiles:
         print("  none defined")
@@ -365,6 +509,8 @@ def _config(args):
             print(f"  {name}: {_chosen(store.settle(files, name))}")
         except store.StoreError as exc:
             print(f"  {name}: cannot be used: {exc}")
+    for hint in hints:
+        print(f"To make the roles usable: {hint}")
     return 0
 
 
@@ -375,36 +521,193 @@ def _campaign(args):
             home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions
         )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
-        print(f"Set the tool and model of each role in {home / 'config.toml'} or {campaign.directory / 'config.toml'}")
+        print(f"Its agents work in {campaign.workspace}")
+        try:
+            store.settle_role(store.configuration_files(home, campaign), store.ROLES[0])
+        except store.StoreError as exc:
+            if exc.hint:
+                print(f"First, {'choose a tool' if 'defaults.provider' in exc.hint else 'choose its model'}: {exc.hint}")
+        print(f"Next, add an agent: hammer agent add {campaign.name} AGENT --role {store.ROLES[0]}")
         return 0
     if args.action == "list":
         names = store.campaigns(home)
-        print("\n".join(names) if names else f"No campaigns in {home}.")
+        print("\n".join(names) if names else f"No campaigns in {home}. Create one: hammer campaign new NAME --workspace DIR")
         return 0
-    campaign = store.open_campaign(home, args.campaign)
+    return _campaign_status(store.open_campaign(home, args.campaign), args.json)
+
+
+def _campaign_status(campaign, as_json=False):
+    if as_json:
+        print(json.dumps(view.state(campaign), indent=2))
+        return 0
     _print_status(campaign)
     print(_engine_note(campaign))
     return 0
 
 
+def _show(campaign, args):
+    """Print one turn of an agent: what it was given, how it ended and what it replied."""
+    numbers = store.turn_numbers(campaign, args.name)
+    record = store.read_agent(campaign, args.name)
+    if args.turn and args.turn not in numbers:
+        raise store.StoreError(f"agent {args.name} has no turn {args.turn}; its turns are {f'{numbers[0]} to {numbers[-1]}' if numbers else 'none yet'}")
+    if args.json:
+        if args.output:
+            raise store.StoreError("--json does not carry --output: it prints a turn, or with --list the turns. The tool's own records are output.jsonl in the folder --json names as directory")
+        if args.ledger:
+            whole = {"name": args.name, "ledger": view.agent(campaign, args.name)["ledger"]}
+        elif args.list:
+            whole = view.agent(campaign, args.name)
+        elif not numbers:
+            raise store.StoreError(f"{args.name} has had no turn yet, so there is no turn to print. Its queued input: hammer agent show {campaign.name} {args.name} --list --json")
+        else:
+            whole = view.turn(campaign, args.name, args.turn or numbers[-1])
+        print(json.dumps(whole, indent=2))
+        return 0
+    if args.ledger:
+        ledger = store.ledger(campaign, args.name)
+        print(ledger.read_text(encoding="utf-8", errors="replace").rstrip() if ledger.exists() else f"The ledger of {args.name} is empty. Add to it: hammer agent note {campaign.name} {args.name} \"what was decided and why\"")
+        return 0
+    if args.list:
+        listing = view.agent(campaign, args.name)
+        print(f"{args.name}: {store.status(campaign, record)}, {store.assigned(record)}")
+        for turn in listing["turns"]:
+            reason = f" ({turn['reason']})" if turn["reason"] else ""
+            print(f"  turn {turn['number']}: {turn['outcome']}{reason}")
+        for item in listing["queued"]:
+            first = item["text"].strip().splitlines()[0] if item["text"].strip() else ""
+            print(f"  input {store.ordinal(item['number'])}: queued  {first[:100]}")
+        if not listing["turns"] and not listing["queued"]:
+            print("  no turn yet and nothing queued")
+        print(f"One turn in full: hammer agent show {campaign.name} {args.name} --turn N")
+        return 0
+    if not numbers:
+        waiting = len(store.inbox(campaign, args.name))
+        queued = f"{waiting} input{'' if waiting == 1 else 's'} queued for it" if waiting else "nothing is queued for it"
+        print(f"{args.name} has had no turn yet; {queued}.")
+        print(_engine_note(campaign) if waiting else f'Give it work: hammer agent send {campaign.name} {args.name} "what to do"')
+        return 0
+    number = args.turn or numbers[-1]
+    turn = view.turn(campaign, args.name, number)
+    asked = ", ".join(part for part in (turn["provider"], f"model {turn['model_requested']}" if turn["model_requested"] else None) if part)
+    print(f"{args.name}, turn {number} of {numbers[-1]}: {turn['outcome']}{f' ({asked})' if asked else ''}")
+    if turn["reason"]:
+        print(f"Reason: {turn['reason']}")
+    print("\n--- input ---")
+    print(turn["input"] or "(none on record)")
+    if args.output:
+        print("\n--- what the tool did ---")
+        offset, more, printed = 0, True, False
+        while more:
+            answer = view.output(campaign, args.name, number, offset)
+            offset, more = answer["offset"], answer["more"]
+            for event in answer["events"]:
+                printed = True
+                first, *rest = event["text"].splitlines() or [""]
+                print(f"{event['kind']:>6}  {first}")
+                for line in rest:
+                    print(f"        {line}")
+        if not printed:
+            print("(nothing printed yet)" if turn["outcome"] == "running" else "(no output on record)")
+    print("\n--- reply ---")
+    if turn["reply"]:
+        print(turn["reply"])
+    elif turn["outcome"] == "running":
+        print(f"(the turn is still running; hammer agent show {campaign.name} {args.name} --output prints what it has done so far)")
+    else:
+        print("(no reply on record)")
+    print(f"\nThe turn's files: {turn['directory']}")
+    if record["blocked"] and record["blocked"]["turn"] == number:
+        print(f"{args.name} is blocked on this turn. To give it that input again: hammer agent retry {campaign.name} {args.name}   To drop that input: hammer agent release {campaign.name} {args.name}")
+    if len(numbers) > 1 and not args.turn:
+        print(f"Its other turns: hammer agent show {campaign.name} {args.name} --list")
+    return 0
+
+
+def _given_text(args, what, command):
+    """Return the text a command was given, on its line or in a file."""
+    if args.text and args.file:
+        raise store.StoreError(f"give the {what} as text or with --file PATH, not both")
+    if not args.text and not args.file:
+        raise store.StoreError(f"give the {what} as text or with --file PATH", hint=f'{command} "{"what was decided and why" if what == "note" else "what to do"}"')
+    if args.file and not Path(args.file).is_file():
+        raise store.StoreError(f"there is no file named {args.file}")
+    try:
+        return Path(args.file).read_text(encoding="utf-8") if args.file else args.text
+    except (OSError, UnicodeDecodeError) as exc:
+        raise store.StoreError(f"{args.file} cannot be read as UTF-8 text: {exc}") from exc
+
+
+def _here(home, name=None):
+    """Open the campaign named, or the one whose workspace is the directory this command runs in."""
+    if name:
+        return store.open_campaign(home, name)
+    here = Path.cwd()
+    found = store.campaign_for(home, here)
+    if len(found) == 1:
+        return store.open_campaign(home, found[0])
+    if found:
+        raise store.StoreError(f"{len(found)} campaigns are for this directory, {here}: {', '.join(found)}. Name the one you mean")
+    others = store.campaigns(home)
+    elsewhere = f". Campaigns for other directories, which you can name: {', '.join(others)}" if others else ""
+    raise store.StoreError(
+        f"no campaign is for this directory, {here}{elsewhere}",
+        hint="hammer   (opens the page, where you start a campaign in any directory)",
+    )
+
+
+def _only_agent(campaign, name=None):
+    """Return the agent named, or the campaign's only agent."""
+    if name:
+        return store.read_agent(campaign, name)["name"]
+    names = [agent["name"] for agent in store.agents(campaign)]
+    if len(names) == 1:
+        return names[0]
+    if not names:
+        raise store.StoreError(f"campaign {campaign.name} has no agents yet", hint=f"hammer agent add {campaign.name} lead --role {store.ROLES[0]}")
+    raise store.StoreError(f"campaign {campaign.name} has {len(names)} agents: {', '.join(names)}. Name the one you mean")
+
+
+def _short(args):
+    """Run a short command as the agent action of the same name, for this directory's campaign and its only agent."""
+    campaign = _here(store.home(), args.campaign)
+    args.action, args.campaign, args.name = args.command, campaign.name, _only_agent(campaign, getattr(args, "to", None) or getattr(args, "agent", None))
+    return _agent(args)
+
+
 def _agent(args):
     campaign = store.open_campaign(store.home(), args.campaign)
     if args.action == "add":
+        if not args.role and not args.profile:
+            raise store.StoreError(
+                f"give the agent a role with --role: one of {', '.join(store.ALL_ROLES)}. A role decides which tool and model its turns ask for",
+                hint=f"hammer agent add {campaign.name} {args.name} --role {store.ROLES[0]}",
+            )
         agent = store.add_agent(campaign, args.name, args.profile, args.role, args.pair_set)
         print(f"Added agent {args.name} as {store.assigned(agent)}: {_chosen(store.assignment(campaign, agent))}")
+        print(f'Next, give it work: hammer agent send {campaign.name} {args.name} "what to do"')
+    elif args.action == "show":
+        return _show(campaign, args)
+    elif args.action == "withdraw":
+        number, text = store.withdraw(campaign, args.name, args.input)
+        print(f"Took back input {store.ordinal(number)} from {args.name}; no turn will be given it. It said:")
+        print(text.rstrip())
     elif args.action in ("send", "note"):
-        if bool(args.text) == bool(args.file):
-            raise store.StoreError("give the text or name it with --file, not both")
-        try:
-            text = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
-        except (OSError, UnicodeDecodeError) as exc:
-            raise store.StoreError(f"{args.file} cannot be read as UTF-8 text: {exc}") from exc
+        text = _given_text(args, "note" if args.action == "note" else "input", f"hammer agent {args.action} {campaign.name} {args.name}")
         if args.action == "note":
             store.note(campaign, args.name, text)
-            print(f"Recorded in the ledger of {args.name}")
+            print(f"Recorded in the ledger of {args.name}: its notes of decisions, which each fresh session of {args.name} is given")
         else:
             number = store.queue(campaign, args.name, text)
             print(f"Queued input {store.ordinal(number)} for {args.name}")
+            holder = engine.holder(campaign)
+            if store.read_agent(campaign, args.name)["status"] == "blocked":
+                print(f"{args.name} is blocked, so this waits: hammer campaign status {campaign.name} says why and how to carry on.")
+            elif holder and holder["running"]:
+                print("The engine running this campaign gives it to the agent in its next turn.")
+            elif not holder or holder["here"]:
+                print(f"No engine is running this campaign. Start the turn: hammer run {campaign.name}   (add --view to watch it in your browser)")
+            print(f"To take it back before then: hammer agent withdraw {campaign.name} {args.name} --input {number}")
     elif args.action == "stop":
         number = store.request_stop(campaign, args.name, args.turn)
         print(f"Asked the engine to stop turn {number} of {args.name}")
@@ -412,10 +715,10 @@ def _agent(args):
         store.renew(campaign, args.name)
         print(f"{args.name} will start its next turn in a fresh session built from its records")
     elif args.action == "retry":
-        store.retry(campaign, args.name, args.new_session)
+        store.retry(campaign, args.name, args.new_session, args.turn)
         print(f"{args.name} will receive its unfinished input again in a new turn")
     elif args.action == "release":
-        store.release(campaign, args.name)
+        store.release(campaign, args.name, args.turn)
         print(f"{args.name} is no longer blocked; its unfinished input was not queued again")
     return 0
 
@@ -432,8 +735,11 @@ def _open_view(campaign, args):
 
 
 def _run(args):
-    campaign = store.open_campaign(store.home(), args.campaign)
+    campaign = _here(store.home(), args.campaign)
+    before = {agent["name"]: agent["turns"] for agent in store.agents(campaign)}
     viewer = _open_view(campaign, args).start() if args.view else None
+    if args.watch or args.view:
+        print("Running until you press Ctrl+C: turns start as input is queued.", flush=True)
     try:
         blocked = engine.Engine(campaign).run(watch=args.watch or args.view)
     finally:
@@ -441,11 +747,301 @@ def _run(args):
             viewer.close()
     print()
     _print_status(campaign)
+    agents = store.agents(campaign)
+    if not agents:
+        print(f"This campaign has no agents. Add one: hammer agent add {campaign.name} AGENT --role {store.ROLES[0]}")
+    elif not blocked and all(before.get(agent["name"]) == agent["turns"] for agent in agents):
+        print(f'No turn ran: no agent had queued input. Give one work: hammer agent send {campaign.name} {agents[0]["name"]} "what to do"')
     return 1 if blocked else 0
 
 
+def _interactive():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _answer(question, default=None, accepts=None):
+    """Ask in the terminal until the answer is usable; Enter takes the default."""
+    while True:
+        answer = input(f"{question}{f' [{default}]' if default else ''}: ").strip() or default
+        problem = "an answer is needed; Ctrl+C stops" if not answer else accepts(answer) if accepts else None
+        if not problem:
+            return answer
+        print(f"  {problem}")
+
+
+def _problem_of(check, *arguments):
+    try:
+        check(*arguments)
+    except store.StoreError as exc:
+        return str(exc)
+    return None
+
+
+def _choose_tool_and_model(home, campaign=None, say=print):
+    """Ask in the terminal for the default tool and its model where none is set; return what the first role's turns ask for.
+
+    A campaign's own configuration counts, so nothing is asked that it
+    already answers. Not in a terminal, nothing is asked and the missing
+    setting is reported.
+    """
+    files = store.configuration_files(home, campaign)
+    for _attempt in range(3):
+        try:
+            return store.settle_role(files, store.ROLES[0])
+        except store.StoreError as exc:
+            hint = exc.hint or ""
+            if not _interactive() or not ("defaults.provider" in hint or "models." in hint):
+                raise
+            if "defaults.provider" in hint:
+                say("No AI tool is chosen yet. Looking for the ones on this machine.")
+                results = [providers.probe(item) for item in providers.PROVIDERS]
+                keys = [result.provider.key for result in results if result.ready and launch.implemented(result.provider.key)]
+                if not keys:
+                    raise store.StoreError("no installed AI tool can run turns through hammer; hammer doctor says what it found and why") from None
+                key = _answer(f"AI tool to use, of those ready here ({', '.join(keys)})", keys[0], lambda value: None if value in keys else f"choose one of: {', '.join(keys)}")
+                changes = {"defaults.provider": key}
+            else:
+                key = hint.split("models.", 1)[1].split()[0]
+                changes = {f"models.{key}": _answer(f"Model to ask {key} for, named as {key} itself accepts it", None, lambda value, key=key: _problem_of(store.check_setting, f"models.{key}", value))}
+            if not Path(files[0]).exists():
+                store.create_configuration(home)
+            store.set_values(files[0], changes)
+            for name, value in changes.items():
+                say(f"  Saved. The command for this: hammer config set {name} {value}")
+    return store.settle_role(files, store.ROLES[0])
+
+
+def _start(args):
+    """Open hammer in the browser, let the operator choose or start a campaign there, and run its turns."""
+    home = store.home()
+    print("hammer runs AI command-line tools turn by turn, records every turn, and shows them on a page in your browser.")
+    print(f"Everything it keeps is in {home}. Ctrl+C here stops it; hammer --help lists every command.")
+    try:
+        # Asked in the terminal only on a first run. A campaign may carry its own choice, so a home without one is no reason to refuse.
+        chosen = _choose_tool_and_model(home) if not store.campaigns(home) else store.settle_role(store.configuration_files(home), store.ROLES[0])
+        print(f"Tool and model: {_chosen(chosen)}   (change them with hammer config set, or under Roles and models on the page)")
+    except store.StoreError as exc:
+        print(f"No tool and model are chosen for every campaign yet: {exc}.")
+        print(f"Choose them under Roles and models on the page, once a campaign is open{f', or type: {exc.hint}' if exc.hint else ''}")
+    viewer = view.Viewer(None, args.port, home=home, here=Path.cwd())
+    print(f"hammer in your browser: {viewer.url}")
+    print("Only this machine can reach it, and only with this address. It stops when this command stops.", flush=True)
+    viewer.start()
+    if not args.no_browser and not viewer.open_browser():
+        print("No browser could be opened from here; copy the address into one.", flush=True)
+    print("On that page, open a campaign or start a new one in the directory you choose.", flush=True)
+    campaign = None
+    try:
+        while not viewer.chosen.wait(0.5):
+            pass
+        campaign = viewer.campaign
+        print(f"Campaign {campaign.name}: its agents work in {campaign.workspace}")
+        holder = engine.holder(campaign)
+        if holder and holder["running"]:
+            print(f"An engine is already running this campaign (process {holder['pid']}), so this serves the page alone.", flush=True)
+            while True:
+                time.sleep(1)
+        print(f"Running its turns as input is queued, until you press Ctrl+C. The command for this campaign alone: hammer run {campaign.name} --view", flush=True)
+        engine.Engine(campaign).run(watch=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        viewer.close()
+    print()
+    if campaign:
+        _print_status(campaign)
+        print(f"To carry on: hammer   (and open {campaign.name} on the page), or hammer run {campaign.name} --view")
+    return 0
+
+
+class _Follower:
+    """Prints what an agent's tool says and does while its turns run, for a terminal with no page open."""
+
+    KINDS = ("says", "tool", "ok", "error")
+
+    def __init__(self, campaign, name, after):
+        self.campaign, self.name, self.after = campaign, name, after
+        self.turn, self.offset = None, 0
+        self._halt = threading.Event()
+        self._thread = None
+
+    def step(self):
+        """Print what is new in the turn being followed, and move on to the next turn when it has ended."""
+        try:
+            if self.turn is None:
+                newer = [number for number in store.turn_numbers(self.campaign, self.name) if number > self.after]
+                if not newer:
+                    return
+                self.turn, self.offset = newer[0], 0
+            more = True
+            while more:
+                answer = view.output(self.campaign, self.name, self.turn, self.offset)
+                self.offset, more = answer["offset"], answer["more"]
+                for event in answer["events"]:
+                    if event["kind"] in self.KINDS and event["text"]:
+                        first = event["text"].splitlines()[0]
+                        print(f"  {event['kind']:>5}  {first[:200]}{' ...' if len(first) > 200 or chr(10) in event['text'] else ''}", file=sys.stderr, flush=True)
+            if answer["outcome"] != "running":
+                self.after, self.turn = self.turn, None
+        except (store.StoreError, OSError):
+            pass  # Read between two writes of the engine: the next step reads it whole.
+
+    def _loop(self):
+        while not self._halt.wait(0.5):
+            self.step()
+        self.step()
+
+    def start(self):
+        """Follow from a thread of its own, while this one runs an engine."""
+        self._halt.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def halt(self):
+        self._halt.set()
+        if self._thread:
+            self._thread.join()
+            self._thread = None
+
+
+def _turn_given(campaign, name, number, after=0):
+    """Return the first turn after ``after`` that was given a queued input, or None while it still waits.
+
+    A retry gives the same input to a later turn. The first turn is the one
+    the input was queued for, and stays the answer whatever follows it.
+    """
+    for turn in store.turn_numbers(campaign, name):
+        if turn > after and (store.turn_directory(campaign, name, turn) / "input" / f"{store.ordinal(number)}.md").exists():
+            return turn
+    return None
+
+
+def _result_of(campaign, name, turn):
+    """Return a turn's recorded result, or None while it has none."""
+    if turn is None or not (store.turn_directory(campaign, name, turn) / "result.json").exists():
+        return None
+    try:
+        return engine.read_result(campaign, name, turn)
+    except store.StoreError:
+        return None  # Read while it was being written: the next reading has it whole.
+
+
+def _waits_on(campaign, name, number, after):
+    """Return why a queued input will be given no turn until the operator acts, or None when one can take it."""
+    problem = None
+    if number not in store.inbox(campaign, name):
+        problem = f"Input {store.ordinal(number)} was taken back before a turn was given it, so there is no reply."
+    else:
+        record = store.read_agent(campaign, name)
+        if record["status"] == "blocked":
+            blocked = record["blocked"]
+            problem = (
+                f"{name} is blocked: turn {blocked['turn']} {blocked['outcome']}, {blocked['reason'] or 'no reason on record'}. Input {store.ordinal(number)} waits until that turn is retried or released:\n"
+                f"  hammer agent retry {campaign.name} {name}   (the same input again)   or   hammer agent release {campaign.name} {name}   (drop that input)"
+            )
+    # Read again: the turn that took this input is what empties the inbox, and may be what blocked the agent.
+    return problem if problem and _turn_given(campaign, name, number, after) is None else None
+
+
+def _see_through(campaign, name, number, after, say):
+    """See a queued input through its turn; return (turn, result), or (None, None) once no turn will take it.
+
+    The turn is run by the engine that is running the campaign, or by one
+    started here for this agent alone that ends when the turn has. Every
+    pass reads the records again, so an engine that stops, an input that is
+    taken back and an agent that becomes blocked each end the wait.
+    """
+    follower = _Follower(campaign, name, after)
+    told = ran = False
+    while True:
+        turn = _turn_given(campaign, name, number, after)
+        result = _result_of(campaign, name, turn)
+        if result is not None:
+            follower.step()
+            return turn, result
+        holder = engine.holder(campaign)
+        if holder and holder["running"]:
+            if not told:
+                told = True
+                say(f"The engine that is running this campaign (process {holder['pid']}) gives it to {name}; waiting for the turn. Ctrl+C stops the waiting, not the turn.")
+            problem = None if turn else _waits_on(campaign, name, number, after)
+            if problem:
+                say(problem)
+                return None, None
+            follower.step()
+            time.sleep(0.5)
+            continue
+        if ran:
+            say(_waits_on(campaign, name, number, after) or f"Input {store.ordinal(number)} still waits for {name}: no turn was given it. hammer campaign status {campaign.name} says why.")
+            return None, None
+        ran = True
+        follower.start()
+        try:
+            # Only this agent's turns are started, and the engine ends when this input's turn has.
+            # The reply is printed whole afterwards, so the engine's own first lines of it are left out.
+            engine.Engine(campaign, report=lambda line: None if " replied in turn " in line.split("\n", 1)[0] else say(line), only=(name,)).run(
+                until=lambda: _result_of(campaign, name, _turn_given(campaign, name, number, after)) is not None
+            )
+        except engine.EngineError:
+            holder = engine.holder(campaign)
+            if not (holder and holder["running"]):
+                raise
+            ran = False  # Another engine took the campaign in this moment: wait for its turn.
+        finally:
+            follower.halt()
+
+
+def _ask(args):
+    """Queue input for an agent, see its turn through, and print the reply."""
+    home = store.home()
+    text = _given_text(args, "input", "hammer ask")
+    say = lambda line: print(line, file=sys.stderr, flush=True)  # noqa: E731
+    try:
+        campaign = _here(home, args.campaign)
+    except store.StoreError:
+        if args.campaign or not _interactive() or store.campaign_for(home, Path.cwd()):
+            raise
+        # A first use in a terminal: ask for what is missing, and say the command each answer stands for.
+        _choose_tool_and_model(home, say=say)
+        here = Path.cwd().resolve()
+        say(f"A campaign is a project: one directory and the agents that work in it. This one is for {here}.")
+        name = _answer("Name for the campaign", store.suggest_name(here, store.campaigns(home)), lambda value: _problem_of(store.check_name, "campaign", value))
+        campaign = store.create_campaign(home, name, str(here))
+        say(f"  Created. The command for this: hammer campaign new {name} --workspace {here}")
+    if not store.agents(campaign) and not args.to:
+        _choose_tool_and_model(home, campaign, say)
+        agent = store.add_agent(campaign, "lead", None, store.ROLES[0])
+        say(f"Added the campaign's first agent, lead, as {store.assigned(agent)}: {_chosen(store.assignment(campaign, agent))}. The command for this: hammer agent add {campaign.name} lead --role {store.ROLES[0]}")
+    name = _only_agent(campaign, args.to)
+    record = store.read_agent(campaign, name)
+    if record["status"] == "blocked":
+        raise store.StoreError(
+            f"{name} is blocked: turn {record['blocked']['turn']} {record['blocked']['outcome']}, {record['blocked']['reason']}. It takes no new input until you retry or release it",
+            hint=f"hammer agent retry {campaign.name} {name}   (the same input again)   or   hammer agent release {campaign.name} {name}   (drop that input); then ask again",
+        )
+    after = max(store.turn_numbers(campaign, name), default=0)
+    number = store.queue(campaign, name, text)
+    say(f"Queued input {store.ordinal(number)} for {name}.")
+    try:
+        turn, result = _see_through(campaign, name, number, after, say)
+    except KeyboardInterrupt:
+        say(f"\nStopped waiting. A turn that an engine is running carries on; read it later with: hammer agent show {campaign.name} {name}")
+        return 1
+    if turn is None:
+        return 1
+    if isinstance(result.get("reply"), str) and result["reply"]:
+        print(result["reply"])
+    # The turn's own result decides, as it decides whether the agent is blocked: what later turns did is not this reply's outcome.
+    outcome, reason = result.get("outcome"), result.get("reason")
+    if outcome == "completed" and not reason:
+        return 0
+    say(f"{name}, turn {turn} {outcome}: {reason or 'no reason on record'}")
+    say(f"To give it that input again: hammer agent retry {campaign.name} {name}   To drop that input: hammer agent release {campaign.name} {name}   What the tool did: hammer agent show {campaign.name} {name} --turn {turn} --output")
+    return 1
+
+
 def _view(args):
-    campaign = store.open_campaign(store.home(), args.campaign)
+    campaign = _here(store.home(), args.campaign)
     viewer = _open_view(campaign, args)
     try:
         holder = engine.holder(campaign)
@@ -461,8 +1057,15 @@ def _view(args):
 
 
 def main(argv=None):
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
 
+    if args.command is None and not _interactive():
+        parser.print_help()
+        return 0
+    if args.command in parser.groups and args.action is None:
+        parser.groups[args.command].print_help()
+        return 0
     if args.command == "doctor":
         return _doctor()
     if args.command == "providers":
@@ -473,11 +1076,31 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    if args.command in ("config", "campaign", "agent", "run", "view"):
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
+    if args.command is None:
+        args = parser.parse_args(["start"])
+    if args.command == "status":
+        # A campaign's status under the obvious name. A plan is a file: one that is there, or a path that could only be one.
+        plan = args.plan
+        if plan is None or not (Path(plan).is_file() or plan.endswith(".json") or "/" in plan or "\\" in plan):
+            commands["status"] = lambda asked: _campaign_status(_here(store.home(), asked.plan), asked.json)
+        elif args.json:
+            print(f"hammer: --json prints a campaign's status, and {plan} is a plan file, which is printed as text. A campaign whose name is also a file here: hammer campaign status NAME --json", file=sys.stderr)
+            return 1
+    if args.command == "monitor" and not Path(args.plan).is_file():
+        print(f"hammer: there is no plan file named {args.plan}. Watch a campaign with: hammer view", file=sys.stderr)
+        return 1
+    if args.command in commands:
         try:
-            return {"config": _config, "campaign": _campaign, "agent": _agent, "run": _run, "view": _view}[args.command](args)
+            return commands[args.command](args)
         except (store.StoreError, engine.EngineError) as exc:
             print(f"hammer: {exc}", file=sys.stderr)
+            if getattr(exc, "hint", None):
+                print(f"  Type: {exc.hint}", file=sys.stderr)
+            return 1
+        except EOFError:
+            print("\nhammer: the question could not be answered here; nothing more was changed", file=sys.stderr)
             return 1
 
     try:

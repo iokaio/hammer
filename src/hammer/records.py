@@ -22,7 +22,7 @@ SUMMARY_LIMIT = 240
 CHUNK_BYTES = 1 << 20
 RECORD_LIMIT_BYTES = 32 << 20
 # The argument that best says what a tool call does, tried in this order.
-_TELLING = ("command", "cmd", "path", "file_path", "filePath", "pattern", "query", "url", "skill", "description", "prompt")
+_TELLING = ("command", "cmd", "path", "file_path", "filePath", "target_file", "pattern", "query", "url", "skill", "description", "prompt")
 
 
 def _event(kind, text, time=None):
@@ -168,9 +168,15 @@ def _antigravity(record):
 def _grok(record):
     kind = record.get("type")
     if kind == "text" and isinstance(record.get("data"), str):
-        return [_event(SAYS, record["data"])] if record["data"].strip() else []
+        # Grok sends what it says a few characters at a time: read() joins the pieces.
+        return [_event(SAYS, record["data"])] if record["data"] else []
     if kind == "tool_call":
-        return [_event(TOOL, _call(record.get("toolName") or "tool", record.get("arguments")))]
+        # Grok 1.0.122 carries a call's arguments as rawInput; its guide shows them as arguments.
+        return [_event(TOOL, _call(record.get("toolName") or "tool", record.get("rawInput") or record.get("arguments")))]
+    if kind == "tool_call_update":
+        # One update names the files and carries no status; the next carries the outcome.
+        status = record.get("status")
+        return [_event(OK if status == "completed" else ERROR, status)] if status in ("completed", "failed") else []
     if kind == "end":
         return [_event(FAILED, _one_line(record["error"]))] if record.get("error") else [_event(DONE, "the tool reported that the turn finished")]
     if kind == "error":
@@ -247,4 +253,17 @@ def read(provider_key, path, offset=0, final=False):
             events += render(provider_key, record)
         else:
             events.append(_event(OTHER, "a line that is not a record: " + _one_line(line, 120)))
+    if provider_key == "grok":
+        events = _joined(events)
     return events, offset + end, offset + end < size
+
+
+def _joined(events):
+    """Join what a tool said in consecutive pieces into one event, and leave out a joined event that says nothing."""
+    joined = []
+    for event in events:
+        if event["kind"] == SAYS and joined and joined[-1]["kind"] == SAYS:
+            joined[-1] = {**joined[-1], "text": joined[-1]["text"] + event["text"]}
+        else:
+            joined.append(dict(event))
+    return [event for event in joined if event["kind"] != SAYS or event["text"].strip()]

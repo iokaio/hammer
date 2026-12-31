@@ -354,7 +354,11 @@ def _read_antigravity(output):
 
 
 def _read_grok(output):
-    session = model = exit_code = None
+    # Grok names no model that can be compared with the one asked for. Its
+    # usage record names what the turn was billed under: on 1.0.122 a turn
+    # asked for "grok-4.7" is billed as "grok-4.7-build", a name --model
+    # itself refuses. So no model is reported, as for Codex and Antigravity.
+    session = exit_code = None
     chunks, errors = [], []
     for record in _records(output):
         kind = record.get("type")
@@ -366,13 +370,10 @@ def _read_grok(output):
             exit_code = 1 if record.get("error") else 0
             if record.get("error"):
                 errors.append(str(record["error"]))
-            used = _part(record, "modelUsage")
-            # Subagents add their own models; only a single model is unambiguous.
-            model = next(iter(used)) if len(used) == 1 else None
         elif kind == "error":
             exit_code = 1
             errors.append(str(record.get("message") or "the turn failed"))
-    return TurnResult(session, _text("".join(chunks)), model, None, exit_code, tuple(errors))
+    return TurnResult(session, _text("".join(chunks)), None, None, exit_code, tuple(errors))
 
 
 _READERS = {

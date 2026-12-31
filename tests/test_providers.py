@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import unittest
 from pathlib import Path
@@ -134,7 +135,8 @@ class ProbeTests(unittest.TestCase):
 
 class ProbeListingTests(unittest.TestCase):
     def test_the_plain_listing_marks_a_tool_no_turn_has_been_observed_on(self):
-        found = [(item, f"/bin/{item.executable}" if item.key in ("copilot", "grok") else None) for item in providers.PROVIDERS]
+        unseen = dataclasses.replace(providers.provider("grok"), unverified="no successful turn has been observed yet")
+        found = [(unseen if item.key == "grok" else item, f"/bin/{item.executable}" if item.key in ("copilot", "grok") else None) for item in providers.PROVIDERS]
         output = io.StringIO()
         with patch("hammer.cli.providers.discover", return_value=found), contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(["providers"]), 0)

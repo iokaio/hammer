@@ -29,10 +29,26 @@ class StoreCase(unittest.TestCase):
 
 
 class HomeTests(unittest.TestCase):
-    def test_the_home_is_the_variable_when_set_and_a_directory_in_the_user_home_otherwise(self):
+    def test_the_home_is_the_variable_when_set_and_a_folder_beside_the_program_otherwise(self):
         self.assertEqual(store.home({"HAMMER_HOME": "/somewhere/else"}), Path(os.path.abspath("/somewhere/else")))
-        self.assertEqual(store.home({}), Path.home() / ".hammer")
-        self.assertEqual(store.home({"HAMMER_HOME": ""}), Path.home() / ".hammer")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            # A copy of the source tree keeps its data at the top of the copy.
+            (root / "copy" / "src" / "hammer").mkdir(parents=True)
+            (root / "copy" / "pyproject.toml").write_text("", encoding="utf-8")
+            module = root / "copy" / "src" / "hammer" / "store.py"
+            self.assertEqual(store.home({}, module), root / "copy" / ".hammer")
+            self.assertEqual(store.home({"HAMMER_HOME": ""}, module), root / "copy" / ".hammer")
+            # The package folder copied alone keeps it beside the package.
+            (root / "tools" / "hammer").mkdir(parents=True)
+            self.assertEqual(store.home({}, root / "tools" / "hammer" / "store.py"), root / "tools" / ".hammer")
+            # The single-file build keeps it beside the file.
+            (root / "one").mkdir()
+            (root / "one" / "hammer.pyz").write_bytes(b"")
+            self.assertEqual(store.home({}, root / "one" / "hammer.pyz" / "hammer" / "store.py"), root / "one" / ".hammer")
+            # Installed into Python's own package folder, the data stays out of it.
+            (root / "python" / "Lib" / "site-packages" / "hammer").mkdir(parents=True)
+            self.assertEqual(store.home({}, root / "python" / "Lib" / "site-packages" / "hammer" / "store.py"), Path.home() / ".hammer")
 
     def test_a_relative_home_is_made_absolute_because_agents_work_in_another_directory(self):
         self.assertEqual(store.home({"HAMMER_HOME": "records"}), Path.cwd() / "records")
@@ -397,8 +413,16 @@ class CommandTests(StoreCase):
         self.assertEqual(self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))[0], 0)
         self.assertEqual(self.run_cli("campaign", "list")[1], "work\n")
         self.assertEqual(self.run_cli("agent", "add", "work", "alpha", "--profile", "main")[0], 0)
-        self.assertEqual(self.run_cli("agent", "send", "work", "alpha", "one line")[1], "Queued input 001 for alpha\n")
-        self.assertEqual(self.run_cli("agent", "send", "work", "alpha", "--file", str(brief))[1], "Queued input 002 for alpha\n")
+        sent = self.run_cli("agent", "send", "work", "alpha", "one line")[1]
+        self.assertEqual(
+            sent.splitlines(),
+            [
+                "Queued input 001 for alpha",
+                "No engine is running this campaign. Start the turn: hammer run work   (add --view to watch it in your browser)",
+                "To take it back before then: hammer agent withdraw work alpha --input 1",
+            ],
+        )
+        self.assertTrue(self.run_cli("agent", "send", "work", "alpha", "--file", str(brief))[1].startswith("Queued input 002 for alpha\n"))
         status, output, _errors = self.run_cli("campaign", "status", "work")
 
         self.assertEqual(status, 0)
@@ -428,11 +452,12 @@ class CommandTests(StoreCase):
         cases = {
             ("campaign", "status", "missing"): "no campaign named missing",
             ("agent", "add", "work", "beta", "--profile", "nope"): "no profile named nope",
-            ("agent", "send", "work", "alpha"): "give the text or name it with --file, not both",
-            ("agent", "send", "work", "alpha", "text", "--file", "x"): "give the text or name it with --file, not both",
+            ("agent", "send", "work", "alpha"): "give the input as text or with --file PATH\n  Type: hammer agent send work alpha \"what to do\"",
+            ("agent", "send", "work", "alpha", "text", "--file", "x"): "give the input as text or with --file PATH, not both",
+            ("agent", "add", "work", "beta"): "give the agent a role with --role: one of coordinator, coordinator-reviewer, troubleshooter, peer-writer, peer-reviewer",
             ("agent", "renew", "work", "alpha"): "alpha has no session to renew",
             ("agent", "note", "work", "alpha", "  "): "the note is empty",
-            ("agent", "send", "work", "alpha", "--file", str(self.workspace / "missing.md")): "cannot be read",
+            ("agent", "send", "work", "alpha", "--file", str(self.workspace / "missing.md")): "there is no file named",
             ("agent", "retry", "work", "alpha"): "alpha is idle, not blocked",
             ("run", "missing"): "no campaign named missing",
         }
@@ -441,7 +466,8 @@ class CommandTests(StoreCase):
                 status, _output, errors = self.run_cli(*arguments)
                 self.assertEqual(status, 1)
                 self.assertIn(message, errors)
-                self.assertEqual(errors.count("\n"), 1)
+                # One line says what is wrong; a second may name the command that puts it right.
+                self.assertEqual(len([line for line in errors.splitlines() if not line.startswith("  Type: ")]), 1)
 
     def test_running_with_a_tool_that_is_not_installed_blocks_the_agent_and_says_why(self):
         self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')

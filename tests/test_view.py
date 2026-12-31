@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -14,9 +15,10 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+import hammer
 import stand_in
 
-from hammer import cli, engine, records, store, view
+from hammer import cli, engine, providers, records, store, view
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -89,6 +91,33 @@ class PageTests(ServerCase):
         self.assertNotIn("__NONCE__", page)
         self.assertNotIn(self.viewer.token, page)
 
+    def test_the_tutorial_is_reading_matter_that_runs_no_script_and_asks_for_nothing(self):
+        with urllib.request.urlopen(self.base + "/tutorial", timeout=10) as response:
+            policy = response.headers["Content-Security-Policy"]
+            kind = response.headers["Content-Type"]
+            tutorial = response.read().decode("utf-8")
+        self.assertEqual(kind, "text/html; charset=utf-8")
+        # No script may run and nothing may be fetched: the tutorial says nothing of any campaign and needs no token.
+        self.assertIn("default-src 'none'", policy)
+        self.assertNotIn("script-src", policy)
+        self.assertNotIn("connect-src", policy)
+        self.assertNotIn("unsafe", policy)
+        nonce = re.search(r"style-src 'nonce-([^']+)'", policy).group(1)
+        self.assertEqual(tutorial.count(f'nonce="{nonce}"'), 1)
+        self.assertNotRegex(tutorial, r"<script\b|https?://|<link\b|\bsrc\s*=|@import|url\(|\sstyle=|\son[a-z]+=|__[A-Z]+__")
+        self.assertNotIn(self.viewer.token, tutorial)
+        # It carries the version as hammer --version prints it, and every place it points to within itself is there.
+        self.assertEqual(tutorial.count(f"HAL {hammer.__version__}"), 2)
+        for target in re.findall(r'href="#([^"]+)"', tutorial):
+            self.assertIn(f'id="{target}"', tutorial)
+        self.assertEqual(re.findall(r'href="(?!#)([^"]+)"', tutorial), [])
+        for heading in ("Your first project", "More than one agent", "Inputs that work", "What an agent remembers", "What a turn may do", "From the terminal and from scripts", "Where everything is kept"):
+            self.assertIn(f">{heading}</h2>", tutorial)
+        # The page points to it from the header, the choice of a campaign, the first steps and the explanation, each in a tab of its own.
+        page = self.request("/", token=False)[2]
+        self.assertEqual(page.count('href="/tutorial" target="_blank" rel="noopener"'), 4)
+        self.assertEqual(self.request("/tutorial/", token=False)[0], 404)
+
     def test_the_browser_is_told_to_run_only_the_pages_own_script_and_to_contact_only_this_server(self):
         with urllib.request.urlopen(self.base + "/", timeout=10) as response:
             policy = response.headers["Content-Security-Policy"]
@@ -115,6 +144,15 @@ class PageTests(ServerCase):
             'role="log" aria-live="off"',
             "Release without retrying",
             "/api/queued?name=",
+            # What a newcomer is shown, and the changes the page asks for by name.
+            'id="choose"',
+            'id="start-steps"',
+            'id="help"',
+            'id="version"',
+            'action: "add"',
+            'action: "withdraw"',
+            '"/api/campaign"',
+            "Take this input back",
         ):
             with self.subTest(needed=needed):
                 self.assertIn(needed, page)
@@ -438,7 +476,7 @@ class ActionTests(ServerCase):
             with self.subTest(turn=turn):
                 status, _kind, answer = self.action("release", turn=turn)
                 self.assertEqual(status, 400)
-                self.assertIn("the number of the turn it is about", answer["error"])
+                self.assertIn("the number of the turn or queued input it is about", answer["error"])
         agent = store.read_agent(self.campaign, "alpha")
         self.assertEqual((agent["status"], agent["blocked"]["turn"], store.inbox(self.campaign, "alpha")), ("blocked", 1, []))
         self.assertEqual(self.action("retry", turn=1)[0], 200)
@@ -535,6 +573,12 @@ class RecordTests(unittest.TestCase):
         failed = records.read("codex", FIXTURES / "codex-0.180.0-failed-turn.jsonl")[0]
         self.assertEqual(failed[-1]["kind"], "failed")
         self.assertIn("is not supported", failed[-1]["text"])
+        # Grok says a reply a few characters at a time; the pieces are shown as the one thing it said.
+        said = records.read("grok", FIXTURES / "grok-1.0.122-new-turn.jsonl")[0]
+        self.assertEqual(
+            [(event["kind"], event["text"]) for event in said if event["kind"] != "other"],
+            [("tool", "read_file D:\\hammer-demo\\records\\brief.md"), ("ok", "completed"), ("says", "persimmon"), ("done", "the tool reported that the turn finished")],
+        )
         refused = records.read("grok", FIXTURES / "grok-1.0.122-refused-turn.jsonl")[0]
         self.assertTrue(any(event["kind"] in ("error", "failed") and "usage balance exhausted" in event["text"] for event in refused))
 
@@ -717,7 +761,9 @@ class SettingsTests(ServerCase):
         self.assertEqual(self.save("home", {"models.codex": "m"}, {"models.codex": 3})[0], 400)
 
     def test_a_tool_no_turn_was_seen_to_finish_on_says_so_in_the_panel(self):
-        tools = {tool["key"]: tool["unverified"] for tool in self.get("/api/settings")["tools"]}
+        unseen = dataclasses.replace(providers.provider("grok"), unverified="no successful turn has been observed yet")
+        with mock.patch.object(view.providers, "PROVIDERS", tuple(unseen if item.key == "grok" else item for item in providers.PROVIDERS)):
+            tools = {tool["key"]: tool["unverified"] for tool in self.get("/api/settings")["tools"]}
         self.assertEqual(tools["copilot"], None)
         self.assertEqual(tools["grok"], "no successful turn has been observed yet")
 

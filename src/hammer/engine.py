@@ -28,6 +28,9 @@ ERROR_EXCERPT_CHARACTERS = 400
 # of each earlier turn's input and reply it is shown beside the file to read.
 RECENT_TURNS = 5
 EXCERPT_CHARACTERS = 300
+# How much of a reply the engine prints when its turn ends.
+REPLY_LINES = 20
+REPLY_CHARACTERS = 2000
 
 
 class EngineError(RuntimeError):
@@ -105,6 +108,19 @@ class _Running:
 def _say(line):
     """Print one line at once, so it can be read while the engine runs even when its output goes to a file."""
     print(line, flush=True)
+
+
+def reply_lines(campaign, name, number, reply):
+    """Return a turn's reply as the engine prints it: its first lines, and where the rest is."""
+    lines = reply.strip().splitlines()
+    shown = lines[:REPLY_LINES]
+    text = "\n".join(shown)
+    cut = len(lines) > len(shown) or len(text) > REPLY_CHARACTERS
+    text = text[:REPLY_CHARACTERS].rstrip()
+    printed = [f"{name} replied in turn {number}:", *(f"  | {line}" for line in text.splitlines())]
+    if cut:
+        printed.append(f"  | ... the whole reply: hammer agent show {campaign.name} {name} --turn {number}")
+    return "\n".join(printed)
 
 
 def _default_probe(key):
@@ -241,8 +257,10 @@ def _error_excerpt(path):
 class Engine:
     """Runs one campaign. ``probe``, ``command`` and ``read`` are replaceable for a stand-in tool."""
 
-    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=_say, poll_seconds=0.2):
+    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=_say, poll_seconds=0.2, only=None):
         self.campaign = campaign
+        # The agents whose turns this engine starts; None is every agent.
+        self._only = None if only is None else frozenset(only)
         self._probe = probe
         self._command = command
         self._read = read
@@ -255,10 +273,12 @@ class Engine:
         self._threads = {}
         self._stopped_by_operator = set()
 
-    def run(self, watch=False):
+    def run(self, watch=False, until=None):
         """Run turns until no agent has input left; with ``watch``, keep waiting for more.
 
-        Returns the names of the agents that are blocked when the engine ends.
+        With ``until``, also end as soon as no turn is running and
+        ``until()`` is true, before another turn is started. Returns the
+        names of the agents that are blocked when the engine ends.
         """
         with Lock(self.campaign):
             self._stop.clear()
@@ -267,6 +287,8 @@ class Engine:
                 while True:
                     self._collect(wait=False)
                     self._heed_stop_requests()
+                    if until is not None and not self._running and until():
+                        break
                     started = self._schedule()
                     if not self._running and not started and not watch:
                         break
@@ -327,6 +349,8 @@ class Engine:
             name = agent["name"]
             if len(self._running) >= self.campaign.concurrency:
                 break
+            if self._only is not None and name not in self._only:
+                continue
             if name in self._running or agent["status"] != "idle" or not store.inbox(self.campaign, name):
                 continue
             started += self._start(name)
@@ -522,6 +546,8 @@ class Engine:
         self._stopped_by_operator.discard(name)
         store.clear_stop(self.campaign, name)
         self._report(f"{name}: turn {number} {outcome}{f' ({reason})' if reason else ''}")
+        if isinstance(result.get("reply"), str) and result["reply"].strip():
+            self._report(reply_lines(self.campaign, name, number, result["reply"]))
 
     def _settle(self, name, number, result):
         """Make an agent's state what its latest recorded result says it is.

@@ -28,6 +28,8 @@ else:
 
 HOME_VARIABLE = "HAMMER_HOME"
 NAME_LIMIT = 64
+# The folder that holds everything hammer keeps: configuration, campaigns and their records.
+DATA_FOLDER = ".hammer"
 VERSION = 1
 CAMPAIGN_FORMAT = "hammer campaign"
 AGENT_FORMAT = "hammer agent"
@@ -57,18 +59,52 @@ _PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class StoreError(ValueError):
-    """A campaign, agent, profile or state file cannot be used as asked."""
+    """A campaign, agent, profile or state file cannot be used as asked.
+
+    ``hint`` is the command that puts it right, where one command does.
+    """
+
+    def __init__(self, message, hint=None):
+        super().__init__(message)
+        self.hint = hint
 
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def home(environ=None):
-    """Return the hammer home: ``HAMMER_HOME`` when set, else ``~/.hammer``."""
+def program_directory(module_file=None):
+    """Return the folder the program was copied to.
+
+    That is the folder that holds ``hammer.pyz``, or the folder that holds
+    the ``hammer`` package; for a copy of the source tree, the folder that
+    holds ``src``.
+    """
+    package = Path(os.path.abspath(module_file or __file__)).parent
+    for candidate in (package, *package.parents):
+        if candidate.is_file():
+            return candidate.parent  # The single-file build: its modules are inside the file.
+    folder = package.parent
+    if folder.name == "src" and (folder.parent / "pyproject.toml").is_file():
+        return folder.parent
+    return folder
+
+
+def home(environ=None, module_file=None):
+    """Return the hammer home: ``HAMMER_HOME`` when set, else ``.hammer`` in the folder the program was copied to.
+
+    Kept beside the program, the data moves when the folder is copied to
+    another machine and goes when the folder is removed. Only a hammer
+    installed into Python's own package folder keeps it in ``~/.hammer``.
+    """
     environ = os.environ if environ is None else environ
     # Absolute, because an agent reads its brief from another working directory.
-    return Path(os.path.abspath(environ[HOME_VARIABLE])) if environ.get(HOME_VARIABLE) else Path.home() / ".hammer"
+    if environ.get(HOME_VARIABLE):
+        return Path(os.path.abspath(environ[HOME_VARIABLE]))
+    folder = program_directory(module_file)
+    if any(part in ("site-packages", "dist-packages") for part in folder.parts):
+        return Path.home() / DATA_FOLDER
+    return folder / DATA_FOLDER
 
 
 def check_name(kind, name):
@@ -292,6 +328,39 @@ def _setting(path, settings, key, accepts, expected, default=_ABSENT):
     if not accepts(value):
         raise StoreError(f"{path}: settings.{key} is {value!r} but must be {expected}; the file was left unchanged")
     return value
+
+
+def suggest_name(directory, taken=()):
+    """Return a campaign name made from a directory's name that no campaign has yet."""
+    base = re.sub(r"[^a-z0-9]+", "-", Path(directory).name.lower()).strip("-") or "work"
+    name, count = base[:NAME_LIMIT].strip("-"), 1
+    while name in taken:
+        count += 1
+        suffix = f"-{count}"
+        name = base[: NAME_LIMIT - len(suffix)].strip("-") + suffix
+    return name
+
+
+def place(directory):
+    """Return a directory as campaigns are matched by it: links followed, and case as the system compares it.
+
+    A campaign records its workspace with links followed, so a directory
+    reached through a link or a junction is the same place as its target.
+    """
+    return os.path.normcase(os.path.realpath(directory))
+
+
+def campaign_for(home_directory, directory):
+    """Return the names of the campaigns whose workspace is this directory."""
+    wanted = place(directory)
+    found = []
+    for name in campaigns(home_directory):
+        try:
+            if place(open_campaign(home_directory, name).workspace) == wanted:
+                found.append(name)
+        except StoreError:
+            continue
+    return found
 
 
 def open_campaign(home_directory, name):
@@ -518,10 +587,16 @@ def settle_role(files, role, set_name=None):
         chosen = found.roles.get(role, {})
     provider = chosen.get("provider") or found.default_provider
     if not provider:
-        raise StoreError(f"no tool is set for {label}: set {where}.provider or defaults.provider in {places}")
+        raise StoreError(
+            f"no tool is set for {label}: set {where}.provider or defaults.provider in {places}",
+            hint=f"hammer config set defaults.provider TOOL   (TOOL is one of: {', '.join(item.key for item in providers.PROVIDERS)})",
+        )
     model = chosen.get("model") or found.models.get(provider)
     if not model:
-        raise StoreError(f"no model is set for {label}: set {where}.model or models.{provider} in {places}")
+        raise StoreError(
+            f"no model is set for {label}: set {where}.model or models.{provider} in {places}",
+            hint=f"hammer config set models.{provider} MODEL   (MODEL is a model name as {provider} itself accepts it)",
+        )
     return Profile(label, provider, model, chosen.get("effort"))
 
 
@@ -942,6 +1017,29 @@ def queue(campaign, name, text):
         write_agent(campaign, agent)
         _publish(agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md", (text if text.endswith("\n") else text + "\n").encode("utf-8"))
     return number
+
+
+def withdraw(campaign, name, number=None):
+    """Take one queued input back before a turn is given it; return (number, text).
+
+    Without a number, the input queued last is taken back. An input a turn
+    has already taken is refused: the turn has it.
+    """
+    with agent_lock(campaign, name):
+        read_agent(campaign, name)
+        waiting = inbox(campaign, name)
+        if not waiting:
+            raise StoreError(f"nothing is queued for {name}; there is no input to take back")
+        number = waiting[-1] if number is None else number
+        if number not in waiting:
+            raise StoreError(
+                f"input {ordinal(number)} is not queued for {name}; queued now: {', '.join(ordinal(item) for item in waiting)}. "
+                "An input a turn has taken cannot be taken back"
+            )
+        path = agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md"
+        text = path.read_text(encoding="utf-8", errors="replace")
+        _retrying(path.unlink)
+    return number, text
 
 
 def take_inbox(campaign, name, destination):

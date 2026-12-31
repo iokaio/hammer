@@ -407,10 +407,14 @@ class RoleCommandTests(RoleCase):
         self.assertIn("  peer-reviewer of pair set planning: copilot, model model-a, effort high\n", output)
 
         self.assertEqual(self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))[0], 0)
-        self.assertEqual(self.run_cli("agent", "add", "work", "lead", "--role", "coordinator")[1], "Added agent lead as coordinator: copilot, model model-big\n")
         self.assertEqual(
-            self.run_cli("agent", "add", "work", "checker", "--role", "peer-reviewer", "--set", "planning")[1],
-            "Added agent checker as peer-reviewer of pair set planning: copilot, model model-a, effort high\n",
+            self.run_cli("agent", "add", "work", "lead", "--role", "coordinator")[1],
+            'Added agent lead as coordinator: copilot, model model-big\nNext, give it work: hammer agent send work lead "what to do"\n',
+        )
+        self.assertTrue(
+            self.run_cli("agent", "add", "work", "checker", "--role", "peer-reviewer", "--set", "planning")[1].startswith(
+                "Added agent checker as peer-reviewer of pair set planning: copilot, model model-a, effort high\n"
+            )
         )
         self.assertIn("  lead: idle, coordinator, 0 turns\n", self.run_cli("campaign", "status", "work")[1])
 
@@ -433,6 +437,7 @@ class RoleCommandTests(RoleCase):
         self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))
         cases = {
             ("agent", "add", "work", "lead", "--role", "coordinator"): "no tool is set for coordinator: set roles.coordinator.provider or defaults.provider in",
+            ("agent", "add", "work", "other", "--role", "troubleshooter"): "Type: hammer config set defaults.provider TOOL   (TOOL is one of: codex, copilot, claude, antigravity, grok)",
             ("agent", "add", "work", "lead", "--role", "peer-writer", "--set", "missing"): "no pair set named missing",
             ("config", "set", "roles.boss.model", "m"): "roles.boss.model is not a setting",
             ("config", "set", "defaults.provider", "other"): "defaults.provider is 'other'; known providers:",
@@ -443,7 +448,8 @@ class RoleCommandTests(RoleCase):
                 status, _output, errors = self.run_cli(*arguments)
                 self.assertEqual(status, 1)
                 self.assertIn(message, errors)
-                self.assertEqual(errors.count("\n"), 1)
+                # One line says what is wrong; a second may name the command that puts it right.
+                self.assertEqual(len([line for line in errors.splitlines() if not line.startswith("  Type: ")]), 1)
         self.assertEqual(self.path.read_text(encoding="utf-8"), '[models]\ncopilot = "model-a"\n')
 
 

@@ -14,9 +14,12 @@ no path is ever taken from a request.
 """
 
 import hmac
+import html
 import http.server
 import json
+import os
 import secrets
+import string
 import socket
 import sys
 import threading
@@ -24,8 +27,9 @@ import urllib.parse
 import webbrowser
 from datetime import datetime, timezone
 from importlib import resources
+from pathlib import Path
 
-from . import engine, providers, records, store
+from . import VERSION_LINE, engine, providers, records, store
 
 ADDRESS = "127.0.0.1"
 TOKEN_HEADER = "X-Hammer-Token"
@@ -34,7 +38,9 @@ BODY_LIMIT_BYTES = 1_000_000
 # refusal reaches a sender that is still sending.
 DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop")
+# The most folders of one directory the chooser lists.
+PLACES_LIMIT = 2000
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
 SCOPES = ("home", "campaign")
@@ -58,6 +64,11 @@ class Refused(Exception):
 def page():
     """Return the page's HTML, which carries its own styles and script."""
     return resources.files("hammer").joinpath("pages", "view.html").read_text(encoding="utf-8")
+
+
+def tutorial():
+    """Return the tutorial's HTML: reading matter with its own styles, no script, and the version as --version prints it."""
+    return resources.files("hammer").joinpath("pages", "tutorial.html").read_text(encoding="utf-8").replace("__VERSION__", html.escape(VERSION_LINE))
 
 
 def _excerpt(text):
@@ -97,6 +108,8 @@ def state(campaign):
                 "problem": problem,
                 "turns": agent["turns"],
                 "queued": len(store.inbox(campaign, name)),
+                # Which inputs they are: one taken back and another sent leave the count as it was.
+                "inbox": store.inbox(campaign, name),
                 "blocked": agent["blocked"],
                 "running": running,
                 # When the running turn's tool last wrote anything: a long silence is the sign of a stall.
@@ -121,7 +134,81 @@ def state(campaign):
             "turn_time_limit_seconds": campaign.time_limit_seconds,
         },
         "agents": agents,
+        # What the page offers when an agent is added.
+        "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.ALL_ROLES],
+        "version": VERSION_LINE,
+        # Where everything hammer keeps is: the page says so, as hammer doctor does.
+        "data": str(campaign.home),
         "time": store.now(),
+    }
+
+
+def projects(home, here=None):
+    """Return the campaigns of the hammer home as the chooser lists them, the one for ``here`` first."""
+    found = []
+    wanted = store.place(here) if here else None
+    for name in store.campaigns(home):
+        try:
+            campaign = store.open_campaign(home, name)
+            holder = engine.holder(campaign)
+            found.append(
+                {
+                    "name": name,
+                    "workspace": campaign.workspace,
+                    "agents": [agent["name"] for agent in store.agents(campaign)],
+                    "engine": bool(holder and holder["running"]),
+                    "here": store.place(campaign.workspace) == wanted,
+                    "problem": None,
+                }
+            )
+        except store.StoreError as exc:
+            found.append({"name": name, "workspace": None, "agents": [], "engine": False, "here": False, "problem": str(exc)})
+    return sorted(found, key=lambda item: (not item["here"], item["name"]))
+
+
+def whole_path(path):
+    """Return a directory path that was given whole, or refuse it.
+
+    A path is whole when it would name the same place wherever hammer was
+    started. On Windows that takes a drive: ``\\work`` is not whole, though
+    Python 3.12 calls it absolute and Python 3.13 does not.
+    """
+    given = Path(os.path.expanduser(path)) if isinstance(path, str) and path else None
+    if given is None or not given.is_absolute():
+        raise store.StoreError("give the whole path of a directory, for example the one shown when this page opened")
+    return Path(os.path.abspath(given))
+
+
+def places(home, path):
+    """Return the folders inside one directory, by name, for choosing where a new campaign's agents work.
+
+    Only folder names are given. No file is named and nothing is read.
+    """
+    directory = whole_path(path)
+    names = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        names.append(entry.name)
+                except OSError:
+                    continue
+    except OSError as exc:
+        raise store.StoreError(f"{directory} cannot be opened as a directory: {exc.strerror or exc}") from None
+    names.sort(key=str.lower)
+    if sys.platform == "win32":
+        roots = [f"{letter}:\\" for letter in string.ascii_uppercase if os.path.isdir(f"{letter}:\\")]
+    else:
+        roots = ["/"]
+    return {
+        "path": str(directory),
+        "parent": None if directory.parent == directory else str(directory.parent),
+        "directories": names[:PLACES_LIMIT],
+        "more": max(0, len(names) - PLACES_LIMIT),
+        "shortcuts": [str(Path.home()), *roots],
+        "suggested": store.suggest_name(directory, store.campaigns(home)),
+        "campaigns": store.campaign_for(home, directory),
     }
 
 
@@ -144,6 +231,14 @@ def _ending(campaign, record, number):
     running = record["running"] if isinstance(record["running"], dict) else {}
     if running.get("turn") == number:
         return None, "running", None
+    if number > record["turns"]:
+        # A turn newer than any the agent's record counts is one an engine
+        # is starting right now: its directory is made a moment before the
+        # record says so. With no engine, it is one an engine left behind.
+        holder = engine.holder(campaign)
+        if holder and holder["running"]:
+            return None, "running", None
+        return None, "unrecorded", f"an engine stopped while it was starting this turn, which has no result in {path.parent}. The next hammer run records it as interrupted"
     return None, "unrecorded", f"this turn has no result on record in {path.parent}, and it is not running"
 
 
@@ -248,12 +343,32 @@ def output(campaign, name, number, offset):
     return {"events": events, "offset": after, "more": more, "outcome": outcome, "reason": reason}
 
 
+def add(campaign, name, role, pair_set=None):
+    """Add an agent with a role, as ``hammer agent add`` does; return what to tell the operator."""
+    if not role:
+        raise store.StoreError(f"choose a role for the agent: one of {', '.join(store.ALL_ROLES)}")
+    try:
+        agent = store.add_agent(campaign, name, None, role, pair_set or None)
+    except store.StoreError as exc:
+        # A role with no tool or model is put right from this same page.
+        raise store.StoreError(f"{exc}. Roles and models, at the top of this page, sets it" if exc.hint else str(exc)) from None
+    profile = store.assignment(campaign, agent)
+    return f"Added agent {name} as {store.assigned(agent)}: {profile.provider}, model {profile.model}. Type what it should do and press Send."
+
+
+def withdraw(campaign, name, number=None):
+    """Take a queued input back, as ``hammer agent withdraw`` does; return what to tell the operator and the text."""
+    number, text = store.withdraw(campaign, name, number)
+    return {"message": f"Took back input {store.ordinal(number)} from {name}; no turn will be given it.", "text": text}
+
+
 def act(campaign, action, name, text="", turn=None):
     """Do what a button asks by calling what the matching command calls; return what to tell the operator.
 
     ``turn`` is the turn the operator was looking at when they pressed the
     button. A stop, a retry or a release is refused when the agent has moved
-    on to another turn since.
+    on to another turn since. Adding an agent and taking input back carry
+    more than this and have functions of their own.
     """
     if action == "send":
         return f"Queued input {store.ordinal(store.queue(campaign, name, text))} for {name}. It is delivered when the agent's next turn starts."
@@ -355,10 +470,22 @@ class _Server(http.server.ThreadingHTTPServer):
 
 
 class Viewer:
-    """Serves one campaign's page until closed."""
+    """Serves one campaign's page until closed.
 
-    def __init__(self, campaign, port=0):
+    Started with no campaign and a hammer home, the page first asks which
+    campaign to open or where to start a new one. ``chosen`` is set once
+    that is decided; from then on the viewer is bound to that campaign.
+    """
+
+    def __init__(self, campaign, port=0, home=None, here=None):
         self.campaign = campaign
+        self.home = Path(home) if home else (campaign.home if campaign else None)
+        self.here = str(here) if here else None
+        self.choosing = campaign is None
+        self.chosen = threading.Event()
+        self._choice = threading.Lock()
+        if campaign is not None:
+            self.chosen.set()
         self.token = secrets.token_urlsafe(24)
         try:
             self._server = _Server((ADDRESS, port), self._handler())
@@ -389,6 +516,21 @@ class Viewer:
             self._thread.join()
             self._thread = None
         self._server.server_close()
+
+    def choose(self, name, workspace=None):
+        """Bind this viewer to a campaign: an existing one, or a new one for ``workspace``. Done once."""
+        with self._choice:
+            if self.campaign is not None:
+                raise store.StoreError(f"this page already shows campaign {self.campaign.name}; run hammer again to open another")
+            if workspace:
+                campaign = store.create_campaign(self.home, name, whole_path(workspace))
+                message = f"Created campaign {name}. Its agents work in {campaign.workspace}."
+            else:
+                campaign = store.open_campaign(self.home, name)
+                message = f"Opened campaign {name}."
+            self.campaign = campaign
+            self.chosen.set()
+        return message
 
     def open_browser(self):
         """Open the page in the operator's default browser; return whether a browser took it."""
@@ -474,6 +616,11 @@ class Viewer:
             nonce = secrets.token_urlsafe(16)
             policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             return 200, "text/html", page().replace("__NONCE__", nonce).encode("utf-8"), {"Content-Security-Policy": policy}
+        if parsed.path == "/tutorial":
+            # Reading matter that says nothing of any campaign: it runs no script and asks the server for nothing.
+            nonce = secrets.token_urlsafe(16)
+            policy = f"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            return 200, "text/html", tutorial().replace("__NONCE__", nonce).encode("utf-8"), {"Content-Security-Policy": policy}
         if not parsed.path.startswith("/api/"):
             raise Refused(404, "there is nothing at this address")
         self._check_token(request)
@@ -489,7 +636,11 @@ class Viewer:
             return value
 
         if parsed.path == "/api/state":
-            answer = state(self.campaign)
+            answer = state(self.campaign) if self.campaign else {"campaign": None, "projects": projects(self.home, self.here), "here": self.here, "version": VERSION_LINE, "data": str(self.home), "time": store.now()}
+        elif parsed.path == "/api/places" and self.choosing and self.campaign is None:
+            answer = places(self.home, query.get("path") or self.here)
+        elif self.campaign is None:
+            raise Refused(409, "no campaign is chosen yet; choose one on this page first")
         elif parsed.path == "/api/agent":
             answer = agent(self.campaign, query.get("name", ""))
         elif parsed.path == "/api/turn":
@@ -510,7 +661,7 @@ class Viewer:
             raise Refused(403, "a change must come from this hammer view's own page")
         self._check_token(request)
         path = urllib.parse.urlsplit(request.path).path
-        if path not in ("/api/action", "/api/settings"):
+        if path not in ("/api/action", "/api/settings", "/api/campaign") or (path == "/api/campaign" and not self.choosing):
             raise Refused(404, "there is nothing at this address")
         if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             raise Refused(415, "a change must be sent as JSON")
@@ -528,6 +679,12 @@ class Viewer:
             raise Refused(400, "the change is not readable JSON") from None
         if not isinstance(asked, dict):
             raise Refused(400, "a change is a JSON object")
+        if path == "/api/campaign":
+            if not isinstance(asked.get("name"), str) or not isinstance(asked.get("workspace", ""), str):
+                raise Refused(400, "choosing a campaign names it, and a new one also names its directory")
+            return 200, "application/json", json.dumps({"message": self.choose(asked["name"], asked.get("workspace") or None)}).encode("utf-8"), {}
+        if self.campaign is None:
+            raise Refused(409, "no campaign is chosen yet; choose one on this page first")
         if path == "/api/settings":
             changes, seen = asked.get("changes"), asked.get("seen")
             texts = lambda values: isinstance(values, dict) and all(isinstance(value, str) for value in values.values())  # noqa: E731
@@ -535,8 +692,15 @@ class Viewer:
                 raise Refused(400, "a change to the settings names where to save it and gives each setting as text")
             message = configure(self.campaign, asked["scope"], changes, seen)
         else:
-            turn_seen = asked.get("turn")
-            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text")) or not (turn_seen is None or (type(turn_seen) is int and turn_seen > 0)):
-                raise Refused(400, "a change names an action and an agent, and may carry text and the number of the turn it is about")
-            message = act(self.campaign, asked.get("action", ""), asked.get("agent", ""), asked.get("text", ""), turn_seen)
+            turn_seen, queued_input = asked.get("turn"), asked.get("input")
+            counts = all(value is None or (type(value) is int and value > 0) for value in (turn_seen, queued_input))
+            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text", "role", "set")) or not counts:
+                raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set and the number of the turn or queued input it is about")
+            action, name = asked.get("action", ""), asked.get("agent", "")
+            if action == "add":
+                message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""))
+            elif action == "withdraw":
+                return 200, "application/json", json.dumps(withdraw(self.campaign, name, queued_input)).encode("utf-8"), {}
+            else:
+                message = act(self.campaign, action, name, asked.get("text", ""), turn_seen)
         return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}

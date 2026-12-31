@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import os
 import subprocess
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import hammer
 from hammer import cli, compat, entry, providers
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,7 +80,7 @@ class DoctorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             with patch("hammer.cli.providers.probe", side_effect=lambda item: results.get(item.key, providers.Probe(item))), patch(
                 "hammer.cli.skills.destination", side_effect=lambda key, scope: Path(home) / key
-            ), contextlib.redirect_stdout(output):
+            ), patch.dict(os.environ, {"HAMMER_HOME": str(Path(home) / "data")}), contextlib.redirect_stdout(output):
                 status = cli.main(["doctor"])
         return status, output.getvalue()
 
@@ -90,15 +92,26 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("supported (3.12 or later)", output)
         self.assertIn("bundled: clarify-artifact, write-for-agents, write-for-humans", output)
         self.assertIn("0 of 3 installed by hammer", output)
-        self.assertTrue(output.rstrip().endswith("Ready to launch turns with: Copilot."))
+        self.assertIn("\nData: ", output)
+        self.assertIn("set HAMMER_HOME to keep it elsewhere", output)
+        # With no tool chosen yet, the last line is the command that chooses this one.
+        self.assertTrue(
+            output.rstrip().endswith(
+                "Ready to launch turns with: Copilot.\n"
+                "Next, choose the tool and its model: hammer config set defaults.provider copilot   then   hammer config set models.copilot MODEL"
+            ),
+            output,
+        )
 
     def test_a_tool_never_seen_to_work_is_marked_unverified(self):
-        item = providers.provider("grok")
+        # No tool hammer knows is in that state today; the mark is for the next one that is added before it is seen to work.
+        self.assertEqual([item.key for item in providers.PROVIDERS if item.unverified], [])
+        item = dataclasses.replace(providers.provider("grok"), unverified="no successful turn has been observed yet")
         probe = providers.Probe(item, "/bin/grok", "grok 1.0.122", (1, 0, 122), {name: True for name in item.capabilities})
         status, output = self.run_doctor({"grok": probe})
         self.assertEqual(status, 0)
         self.assertIn("headless turns: ready (unverified: no successful turn has been observed yet)", output)
-        self.assertTrue(output.rstrip().endswith("Ready to launch turns with: Grok (unverified)."))
+        self.assertIn("Ready to launch turns with: Grok (unverified).\n", output)
 
     def test_a_machine_without_a_launchable_tool_is_not_ready(self):
         item = providers.provider("codex")
@@ -108,6 +121,9 @@ class DoctorTests(unittest.TestCase):
                 status, output = self.run_doctor(results)
                 self.assertEqual(status, 1)
                 self.assertIn("Not ready: no installed AI tool can run headless turns through hammer.", output)
+
+
+ALL_COMMANDS = ("start", "ask", "send", "show", "withdraw", "stop", "retry", "release", "renew", "note", "doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor")
 
 
 class HelpTests(unittest.TestCase):
@@ -120,10 +136,33 @@ class HelpTests(unittest.TestCase):
 
     def test_the_first_help_lists_every_command_and_the_order_of_a_first_run(self):
         text = self.help_of()
-        for command in ("doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor"):
+        for command in ALL_COMMANDS:
             self.assertRegex(text, rf"\n    {command} +\S")
-        # The commands of a first run come in the order they are run in.
-        steps = ("a first run:", "hammer doctor ", "hammer config init ", "hammer campaign new NAME --workspace DIR ", "hammer agent add NAME AGENT --role coordinator ", 'hammer agent send NAME AGENT "what to do" ', "hammer run NAME --view ", "hammer COMMAND ACTION --help")
+        # The short way comes first, then the same command by command in the order they are run in, then the words and what a script needs.
+        steps = (
+            "the short way, from the directory the agents should work in:",
+            "  hammer                         open hammer in your browser",
+            '  hammer ask "what to do" ',
+            "  hammer show ",
+            "  hammer status ",
+            "the same, command by command:",
+            "hammer doctor ",
+            "hammer config set defaults.provider TOOL ",
+            "hammer config set models.TOOL MODEL ",
+            "hammer campaign new NAME --workspace DIR ",
+            "hammer agent add NAME AGENT --role coordinator ",
+            'hammer agent send NAME AGENT "what to do" ',
+            "hammer run NAME --view ",
+            "hammer agent show NAME AGENT ",
+            "the words used here:",
+            "  campaign  a project",
+            "  blocked ",
+            "  ledger ",
+            "for scripts and for agents that drive hammer:",
+            "Exit status 0 means the command did what it says",
+            "HAMMER_HOME",
+            "hammer COMMAND ACTION --help",
+        )
         places = [text.find(step) for step in steps]
         self.assertNotIn(-1, places, [step for step, place in zip(steps, places) if place < 0])
         self.assertEqual(places, sorted(places))
@@ -133,9 +172,9 @@ class HelpTests(unittest.TestCase):
             "skills": ("list", "install", "verify", "uninstall"),
             "config": ("init", "show", "set", "unset"),
             "campaign": ("new", "list", "status"),
-            "agent": ("add", "send", "retry", "release", "renew", "stop", "note"),
+            "agent": ("add", "send", "show", "withdraw", "retry", "release", "renew", "stop", "note"),
         }
-        for command in ("doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor"):
+        for command in ALL_COMMANDS:
             listed = self.help_of(command)
             for action in actions.get(command, ()):
                 with self.subTest(command=command, action=action):
@@ -163,6 +202,25 @@ class SingleFileTests(unittest.TestCase):
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             self.assertEqual(done.stdout.splitlines(), ["clarify-artifact: installed", "write-for-agents: installed", "write-for-humans: installed"])
             self.assertTrue((Path(directory) / "skills" / "write-for-agents" / "references" / "writing-guidance.md").is_file())
+
+    def test_the_single_file_build_keeps_its_data_beside_itself_and_says_its_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            archive = build_pyz.build(folder / "hammer.pyz")
+            environment = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "HAMMER_HOME")}
+            run = lambda *arguments: subprocess.run([sys.executable, str(archive), *arguments], cwd=directory, env=environment, capture_output=True, encoding="utf-8")  # noqa: E731
+            done = run("config", "set", "defaults.provider", "copilot")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            self.assertIn(f"Set defaults.provider in {folder / '.hammer' / 'config.toml'}", done.stdout)
+            self.assertTrue((folder / ".hammer" / "config.toml").is_file())
+            version = run("--version")
+            self.assertEqual((version.returncode, version.stdout, version.stderr), (0, f"HAL {hammer.__version__}\n", ""))
+
+    def test_the_version_stays_on_9000_42_and_only_its_last_number_changes(self):
+        self.assertRegex(hammer.__version__, r"\A9000\.42\.[1-9][0-9]*\Z")
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn(f'\nversion = "{hammer.__version__}"\n', project)
+        self.assertIn(f"\n## {hammer.__version__}", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
 
     def test_the_single_file_build_carries_the_page_of_the_browser_view(self):
         with tempfile.TemporaryDirectory() as directory:

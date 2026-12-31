@@ -1,0 +1,616 @@
+"""The commands a newcomer and a script use: the short forms, ask, show, withdraw, and the page hammer opens on."""
+
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import hammer
+import stand_in
+from hammer import cli, engine, store, view
+
+ONE_TOOL = '[defaults]\nprovider = "copilot"\n[models]\ncopilot = "model-a"\n'
+
+
+class _StandInEngines:
+    """The engine module as the commands see it, with engines that launch the stand-in tool."""
+
+    def __init__(self, state):
+        self._state = state
+
+    def __getattr__(self, name):
+        return getattr(engine, name)
+
+    def Engine(self, campaign, report=None, only=None):
+        return stand_in.make_engine(campaign, self._state, report, only)
+
+
+class CommandCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.home, self.state, self.workspace, self.other = root / "home", root / "state", root / "orders-service", root / "elsewhere"
+        for directory in (self.home, self.state, self.workspace, self.other):
+            directory.mkdir()
+        (self.home / "config.toml").write_text(ONE_TOOL, encoding="utf-8")
+        before = Path.cwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.workspace)
+        # Turns the commands start run on the stand-in tool, as everywhere in the suite.
+        patched = mock.patch.object(cli, "engine", _StandInEngines(self.state))
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def run_cli(self, *arguments, answers=None, interactive=False):
+        output, errors = io.StringIO(), io.StringIO()
+        given = list(answers or [])
+
+        def answer(_question):
+            if not given:
+                raise EOFError
+            return given.pop(0)
+
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), mock.patch.object(cli, "_interactive", lambda: interactive), mock.patch(
+            "builtins.input", answer
+        ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = cli.main(list(arguments))
+        return status, output.getvalue(), errors.getvalue()
+
+    def campaign(self, name="orders", workspace=None):
+        return store.create_campaign(self.home, name, workspace or self.workspace)
+
+    def wait_for(self, condition, seconds=20):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "what the test waited for never happened")
+            time.sleep(0.05)
+
+
+class DirectoryTests(CommandCase):
+    def test_the_campaign_of_the_directory_and_its_only_agent_need_no_naming(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+
+        self.assertEqual(self.run_cli("send", "say: one")[0], 0)
+        self.assertEqual(store.inbox(campaign, "lead"), [1])
+        status, output, _errors = self.run_cli("status")
+        self.assertEqual(status, 0)
+        self.assertIn("  lead: queued, coordinator, 0 turns\n", output)
+        self.assertEqual(self.run_cli("run")[0], 0)
+        status, output, _errors = self.run_cli("show")
+        self.assertEqual(status, 0)
+        self.assertIn("lead, turn 1 of 1: completed (copilot, model model-a)", output)
+        self.assertIn("--- reply ---\nturn 1: say: one\n", output)
+
+    def test_a_directory_with_no_campaign_or_with_two_and_a_campaign_with_no_or_several_agents_are_refused_by_name(self):
+        status, _output, errors = self.run_cli("status")
+        self.assertEqual(status, 1)
+        self.assertIn(f"no campaign is for this directory, {Path.cwd()}", errors)
+        self.assertIn("  Type: hammer   (opens the page, where you start a campaign in any directory)", errors)
+
+        campaign = self.campaign()
+        status, _output, errors = self.run_cli("show")
+        self.assertEqual(status, 1)
+        self.assertIn("campaign orders has no agents yet\n  Type: hammer agent add orders lead --role coordinator", errors)
+        store.add_agent(campaign, "lead", role="coordinator")
+        store.add_agent(campaign, "checker", role="troubleshooter")
+        status, _output, errors = self.run_cli("send", "say: one")
+        self.assertEqual((status, store.inbox(campaign, "lead"), store.inbox(campaign, "checker")), (1, [], []))
+        self.assertIn("campaign orders has 2 agents: checker, lead. Name the one you mean", errors)
+        self.assertEqual(self.run_cli("send", "say: one", "--to", "checker")[0], 0)
+        self.assertEqual(store.inbox(campaign, "checker"), [1])
+
+        self.campaign("orders-again")
+        status, _output, errors = self.run_cli("status")
+        self.assertEqual(status, 1)
+        self.assertIn("2 campaigns are for this directory", errors)
+        self.assertIn("orders, orders-again. Name the one you mean", errors)
+        self.assertEqual(self.run_cli("status", "orders-again")[0], 0)
+        self.assertEqual(self.run_cli("send", "say: two", "--to", "lead", "--campaign", "orders")[0], 0)
+
+    def test_status_takes_a_campaign_name_and_says_what_a_missing_plan_is(self):
+        self.campaign("billing", self.other)
+        status, output, _errors = self.run_cli("status", "billing")
+        self.assertEqual(status, 0)
+        self.assertIn("Campaign billing: workspace", output)
+        status, _output, errors = self.run_cli("monitor", "billing")
+        self.assertEqual((status, errors), (1, "hammer: there is no plan file named billing. Watch a campaign with: hammer view\n"))
+
+    def test_status_reads_a_campaign_whose_name_is_also_a_folder_here_and_a_plan_only_from_a_file(self):
+        # A campaign named as a folder of the directory the command runs in is still a campaign.
+        (self.workspace / "docs").mkdir()
+        self.campaign("docs", self.other)
+        status, output, _errors = self.run_cli("status", "docs", "--json")
+        self.assertEqual((status, json.loads(output)["campaign"]), (0, "docs"))
+        # A path that could only be a plan is read as one, there or not.
+        status, _output, errors = self.run_cli("status", "plans/missing.json")
+        self.assertEqual(status, 1)
+        self.assertNotIn("campaign name", errors)
+        plan = self.workspace / "plan.json"
+        plan.write_text("{}", encoding="utf-8")
+        status, output, errors = self.run_cli("status", "plan.json", "--json")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("--json prints a campaign's status, and plan.json is a plan file", errors)
+
+    def test_hammer_alone_prints_its_help_where_there_is_no_terminal_and_a_group_alone_prints_its_own(self):
+        status, output, errors = self.run_cli()
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("the short way, from the directory the agents should work in:", output)
+        status, output, errors = self.run_cli("agent")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("usage: hammer agent", output)
+        self.assertRegex(output, r"\n    withdraw +\S")
+
+
+class AskTests(CommandCase):
+    def test_ask_runs_the_turn_and_prints_only_the_reply_on_standard_output(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+
+        status, output, errors = self.run_cli("ask", "run: git status\nsay: hello")
+
+        self.assertEqual((status, output), (0, "turn 1: say: hello\n"))
+        self.assertIn("lead: turn 1 started on copilot with model model-a\n", errors)
+        self.assertIn("lead: turn 1 completed\n", errors)
+        self.assertIn("   tool  shell git status\n", errors)
+        self.assertNotIn("replied in turn", errors)
+
+    def test_ask_adds_the_first_agent_and_says_the_command_for_it(self):
+        campaign = self.campaign()
+        status, output, errors = self.run_cli("ask", "say: hello")
+        self.assertEqual((status, output), (0, "turn 1: say: hello\n"))
+        self.assertIn("Added the campaign's first agent, lead, as coordinator: copilot, model model-a. The command for this: hammer agent add orders lead --role coordinator", errors)
+        self.assertEqual([agent["name"] for agent in store.agents(campaign)], ["lead"])
+
+    def test_ask_reports_a_turn_that_did_not_complete_and_refuses_a_blocked_agent(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+
+        status, output, errors = self.run_cli("ask", "stand-in: fail\nsay: no")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("lead, turn 1 failed: the tool exited with status 1", errors)
+        # The commands name the campaign, the agent and the turn, so they work from any directory.
+        self.assertIn("To give it that input again: hammer agent retry orders lead   To drop that input: hammer agent release orders lead   What the tool did: hammer agent show orders lead --turn 1 --output", errors)
+
+        status, output, errors = self.run_cli("ask", "say: again")
+        self.assertEqual((status, output, store.inbox(campaign, "lead")), (1, "", []))
+        self.assertIn("lead is blocked: turn 1 failed", errors)
+        self.assertIn("  Type: hammer agent retry orders lead", errors)
+        self.assertEqual(self.run_cli("release")[0], 0)
+        self.assertEqual(self.run_cli("ask", "say: again")[:2], (0, "turn 2: say: again\n"))
+
+    def test_ask_waits_for_an_engine_that_is_already_running_the_campaign(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        failures = []
+
+        def other_engine():
+            # Another engine has the campaign when ask looks, watches for input and ends once it has run the turn.
+            try:
+                stand_in.make_engine(campaign, self.state).run(watch=True, until=lambda: (store.turn_directory(campaign, "lead", 1) / "result.json").exists())
+            except Exception as exc:  # Reported by the test's own thread.
+                failures.append(exc)
+
+        thread = threading.Thread(target=other_engine, daemon=True)
+        thread.start()
+        self.wait_for(lambda: (engine.holder(campaign) or {}).get("running"))
+        status, output, errors = self.run_cli("ask", "say: through the other engine")
+        thread.join(20)
+
+        self.assertEqual(failures, [])
+        self.assertEqual((status, output), (0, "turn 1: say: through the other engine\n"))
+        self.assertIn("Queued input 001 for lead.\n", errors)
+        self.assertIn(f"The engine that is running this campaign (process {os.getpid()}) gives it to lead; waiting for the turn.", errors)
+        self.assertNotIn("turn 1 started", errors)
+
+    def held_by_another_engine(self, campaign, then):
+        """Hold the campaign as an engine would, with no turn started, until ``then`` returns."""
+        held, failures = threading.Event(), []
+
+        def hold():
+            try:
+                with engine.Lock(campaign):
+                    held.set()
+                    then()
+            except Exception as exc:  # Reported by the test's own thread.
+                failures.append(exc)
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        self.assertTrue(held.wait(20))
+        return thread, failures
+
+    def test_ask_stops_waiting_when_its_input_is_taken_back(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+
+        def take_back():
+            self.wait_for(lambda: store.inbox(campaign, "lead"))
+            store.withdraw(campaign, "lead")
+            time.sleep(1.5)  # The engine is still there when ask next looks.
+
+        thread, failures = self.held_by_another_engine(campaign, take_back)
+        status, output, errors = self.run_cli("ask", "say: never mind")
+        thread.join(20)
+        self.assertEqual((failures, status, output), ([], 1, ""))
+        self.assertIn("Input 001 was taken back before a turn was given it, so there is no reply.", errors)
+        self.assertEqual(store.turn_numbers(campaign, "lead"), [])
+
+    def test_ask_runs_the_turn_itself_when_the_engine_it_waited_on_stops(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        thread, failures = self.held_by_another_engine(campaign, lambda: self.wait_for(lambda: store.inbox(campaign, "lead")))
+        status, output, errors = self.run_cli("ask", "say: carried on")
+        thread.join(20)
+        self.assertEqual((failures, status, output), ([], 0, "turn 1: say: carried on\n"))
+        self.assertIn("waiting for the turn", errors)
+        self.assertIn("lead: turn 1 completed\n", errors)
+
+    def test_ask_says_when_the_agent_became_blocked_on_an_earlier_turn(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        number = store.queue(campaign, "lead", "say: waiting")
+        self.assertIsNone(cli._waits_on(campaign, "lead", number, 0))
+        record = store.read_agent(campaign, "lead")
+        record.update(status="blocked", blocked={"turn": 3, "outcome": "failed", "reason": "the tool exited with status 1"})
+        store.write_agent(campaign, record)
+        said = cli._waits_on(campaign, "lead", number, 0)
+        self.assertIn("lead is blocked: turn 3 failed, the tool exited with status 1. Input 001 waits until that turn is retried or released:", said)
+        self.assertIn("hammer agent retry orders lead", said)
+        # Once a turn has taken the input, the block is that turn's own outcome and not a reason to stop waiting.
+        (store.turn_directory(campaign, "lead", 4) / "input").mkdir(parents=True)
+        os.replace(store.agent_directory(campaign, "lead") / "inbox" / "001.md", store.turn_directory(campaign, "lead", 4) / "input" / "001.md")
+        self.assertIsNone(cli._waits_on(campaign, "lead", number, 0))
+
+    def test_ask_starts_only_the_agent_it_asks_and_leaves_the_others_queued(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        store.add_agent(campaign, "checker", role="troubleshooter")
+        store.queue(campaign, "checker", "say: not now")
+        store.queue(campaign, "lead", "say: an earlier input")
+
+        status, output, _errors = self.run_cli("ask", "--to", "lead", "say: this one")
+
+        # Inputs queued for one agent are given to it together; the other agent's input still waits.
+        self.assertEqual((status, output), (0, "turn 1: say: an earlier input | say: this one\n"))
+        self.assertEqual((store.inbox(campaign, "checker"), store.turn_numbers(campaign, "checker")), ([1], []))
+
+    def test_ask_takes_its_outcome_from_the_turn_that_first_took_the_input(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        # A turn that completed and reported another model than the one asked for leaves its agent blocked.
+        status, output, errors = self.run_cli("ask", "stand-in: model model-z\nsay: hello")
+        self.assertEqual((status, output), (1, "turn 1: say: hello\n"))
+        self.assertIn("lead, turn 1 completed: ", errors)
+        # A retry gives the same input to a later turn: the first turn stays the one the input was queued for.
+        store.retry(campaign, "lead")
+        stand_in.make_engine(campaign, self.state).run()
+        self.assertEqual(store.turn_numbers(campaign, "lead"), [1, 2])
+        self.assertEqual(cli._turn_given(campaign, "lead", 1), 1)
+        self.assertEqual(cli._turn_given(campaign, "lead", 1, after=1), 2)
+
+    def test_ask_adds_the_first_agent_from_the_campaigns_own_configuration(self):
+        campaign = self.campaign()
+        (self.home / "config.toml").write_text("", encoding="utf-8")
+        (campaign.directory / "config.toml").write_text('[defaults]\nprovider = "copilot"\n\n[models]\ncopilot = "model-c"\n', encoding="utf-8")
+        status, output, errors = self.run_cli("ask", "say: hello")
+        self.assertEqual((status, output), (0, "turn 1: say: hello\n"))
+        self.assertIn("lead, as coordinator: copilot, model model-c.", errors)
+
+    def test_a_first_ask_in_a_terminal_asks_for_what_is_missing_and_nothing_is_asked_without_one(self):
+        (self.home / "config.toml").unlink()
+        status, _output, errors = self.run_cli("ask", "say: hello")
+        self.assertEqual(status, 1)
+        self.assertIn("no campaign is for this directory", errors)
+        self.assertEqual(store.campaigns(self.home), [])
+
+        ready = stand_in.probe("copilot")
+        with mock.patch.object(cli.providers, "probe", lambda item: ready if item.key == "copilot" else cli.providers.Probe(item)):
+            # Enter takes the only tool that is ready; the model has no default; Enter takes the suggested name.
+            status, output, errors = self.run_cli("ask", "say: hello", answers=["", "", "model-a", ""], interactive=True)
+
+        self.assertEqual(status, 0, errors)
+        # What was set up is said on standard error, so standard output ends with the reply and nothing follows it.
+        self.assertIn("Saved. The command for this: hammer config set defaults.provider copilot", errors)
+        self.assertIn("an answer is needed; Ctrl+C stops", output)
+        self.assertIn("Saved. The command for this: hammer config set models.copilot model-a", errors)
+        self.assertIn(f"Created. The command for this: hammer campaign new orders-service --workspace {self.workspace}", errors)
+        self.assertTrue(output.endswith("turn 1: say: hello\n"))
+        self.assertIn("# hammer configuration.", (self.home / "config.toml").read_text(encoding="utf-8"))
+        self.assertEqual(store.campaign_for(self.home, self.workspace), ["orders-service"])
+
+
+class ReadingTests(CommandCase):
+    def setUp(self):
+        super().setUp()
+        self.made = self.campaign()
+        store.add_agent(self.made, "lead", role="coordinator")
+
+    def test_show_lists_turns_and_queued_input_prints_the_ledger_and_gives_json(self):
+        self.assertEqual(self.run_cli("show")[1], 'lead has had no turn yet; nothing is queued for it.\nGive it work: hammer agent send orders lead "what to do"\n')
+        self.run_cli("ask", "say: one")
+        self.run_cli("ask", "stand-in: fail\nsay: two")
+        self.run_cli("release")
+        self.run_cli("send", "say: three and more")
+        self.run_cli("note", "Round once, after summing.")
+
+        self.assertEqual(
+            self.run_cli("agent", "show", "orders", "lead", "--list")[1].splitlines(),
+            [
+                "lead: queued, coordinator",
+                "  turn 1: completed",
+                "  turn 2: failed (the tool exited with status 1 and reported status 1; the stand-in was told to fail)",
+                "  input 003: queued  say: three and more",
+                "One turn in full: hammer agent show orders lead --turn N",
+            ],
+        )
+        self.assertIn("Round once, after summing.", self.run_cli("show", "--ledger")[1])
+        output = self.run_cli("show", "--turn", "2", "--output")[1]
+        self.assertIn("lead, turn 2 of 2: failed (copilot, model model-a)\nReason: the tool exited with status 1", output)
+        self.assertIn("--- what the tool did ---\n", output)
+        self.assertIn(" error  the stand-in was told to fail\n", output)
+        self.assertIn("--- reply ---\n(no reply on record)\n", output)
+        self.assertEqual(json.loads(self.run_cli("show", "--json", "--turn", "1")[1]), view.turn(self.made, "lead", 1))
+        self.assertEqual(json.loads(self.run_cli("show", "--json", "--list")[1]), view.agent(self.made, "lead"))
+        # Each shape of --json is one thing, and a combination it cannot give is refused and not half given.
+        self.assertEqual(json.loads(self.run_cli("show", "--json", "--ledger")[1]), {"name": "lead", "ledger": view.agent(self.made, "lead")["ledger"]})
+        status, output, errors = self.run_cli("show", "--json", "--output")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("--json does not carry --output", errors)
+        state = json.loads(self.run_cli("status", "--json")[1])
+        self.assertEqual((state["campaign"], state["agents"][0]["name"], state["agents"][0]["queued"]), ("orders", "lead", 1))
+        status, _output, errors = self.run_cli("show", "--turn", "9")
+        self.assertEqual((status, errors), (1, "hammer: agent lead has no turn 9; its turns are 1 to 2\n"))
+        store.add_agent(self.made, "newcomer", role="troubleshooter")
+        status, output, errors = self.run_cli("agent", "show", self.made.name, "newcomer", "--json")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("newcomer has had no turn yet, so there is no turn to print", errors)
+
+    def test_queued_input_is_taken_back_and_a_turn_keeps_what_it_took(self):
+        self.run_cli("send", "say: first")
+        self.run_cli("send", "say: second")
+        self.assertEqual(self.run_cli("withdraw")[1], "Took back input 002 from lead; no turn will be given it. It said:\nsay: second\n")
+        status, _output, errors = self.run_cli("withdraw", "--input", "7")
+        self.assertEqual(status, 1)
+        self.assertIn("input 007 is not queued for lead; queued now: 001. An input a turn has taken cannot be taken back", errors)
+        self.run_cli("run")
+        status, _output, errors = self.run_cli("withdraw")
+        self.assertEqual((status, errors), (1, "hammer: nothing is queued for lead; there is no input to take back\n"))
+        self.assertEqual(view.turn(self.made, "lead", 1)["input"], "say: first")
+
+    def test_retry_and_release_meant_for_another_turn_change_nothing(self):
+        self.run_cli("ask", "stand-in: fail\nsay: no")
+        for action in ("retry", "release"):
+            status, _output, errors = self.run_cli(action, "--turn", "2")
+            self.assertEqual((status, errors), (1, "hammer: agent lead is now blocked on turn 1, not turn 2; nothing was changed\n"))
+        self.assertEqual(self.run_cli("agent", "release", "orders", "lead", "--turn", "1")[0], 0)
+
+    def test_the_engine_prints_the_start_of_each_reply_and_where_the_rest_is(self):
+        said = []
+        store.queue(self.made, "lead", "say: a short reply")
+        stand_in.make_engine(self.made, self.state, said.append).run()
+        self.assertEqual(said[-2:], ["lead: turn 1 completed", "lead replied in turn 1:\n  | turn 1: say: a short reply"])
+
+        lines = engine.reply_lines(self.made, "lead", 4, "\n".join(f"line {number}" for number in range(40))).splitlines()
+        self.assertEqual((lines[0], lines[1], lines[20], len(lines)), ("lead replied in turn 4:", "  | line 0", "  | line 19", 22))
+        self.assertEqual(lines[-1], "  | ... the whole reply: hammer agent show orders lead --turn 4")
+        long_line = engine.reply_lines(self.made, "lead", 4, "x" * 5000).splitlines()
+        self.assertEqual((len(long_line), len(long_line[1])), (3, engine.REPLY_CHARACTERS + 4))
+
+    def test_a_setting_that_changes_nothing_says_so_and_the_first_one_makes_the_explained_file(self):
+        (self.home / "config.toml").unlink()
+        self.assertIn("Set defaults.provider in", self.run_cli("config", "set", "defaults.provider", "copilot")[1])
+        self.assertIn("# hammer configuration.", (self.home / "config.toml").read_text(encoding="utf-8"))
+        self.assertIn("hammer does not check a model or effort name", self.run_cli("config", "set", "models.copilot", "model-a")[1])
+        self.assertIn("models.copilot is already model-a in", self.run_cli("config", "set", "models.copilot", "model-a")[1])
+        self.assertIn("models.codex was not set in", self.run_cli("config", "unset", "models.codex")[1])
+        (self.home / "config.toml").unlink()
+        self.assertIn("config.toml (not written yet)", self.run_cli("config", "show")[1])
+        self.assertIn("To make the roles usable: hammer config set defaults.provider TOOL", self.run_cli("config", "show")[1])
+
+    def test_every_action_of_the_page_has_a_command(self):
+        parser = cli._parser()
+        agent_actions = set(parser.groups["agent"]._subparsers._group_actions[0].choices)
+        for action in view.ACTIONS:
+            with self.subTest(action=action):
+                # Retrying in a fresh session is the retry command with --new-session.
+                self.assertIn("retry" if action == "retry-fresh" else action, agent_actions)
+        self.assertIn("--new-session", parser.groups["agent"]._subparsers._group_actions[0].choices["retry"].format_help())
+
+
+class StartTests(CommandCase):
+    """What hammer with no command serves: the campaigns there are, a directory to start one in, then that campaign."""
+
+    def setUp(self):
+        super().setUp()
+        (self.workspace / "api").mkdir()
+        (self.workspace / "web").mkdir()
+        (self.workspace / "notes.txt").write_text("not a folder", encoding="utf-8")
+        billing = self.campaign("billing", self.other)
+        store.add_agent(billing, "lead", role="coordinator")
+        self.viewer = view.Viewer(None, home=self.home, here=self.workspace).start()
+        self.addCleanup(self.viewer.close)
+        self.base = f"http://127.0.0.1:{self.viewer.port}"
+
+    def request(self, path, body=None):
+        headers = {view.TOKEN_HEADER: self.viewer.token}
+        if body is not None:
+            headers.update({"Content-Type": "application/json", "Origin": self.base})
+        asked = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode("utf-8"), headers=headers)
+        try:
+            with urllib.request.urlopen(asked, timeout=10) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read().decode("utf-8"))
+
+    def test_before_a_campaign_is_chosen_the_page_is_given_the_campaigns_and_folder_names_only(self):
+        status, state = self.request("/api/state")
+        self.assertEqual((status, state["campaign"], state["here"]), (200, None, str(self.workspace)))
+        # The pages show the version as hammer --version prints it.
+        self.assertEqual(state["version"], f"HAL {hammer.__version__}")
+        # And where everything is kept, before a campaign is chosen and after.
+        self.assertEqual((state["data"], view.state(store.open_campaign(self.home, "billing"))["data"]), (str(self.home), str(self.home)))
+        self.assertEqual(view.state(store.open_campaign(self.home, "billing"))["version"], state["version"])
+        self.assertEqual(
+            state["projects"],
+            [{"name": "billing", "workspace": str(self.other), "agents": ["lead"], "engine": False, "here": False, "problem": None}],
+        )
+        status, place = self.request("/api/places")
+        self.assertEqual((status, place["path"], place["directories"], place["suggested"]), (200, str(self.workspace), ["api", "web"], "orders-service"))
+        self.assertEqual((place["parent"], place["campaigns"], place["more"]), (str(self.workspace.parent), [], 0))
+        status, place = self.request("/api/places?path=" + urllib.request.quote(str(self.other)))
+        self.assertEqual((status, place["campaigns"], place["suggested"]), (200, ["billing"], "elsewhere"))
+        for path, message in (("relative/path", "give the whole path of a directory"), (str(self.workspace / "notes.txt"), "cannot be opened as a directory"), (str(self.workspace / "none"), "cannot be opened as a directory")):
+            with self.subTest(path=path):
+                status, answer = self.request("/api/places?path=" + urllib.request.quote(path))
+                self.assertEqual(status, 400)
+                self.assertIn(message, answer["error"])
+        for path in ("/api/agent?name=lead", "/api/settings"):
+            self.assertEqual(self.request(path), (409, {"error": "no campaign is chosen yet; choose one on this page first"}))
+        self.assertEqual(self.request("/api/action", {"action": "send", "agent": "lead", "text": "x"})[0], 409)
+
+    def test_a_new_campaign_is_started_in_the_chosen_directory_and_the_viewer_is_then_bound_to_it(self):
+        self.assertEqual(self.request("/api/campaign", {"name": "Bad Name", "workspace": str(self.workspace)})[0], 400)
+        self.assertEqual(self.request("/api/campaign", {"name": "orders", "workspace": "relative"})[0], 400)
+        self.assertEqual(self.request("/api/campaign", {"name": "orders", "workspace": str(self.workspace / "none")})[0], 400)
+        self.assertFalse(self.viewer.chosen.is_set())
+
+        status, answer = self.request("/api/campaign", {"name": "orders", "workspace": str(self.workspace / "api")})
+
+        self.assertEqual((status, answer), (200, {"message": f"Created campaign orders. Its agents work in {self.workspace / 'api'}."}))
+        self.assertTrue(self.viewer.chosen.is_set())
+        made = store.open_campaign(self.home, "orders")
+        self.assertEqual((made.workspace, made.allow_all_tools), (str(self.workspace / "api"), False))
+        status, state = self.request("/api/state")
+        self.assertEqual((state["campaign"], state["agents"], [role["role"] for role in state["roles"]]), ("orders", [], list(store.ALL_ROLES)))
+        # Chosen once: the folder listing closes and no other campaign can be opened or made from this page.
+        self.assertEqual(self.request("/api/places")[0], 404)
+        status, answer = self.request("/api/campaign", {"name": "billing"})
+        self.assertEqual((status, answer["error"]), (400, "this page already shows campaign orders; run hammer again to open another"))
+
+    def test_an_existing_campaign_is_opened_and_a_viewer_started_for_one_campaign_has_no_chooser(self):
+        self.assertEqual(self.request("/api/campaign", {"name": "missing"})[0], 400)
+        self.assertEqual(self.request("/api/campaign", {"name": "billing"}), (200, {"message": "Opened campaign billing."}))
+        self.assertEqual(self.request("/api/state")[1]["campaign"], "billing")
+
+        bound = view.Viewer(store.open_campaign(self.home, "billing")).start()
+        self.addCleanup(bound.close)
+        base, self.base, token, self.viewer.token = self.base, f"http://127.0.0.1:{bound.port}", self.viewer.token, bound.token
+        try:
+            self.assertEqual(self.request("/api/places")[0], 404)
+            self.assertEqual(self.request("/api/campaign", {"name": "billing"})[0], 404)
+        finally:
+            self.base, self.viewer.token = base, token
+
+    def test_hammer_start_serves_the_chooser_then_runs_the_chosen_campaign_and_says_each_step(self):
+        result, ran, errors, said = self.start_and_choose()
+        self.assertEqual((result, ran, errors), ([0], [("orders", True)], ""))
+        self.assertIn(f"Everything it keeps is in {self.home}.", said)
+        self.assertIn("Tool and model: copilot, model model-a", said)
+        self.assertIn(f"Campaign orders: its agents work in {self.workspace}\n", said)
+        self.assertIn("The command for this campaign alone: hammer run orders --view\n", said)
+        self.assertIn("To carry on: hammer   (and open orders on the page), or hammer run orders --view\n", said)
+
+    def test_hammer_start_with_no_tool_chosen_says_how_to_choose_one_and_still_serves_the_page(self):
+        # A campaign may carry its own choice, so a home without one does not stop the page from opening.
+        (self.home / "config.toml").write_text("", encoding="utf-8")
+        result, ran, errors, said = self.start_and_choose()
+        self.assertEqual((result, ran, errors), ([0], [("orders", True)], ""))
+        self.assertIn("No tool and model are chosen for every campaign yet: no tool is set for coordinator", said)
+        self.assertIn("Choose them under Roles and models on the page, once a campaign is open, or type: hammer config set defaults.provider TOOL", said)
+
+    def start_and_choose(self):
+        """Run hammer start, start the campaign orders on its page, and return what it did and said."""
+        ran, output, errors, result = [], io.StringIO(), io.StringIO(), []
+        engines = _StandInEngines(self.state)
+        engines.Engine = lambda campaign, report=None: types.SimpleNamespace(run=lambda watch=False: ran.append((campaign.name, watch)) or [])
+
+        def start():
+            with mock.patch.object(cli, "engine", engines):
+                result.append(cli.main(["start", "--no-browser"]))
+
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), mock.patch.object(cli, "_interactive", lambda: False), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            thread = threading.Thread(target=start, daemon=True)
+            thread.start()
+            deadline = time.monotonic() + 20
+            found = None
+            while not found and time.monotonic() < deadline:
+                found = re.search(r"hammer in your browser: (http://127\.0\.0\.1:\d+)/#(\S+)\n(?=.*On that page)", output.getvalue(), re.S)
+                time.sleep(0.05)
+            self.assertTrue(found, output.getvalue() + errors.getvalue())
+            asked = urllib.request.Request(
+                found.group(1) + "/api/campaign",
+                data=json.dumps({"name": "orders", "workspace": str(self.workspace)}).encode("utf-8"),
+                headers={view.TOKEN_HEADER: found.group(2), "Content-Type": "application/json", "Origin": found.group(1)},
+            )
+            with urllib.request.urlopen(asked, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+            thread.join(20)
+        return result, ran, errors.getvalue(), output.getvalue()
+
+    def test_the_page_adds_an_agent_and_takes_queued_input_back(self):
+        self.request("/api/campaign", {"name": "billing"})
+        billing = store.open_campaign(self.home, "billing")
+        status, answer = self.request("/api/action", {"action": "add", "agent": "checker", "role": "peer-reviewer", "set": ""})
+        self.assertEqual((status, answer["message"]), (200, "Added agent checker as peer-reviewer of pair set default: copilot, model model-a. Type what it should do and press Send."))
+        self.assertEqual(self.request("/api/action", {"action": "add", "agent": "checker", "role": "coordinator"})[0], 400)
+        self.assertEqual(self.request("/api/action", {"action": "add", "agent": "other"})[1]["error"], "choose a role for the agent: one of coordinator, coordinator-reviewer, troubleshooter, peer-writer, peer-reviewer")
+        (self.home / "config.toml").write_text("", encoding="utf-8")
+        status, answer = self.request("/api/action", {"action": "add", "agent": "other", "role": "coordinator"})
+        self.assertEqual(status, 400)
+        self.assertTrue(answer["error"].endswith("Roles and models, at the top of this page, sets it"), answer["error"])
+        self.assertEqual([agent["name"] for agent in store.agents(billing)], ["checker", "lead"])
+
+        store.queue(billing, "lead", "say: one")
+        store.queue(billing, "lead", "say: two")
+        self.assertEqual(self.request("/api/action", {"action": "withdraw", "agent": "lead", "input": 1}), (200, {"message": "Took back input 001 from lead; no turn will be given it.", "text": "say: one\n"}))
+        self.assertEqual(self.request("/api/action", {"action": "withdraw", "agent": "lead", "input": 1})[0], 400)
+        self.assertEqual(self.request("/api/action", {"action": "withdraw", "agent": "lead", "input": "2"})[0], 400)
+        self.assertEqual(store.inbox(billing, "lead"), [2])
+
+    def test_a_turn_being_started_is_running_while_an_engine_is_and_left_behind_when_none_is(self):
+        self.request("/api/campaign", {"name": "billing"})
+        billing = store.open_campaign(self.home, "billing")
+        # What the engine has done a moment before it marks the agent running: the turn's directory is there.
+        (store.turn_directory(billing, "lead", 1) / "input").mkdir(parents=True)
+        with engine.Lock(billing):
+            self.assertEqual(view.agent(billing, "lead")["turns"][0]["outcome"], "running")
+        # With no engine, that is a turn an engine left behind, and the page must not show it as running for ever.
+        turn = view.agent(billing, "lead")["turns"][0]
+        self.assertEqual(turn["outcome"], "unrecorded")
+        self.assertIn("The next hammer run records it as interrupted", turn["reason"])
+
+    def test_the_state_names_the_queued_inputs_so_a_changed_inbox_of_the_same_size_is_seen(self):
+        billing = store.open_campaign(self.home, "billing")
+        store.queue(billing, "lead", "say: one")
+        store.withdraw(billing, "lead")
+        store.queue(billing, "lead", "say: two")
+        lead = view.state(billing)["agents"][0]
+        self.assertEqual((lead["queued"], lead["inbox"]), (1, [2]))
+
+    def test_a_path_is_whole_by_the_same_rule_on_every_python_and_a_suggested_name_always_fits(self):
+        for path in ("relative", "", None, *(("\\work", "/work", "C:work") if sys.platform == "win32" else ())):
+            with self.subTest(path=path), self.assertRaisesRegex(store.StoreError, "give the whole path of a directory"):
+                view.whole_path(path)
+        self.assertEqual(view.whole_path(str(self.workspace)), self.workspace)
+        long = "x" * 80
+        taken = {long[:64], *(f"{long[:64 - len(str(count)) - 1]}-{count}" for count in range(2, 1000))}
+        name = store.suggest_name(self.workspace / long, taken)
+        self.assertEqual((name, len(name)), ("x" * 59 + "-1000", 64))
+        store.check_name("campaign", name)
+
+
+if __name__ == "__main__":
+    unittest.main()

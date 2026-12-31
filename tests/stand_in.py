@@ -35,8 +35,8 @@ def command(state):
     return build
 
 
-def make_engine(campaign, state, report=None):
-    return engine.Engine(campaign, probe=probe, command=command(state), report=report or (lambda _line: None), poll_seconds=0.05)
+def make_engine(campaign, state, report=None, only=None):
+    return engine.Engine(campaign, probe=probe, command=command(state), report=report or (lambda _line: None), poll_seconds=0.05, only=only)
 
 
 if __name__ == "__main__":

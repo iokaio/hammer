@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# What hammer keeps when it is run from this folder
+.hammer/

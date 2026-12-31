@@ -151,11 +151,14 @@ PROVIDERS = (
             "session-id": flag("--session-id"),
             "resume": flag("--resume"),
             "approve-all": flag("--always-approve"),
-            "add-directory": flag("--add-dir"),
+            # No "add-directory": Grok's help documents --add-dir, but a
+            # headless turn given it is refused before it starts. Observed on
+            # 1.0.122: "additionalDirectories is not supported: a session
+            # works only in its cwd". A turn reads its brief without it.
             "working-directory": flag("--cwd"),
         },
         required=("prompt", "json-output", "resume"),
-        unverified="no successful turn has been observed yet",
+        baseline="1.0.122",
     ),
 )
 

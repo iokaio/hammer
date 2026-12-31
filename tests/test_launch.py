@@ -153,10 +153,14 @@ class OtherProviderCommandTests(unittest.TestCase):
         )
 
     def test_grok(self):
+        # A headless Grok turn refuses another directory, so hammer never counts one as documented for it.
+        self.assertFalse(launch.documented(probed("grok"), "add-directory"))
+        with self.assertRaisesRegex(launch.LaunchError, "does not document add-directory"):
+            self.argv("grok", session=SESSION, **self.settings)
         self.assertEqual(
-            self.argv("grok", session=SESSION, **self.settings),
+            self.argv("grok", session=SESSION, **{**self.settings, "add_directories": ()}),
             ("/bin/grok", "--single", PROMPT, "--output-format", "streaming-json", "--session-id", SESSION, "--model", "model-x")
-            + ("--reasoning-effort", "high", "--always-approve", "--add-dir", "/records"),
+            + ("--reasoning-effort", "high", "--always-approve"),
         )
         self.assertEqual(
             self.argv("grok", session=SESSION, resume=True),
@@ -169,7 +173,7 @@ class OtherProviderCommandTests(unittest.TestCase):
             ("codex", "approve-all", {"allow_all_tools": True}),
             ("codex", "effort", {"effort": "high"}),
             ("antigravity", "model", {"model": "model-x"}),
-            ("grok", "add-directory", {"add_directories": ("/records",)}),
+            ("grok", "effort", {"effort": "high"}),
         ):
             with self.subTest(provider=key, absent=absent), self.assertRaisesRegex(launch.LaunchError, f"does not document {absent}"):
                 self.argv(key, without=(absent,), **changes)
@@ -334,9 +338,14 @@ class OtherProviderOutputTests(unittest.TestCase):
         self.assertEqual((result.session, result.reply, result.exit_code), (None, None, 1))
         self.assertIn("usage balance exhausted", result.errors[0])
 
+    def test_a_grok_turn_reports_its_session_and_reply_and_no_model(self):
+        # Recorded on 1.0.122, with paths, identifiers and signatures replaced. The turn asked for the model
+        # grok-4.7; the usage record names what it was billed under, which is not a name to compare with it.
+        result = self.read("grok", "grok-1.0.122-new-turn.jsonl")
+        self.assertEqual(result, launch.TurnResult("01a2ce51-0000-7000-8000-000000000001", "persimmon", None, None, 0, ()))
+
     def test_grok_output_as_its_headless_guide_documents_it(self):
-        # No successful Grok turn has been observed; these lines follow the
-        # streaming-json examples in Grok's own headless-mode guide.
+        # These lines follow the streaming-json examples in Grok's own headless-mode guide.
         output = "\n".join(
             (
                 '{"type": "thought", "data": "Analyzing"}',
@@ -346,7 +355,7 @@ class OtherProviderOutputTests(unittest.TestCase):
                 '{"type": "end", "stopReason": "end_turn", "sessionId": "abc123", "modelUsage": {"grok-4.6": {"modelCalls": 2}}}',
             )
         )
-        self.assertEqual(launch.read_turn("grok", output), launch.TurnResult("abc123", "Here is a summary", "grok-4.6", None, 0, ()))
+        self.assertEqual(launch.read_turn("grok", output), launch.TurnResult("abc123", "Here is a summary", None, None, 0, ()))
         stopped = '{"type": "end", "sessionId": "abc123", "error": "stopped by a hook", "modelUsage": {"a": {}, "b": {}}}'
         self.assertEqual(launch.read_turn("grok", stopped), launch.TurnResult("abc123", None, None, None, 1, ("stopped by a hook",)))
 
