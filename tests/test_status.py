@@ -9,18 +9,10 @@ from unittest.mock import patch
 from hammer import cli, plans, providers
 
 
-class ProviderTests(unittest.TestCase):
-    def test_discovery_checks_each_executable(self):
-        with patch("hammer.providers.shutil.which", side_effect=lambda name: "/bin/codex" if name == "codex" else None) as which:
-            found = providers.discover()
-        self.assertEqual([item.executable for item, _ in found], ["codex", "copilot", "claude", "antigravity", "grok"])
-        self.assertEqual(found[0][1], "/bin/codex")
-        self.assertTrue(all(path is None for _, path in found[1:]))
-        self.assertEqual(which.call_count, 5)
-
+class ProviderListingTests(unittest.TestCase):
     def test_providers_reports_unknown_models(self):
         output = io.StringIO()
-        with patch("hammer.cli.discover", return_value=[(providers.PROVIDERS[0], None)]), contextlib.redirect_stdout(output):
+        with patch("hammer.cli.providers.discover", return_value=[(providers.PROVIDERS[0], None)]), contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(["providers"]), 0)
         self.assertIn("Codex: not found", output.getvalue())
         self.assertIn("Model discovery is not implemented", output.getvalue())

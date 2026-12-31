@@ -1,0 +1,8 @@
+flowchart TB
+    src["Peer skills checkout<br/>at a recorded commit"]
+    sync["python tools/sync_skills.py"]
+    bundle[("src/hammer/bundle<br/>skills, provenance.json, license")]
+    inst["hammer skills install"]
+    dest[("Skill directory<br/>skill folders and .hammer-skills.json")]
+    src --> sync --> bundle
+    bundle -->|"inside hammer.pyz or the folder"| inst --> dest

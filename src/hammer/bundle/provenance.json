@@ -1,0 +1,35 @@
+{
+  "skills": {
+    "clarify-artifact": {
+      "files": {
+        "SKILL.md": "8960524bc4c8eea34e56c84b54f1dab5b39366d357ca3cb581e809143457546d"
+      },
+      "origin": "copied unchanged",
+      "source": "peer-skills-and-workflows"
+    },
+    "write-for-agents": {
+      "files": {
+        "SKILL.md": "038e210be2a8a9185f7aeece3ae7c48daa57199e6321ca83bde040397955961d",
+        "references/writing-guidance.md": "40babaa2692a07d6b90099952cf1e2434577e6b152f3d39d784a6b3f13a150f7"
+      },
+      "origin": "copied unchanged",
+      "source": "peer-skills-and-workflows"
+    },
+    "write-for-humans": {
+      "files": {
+        "SKILL.md": "8495db40bff8a786c2603709d2529b85764bc41937d188dac4899ab368f60ea7",
+        "references/writing-guidance.md": "40babaa2692a07d6b90099952cf1e2434577e6b152f3d39d784a6b3f13a150f7"
+      },
+      "origin": "copied unchanged",
+      "source": "peer-skills-and-workflows"
+    }
+  },
+  "sources": {
+    "peer-skills-and-workflows": {
+      "commit": "bf9199812c54d4691c8520a06b5fb6a0d26487cd",
+      "license": "MIT",
+      "license_file": "LICENSE-peer-skills-and-workflows",
+      "repository": "https://github.com/iokaio/peer-skills-and-workflows-iokaio.git"
+    }
+  }
+}

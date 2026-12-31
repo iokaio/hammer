@@ -1,0 +1,281 @@
+import unittest
+from pathlib import Path
+
+from hammer import launch, providers
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SESSION = "b41b0f57-9007-4f5f-ad95-d7e033a2f601"
+
+
+def probed(key, path=None, without=()):
+    """A probed provider whose help text documents everything except the named capabilities."""
+    item = providers.provider(key)
+    capabilities = {name: name not in without for name in item.capabilities}
+    return providers.Probe(item, path or f"/bin/{item.executable}", "version 1.2.3", (1, 2, 3), capabilities)
+
+
+def copilot(path="/bin/copilot", without=()):
+    return probed("copilot", path, without)
+
+
+PROMPT = "Read task.md in the run records and follow it."
+
+
+def request(**changes):
+    values = {"prompt": PROMPT, "cwd": "/work"}
+    values.update(changes)
+    return launch.TurnRequest(**values)
+
+
+class CopilotCommandTests(unittest.TestCase):
+    def test_a_new_turn_names_its_session_and_settings(self):
+        command = launch.turn_command(copilot(), request(session=SESSION, model="claude-sonnet-5.5", effort="high"))
+        self.assertEqual(
+            command.argv,
+            (
+                "/bin/copilot",
+                "--prompt",
+                "Read task.md in the run records and follow it.",
+                "--output-format",
+                "json",
+                "--session-id",
+                SESSION,
+                "--model",
+                "claude-sonnet-5.5",
+                "--reasoning-effort",
+                "high",
+                "--no-ask-user",
+            ),
+        )
+        self.assertEqual(command.cwd, "/work")
+        self.assertEqual(command.environment, {"COPILOT_AUTO_UPDATE": "false"})
+
+    def test_a_resumed_turn_continues_the_named_session(self):
+        command = launch.turn_command(copilot(), request(session=SESSION, resume=True))
+        self.assertEqual(command.argv[:3], ("/bin/copilot", "--resume", SESSION))
+        self.assertNotIn("--session-id", command.argv)
+        self.assertNotIn("--model", command.argv)
+
+    def test_resuming_needs_a_session(self):
+        with self.assertRaisesRegex(launch.LaunchError, "needs the session"):
+            launch.turn_command(copilot(), request(resume=True))
+
+    def test_permissions_and_directories_are_passed_when_asked(self):
+        command = launch.turn_command(copilot(), request(allow_all_tools=True, add_directories=("/records", "/scratch")))
+        self.assertIn("--allow-all-tools", command.argv)
+        self.assertEqual([command.argv[index + 1] for index, value in enumerate(command.argv) if value == "--add-dir"], ["/records", "/scratch"])
+
+    def test_a_new_session_identity_is_left_to_the_provider_when_it_takes_none(self):
+        command = launch.turn_command(copilot(without=("session-id",)), request(session=SESSION))
+        self.assertNotIn("--session-id", command.argv)
+
+    def test_a_requested_setting_the_tool_cannot_honor_is_refused(self):
+        for absent, changes in (
+            ("effort", {"effort": "high"}),
+            ("model", {"model": "claude-sonnet-5.5"}),
+            ("allow-all-tools", {"allow_all_tools": True}),
+            ("add-directory", {"add_directories": ("/records",)}),
+        ):
+            with self.subTest(absent=absent), self.assertRaisesRegex(launch.LaunchError, f"does not document {absent}"):
+                launch.turn_command(copilot(without=(absent,)), request(**changes))
+
+    def test_a_provider_missing_a_required_capability_is_refused(self):
+        with self.assertRaisesRegex(launch.LaunchError, "does not document: resume"):
+            launch.turn_command(copilot(without=("resume",)), request())
+
+    def test_an_absent_provider_is_refused(self):
+        with self.assertRaisesRegex(launch.LaunchError, "not installed"):
+            launch.turn_command(providers.Probe(providers.provider("copilot")), request())
+
+    def test_every_known_provider_can_be_launched(self):
+        for item in providers.PROVIDERS:
+            with self.subTest(provider=item.key):
+                self.assertTrue(launch.implemented(item.key))
+        self.assertFalse(launch.implemented("something-else"))
+
+
+class OtherProviderCommandTests(unittest.TestCase):
+    """Each tool spells a new turn, a resumed turn and the shared settings its own way."""
+
+    settings = {"model": "model-x", "effort": "high", "allow_all_tools": True, "add_directories": ("/records",)}
+
+    def argv(self, key, without=(), **changes):
+        return launch.turn_command(probed(key, without=without), request(**changes)).argv
+
+    def test_claude(self):
+        self.assertEqual(
+            self.argv("claude", session=SESSION, **self.settings),
+            ("/bin/claude", "--print", PROMPT, "--output-format", "stream-json", "--verbose", "--session-id", SESSION)
+            + ("--model", "model-x", "--effort", "high", "--permission-mode", "bypassPermissions", "--add-dir", "/records"),
+        )
+        self.assertEqual(
+            self.argv("claude", session=SESSION, resume=True),
+            ("/bin/claude", "--print", PROMPT, "--output-format", "stream-json", "--verbose", "--resume", SESSION),
+        )
+
+    def test_codex(self):
+        self.assertEqual(
+            self.argv("codex", session=SESSION, **self.settings),
+            ("/bin/codex", "exec", "--json", "--skip-git-repo-check", "--cd", "/work", "--model", "model-x", "--effort", "high")
+            + ("--dangerously-bypass-approvals-and-sandbox", "--add-dir", "/records", PROMPT),
+        )
+        self.assertEqual(
+            self.argv("codex", session=SESSION, resume=True, model="model-x"),
+            ("/bin/codex", "exec", "resume", "--json", "--skip-git-repo-check", "--model", "model-x", SESSION, PROMPT),
+        )
+
+    def test_codex_resume_is_judged_by_the_resume_subcommands_own_options(self):
+        with self.assertRaisesRegex(launch.LaunchError, "does not document resume/add-directory"):
+            self.argv("codex", without=("resume/add-directory",), session=SESSION, resume=True, add_directories=("/records",))
+        self.assertIn("--add-dir", self.argv("codex", without=("resume/add-directory",), add_directories=("/records",)))
+
+    def test_antigravity(self):
+        self.assertEqual(
+            self.argv("antigravity", session=SESSION, **self.settings),
+            ("/bin/agy", "--print", PROMPT, "--output-format", "stream-json", "--model", "model-x", "--effort", "high")
+            + ("--dangerously-skip-permissions", "--add-dir", "/records"),
+        )
+        self.assertEqual(
+            self.argv("antigravity", session=SESSION, resume=True),
+            ("/bin/agy", "--conversation", SESSION, "--print", PROMPT, "--output-format", "stream-json"),
+        )
+
+    def test_grok(self):
+        self.assertEqual(
+            self.argv("grok", session=SESSION, **self.settings),
+            ("/bin/grok", "--single", PROMPT, "--output-format", "streaming-json", "--session-id", SESSION, "--model", "model-x")
+            + ("--reasoning-effort", "high", "--always-approve", "--add-dir", "/records"),
+        )
+        self.assertEqual(
+            self.argv("grok", session=SESSION, resume=True),
+            ("/bin/grok", "--single", PROMPT, "--output-format", "streaming-json", f"--resume={SESSION}"),
+        )
+
+    def test_a_requested_setting_any_tool_cannot_honor_is_refused(self):
+        for key, absent, changes in (
+            ("claude", "permission-mode", {"allow_all_tools": True}),
+            ("codex", "approve-all", {"allow_all_tools": True}),
+            ("codex", "effort", {"effort": "high"}),
+            ("antigravity", "model", {"model": "model-x"}),
+            ("grok", "add-directory", {"add_directories": ("/records",)}),
+        ):
+            with self.subTest(provider=key, absent=absent), self.assertRaisesRegex(launch.LaunchError, f"does not document {absent}"):
+                self.argv(key, without=(absent,), **changes)
+
+
+class PromptTests(unittest.TestCase):
+    def test_prompts_that_are_not_short_single_line_pointers_are_refused(self):
+        for prompt, reason in (
+            ("  ", "empty"),
+            ("x" * (launch.PROMPT_LIMIT + 1), "longer than"),
+            ("first line\nsecond line", "line break"),
+            ("--help me", "starts with a hyphen"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(launch.LaunchError, reason):
+                launch.turn_command(copilot(), request(prompt=prompt))
+
+    def test_a_windows_command_shim_refuses_characters_it_would_reparse(self):
+        shim = copilot(path=r"C:\tools\copilot.CMD")
+        with self.assertRaisesRegex(launch.LaunchError, "command shim"):
+            launch.turn_command(shim, request(prompt='Read "task.md" & follow it'))
+        launch.turn_command(shim, request(prompt="Read task.md and follow it."))
+        launch.turn_command(copilot(), request(prompt='Read "task.md" & follow it'))
+
+
+class CopilotOutputTests(unittest.TestCase):
+    def read(self, name):
+        return launch.read_turn("copilot", (FIXTURES / name).read_text(encoding="utf-8"))
+
+    def test_a_new_turn_reports_its_session_reply_model_and_version(self):
+        result = self.read("copilot-1.0.125-new-turn.jsonl")
+        self.assertEqual(result, launch.TurnResult(SESSION, "ready", "claude-sonnet-5.5", "1.0.125", 0, ()))
+
+    def test_a_resumed_turn_keeps_the_session(self):
+        result = self.read("copilot-1.0.125-resumed-turn.jsonl")
+        self.assertEqual((result.session, result.reply, result.exit_code), (SESSION, "ready", 0))
+        self.assertIsNone(result.provider_version)
+
+    def test_only_the_sessions_own_last_message_is_the_reply(self):
+        output = "\n".join(
+            (
+                "a line that is not JSON",
+                '{"type": "assistant.message", "data": {"content": "first", "model": "model-a"}}',
+                '{"type": "assistant.message", "data": {"content": "final", "model": "model-b"}}',
+                '{"type": "assistant.message", "agentId": "explore-1", "data": {"content": "subagent", "model": "model-c"}}',
+                '{"type": "assistant.message", "data": {"content": "", "model": "model-d"}}',
+                '{"type": "session.error", "data": {"message": "rate limited"}}',
+                '{"type": "result", "sessionId": "s-1", "exitCode": 1}',
+                '{"type": "result", "sessionId"',
+            )
+        )
+        result = launch.read_turn("copilot", output)
+        self.assertEqual(result, launch.TurnResult("s-1", "final", "model-b", None, 1, ("rate limited",)))
+
+    def test_output_without_a_result_has_no_exit_code(self):
+        self.assertEqual(launch.read_turn("copilot", ""), launch.TurnResult())
+
+    def test_reading_is_refused_for_an_unknown_provider(self):
+        with self.assertRaisesRegex(launch.LaunchError, "not implemented for something-else"):
+            launch.read_turn("something-else", "")
+
+
+class OtherProviderOutputTests(unittest.TestCase):
+    def read(self, key, name):
+        return launch.read_turn(key, (FIXTURES / name).read_text(encoding="utf-8"))
+
+    def test_claude_reports_its_session_reply_model_and_version(self):
+        session = "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1"
+        self.assertEqual(self.read("claude", "claude-2.1.358-new-turn.jsonl"), launch.TurnResult(session, "stored", "claude-fable-5-2", "2.1.358", 0, ()))
+
+    def test_a_failed_claude_turn_reports_its_error_and_keeps_the_last_message(self):
+        output = "\n".join(
+            (
+                '{"type": "assistant", "session_id": "s-1", "parent_tool_use_id": "tool-1", "message": {"content": [{"type": "text", "text": "subagent"}]}}',
+                '{"type": "assistant", "session_id": "s-1", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "partial"}]}}',
+                '{"type": "result", "session_id": "s-1", "subtype": "error_during_execution", "is_error": true, "result": "credit balance is too low"}',
+            )
+        )
+        self.assertEqual(launch.read_turn("claude", output), launch.TurnResult("s-1", "partial", None, None, 1, ("credit balance is too low",)))
+
+    def test_codex_reports_its_thread_and_reply_but_no_model(self):
+        thread = "01a2cd6a-0e28-7b22-a7d6-cdd773269344"
+        self.assertEqual(self.read("codex", "codex-0.180.0-new-turn.jsonl"), launch.TurnResult(thread, "stored", None, None, 0, ()))
+        self.assertEqual(self.read("codex", "codex-0.180.0-resumed-turn.jsonl"), launch.TurnResult(thread, "heron", None, None, 0, ()))
+
+    def test_a_failed_codex_turn_reports_its_error_once(self):
+        result = self.read("codex", "codex-0.180.0-failed-turn.jsonl")
+        self.assertEqual((result.reply, result.exit_code), (None, 1))
+        self.assertEqual(result.errors, ("The 'no-such-model-xyz' model is not supported when using Codex with a ChatGPT account.",))
+
+    def test_antigravity_reports_its_conversation_and_reply_but_no_model(self):
+        conversation = "d5f856af-97e9-4bdf-b8cf-fc72e5a1f94e"
+        self.assertEqual(self.read("antigravity", "antigravity-1.6.5-new-turn.jsonl"), launch.TurnResult(conversation, "stored", None, None, 0, ()))
+
+    def test_a_failed_antigravity_turn_reports_its_error(self):
+        output = '{"event": "result", "result": {"conversation_id": "", "status": "ERROR", "response": "", "error": "invalid model selection"}}'
+        self.assertEqual(launch.read_turn("antigravity", output), launch.TurnResult(None, None, None, None, 1, ("invalid model selection",)))
+
+    def test_a_refused_grok_turn_reports_its_error(self):
+        result = self.read("grok", "grok-1.0.122-refused-turn.jsonl")
+        self.assertEqual((result.session, result.reply, result.exit_code), (None, None, 1))
+        self.assertIn("usage balance exhausted", result.errors[0])
+
+    def test_grok_output_as_its_headless_guide_documents_it(self):
+        # No successful Grok turn has been observed; these lines follow the
+        # streaming-json examples in Grok's own headless-mode guide.
+        output = "\n".join(
+            (
+                '{"type": "thought", "data": "Analyzing"}',
+                '{"type": "text", "data": "Here is "}',
+                '{"type": "tool_call", "toolCallId": "call_1", "toolName": "read_file"}',
+                '{"type": "text", "data": "a summary"}',
+                '{"type": "end", "stopReason": "end_turn", "sessionId": "abc123", "modelUsage": {"grok-4.6": {"modelCalls": 2}}}',
+            )
+        )
+        self.assertEqual(launch.read_turn("grok", output), launch.TurnResult("abc123", "Here is a summary", "grok-4.6", None, 0, ()))
+        stopped = '{"type": "end", "sessionId": "abc123", "error": "stopped by a hook", "modelUsage": {"a": {}, "b": {}}}'
+        self.assertEqual(launch.read_turn("grok", stopped), launch.TurnResult("abc123", None, None, None, 1, ("stopped by a hook",)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant E as Engine
+    participant A as Current session
+    participant S as Fresh session
+    participant O as Console
+    Note over E: 40 turns or 3 compactions<br/>reached, or the<br/>operator asks
+    E->>A: turn asking it to bring its continuation record up to date
+    A-->>E: continuation record
+    E->>S: first turn with the record and the original instructions
+    S-->>E: confirmation of what it inherited
+    E->>E: retire the old session, make the new one current
+    E-->>O: generations shown as current and retired

@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant D as doctor or<br/>providers --probe
+    participant P as providers.probe
+    participant T as Installed tool
+    D->>P: probe each known tool
+    P->>P: find the executable on PATH
+    P->>T: run it with --version
+    T-->>P: version text
+    P->>T: run it for its help text
+    T-->>P: option list
+    opt The tool resumes through a subcommand, as Codex does
+        P->>T: run the subcommand for its help text
+        T-->>P: the subcommand's own option list
+    end
+    P->>P: look for each capability's option in the help text
+    P-->>D: path, version, capabilities, problems

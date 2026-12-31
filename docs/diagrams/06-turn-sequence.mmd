@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant E as Caller<br/>a script today,<br/>the engine later
+    participant L as launch
+    participant T as AI tool
+    Note over E,T: First turn
+    E->>L: turn_command for a new session
+    L-->>E: command, working directory, environment
+    E->>T: run the command, whose prompt is one line naming a brief file
+    T-->>E: JSON lines, then the process exits
+    E->>L: read_turn with the output
+    L-->>E: session, reply, model, tool version, outcome, errors
+    Note over E,T: Any later turn
+    E->>L: turn_command to resume the reported session
+    L-->>E: command
+    E->>T: run the command
+    T-->>E: JSON lines, then the process exits
+    E->>L: read_turn with the output
+    L-->>E: the same session, the new reply

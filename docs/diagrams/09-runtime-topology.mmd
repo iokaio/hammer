@@ -1,0 +1,27 @@
+flowchart TB
+    operator(["Operator"])
+    console["Console<br/>conversation, status board, questions for the operator"]
+    engine["Engine<br/>starts every turn, waits, counts turns"]
+    campaign[("Campaign directory in the hammer home<br/>agents, briefs, output, mailboxes, pair records")]
+    coordinator["Coordinator"]
+    subgraph pair1["Planning pair, own worktree"]
+        h1["Host"]
+        c1["Companion"]
+    end
+    subgraph pair2["Implementation pair, own worktree"]
+        h2["Host"]
+        c2["Companion"]
+    end
+    operator <--> console
+    console <--> engine
+    engine <--> campaign
+    engine -->|"one headless turn at a time"| coordinator
+    engine --> h1
+    engine --> c1
+    engine --> h2
+    engine --> c2
+    coordinator -. "hammer commands write request files" .-> campaign
+    h1 -.-> campaign
+    c1 -.-> campaign
+    h2 -.-> campaign
+    c2 -.-> campaign

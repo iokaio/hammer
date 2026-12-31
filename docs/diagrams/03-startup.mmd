@@ -1,0 +1,5 @@
+flowchart TD
+    start(["hammer is started"]) --> check{"Python 3.12 or later?"}
+    check -- "no" --> refuse["One sentence on stderr, exit status 1"]
+    check -- "yes" --> streams["Output is set to escape characters<br/>the console cannot encode"]
+    streams --> main["cli.main runs the command"]

@@ -1,0 +1,9 @@
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "hook_started", "type": "system"}
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "hook_started", "type": "system"}
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "hook_response", "type": "system"}
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "hook_response", "type": "system"}
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "session_state_changed", "type": "system"}
+{"claude_code_version": "2.1.358", "model": "claude-fable-5-2", "permissionMode": "default", "session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "init", "type": "system"}
+{"message": {"content": [{"text": "stored", "type": "text"}], "model": "claude-fable-5-2", "role": "assistant"}, "parent_tool_use_id": null, "session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "type": "assistant"}
+{"is_error": false, "num_turns": 1, "result": "stored", "session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "success", "type": "result"}
+{"session_id": "54dcb4e4-30dd-4a3c-90b9-d91f1d3941e1", "subtype": "session_state_changed", "type": "system"}
