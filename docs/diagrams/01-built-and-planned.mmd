@@ -1,9 +1,11 @@
 flowchart TB
     subgraph built["Built and tested"]
         entry["entry and compat<br/>interpreter check"]
-        cli["cli<br/>doctor, config, campaign, agent, run, skills"]
+        cli["cli<br/>doctor, config, campaign, agent, run, view, skills"]
+        view["view and records<br/>local page that shows a campaign,<br/>steers agents and sets each role's model"]
+        browser(["Operator's browser<br/>on this machine"])
         engine["engine<br/>runs turns, records outcomes,<br/>blocks an agent on failure,<br/>renews a session from the records"]
-        store[("store<br/>campaigns, agents, inboxes,<br/>turn records, configuration")]
+        store[("store<br/>campaigns, agents, inboxes,<br/>turn records, roles and their models")]
         process["process<br/>runs a tool, ends its whole tree"]
         providers["providers<br/>find and probe AI tools"]
         launch["launch<br/>build a turn command, read its output"]
@@ -11,6 +13,7 @@ flowchart TB
         bundle[("bundle<br/>3 skills, provenance, license")]
     end
     subgraph planned["Designed, not built"]
+        spies["spy consoles and static report"]
         pairs["messages and pairs"]
         console["coordinator and console"]
         trouble["troubleshooting agent"]
@@ -18,6 +21,10 @@ flowchart TB
     tools(["Installed AI tools<br/>Copilot, Claude Code, Codex, Antigravity, Grok"])
     entry --> cli
     cli --> engine
+    cli --> view
+    browser <--> view
+    view --> store
+    spies -.-> store
     cli --> skills
     cli --> providers
     engine --> store
@@ -31,4 +38,4 @@ flowchart TB
     console -.-> pairs
     trouble -.-> engine
     classDef notbuilt stroke-dasharray: 6 4
-    class pairs,console,trouble notbuilt
+    class pairs,console,trouble,spies notbuilt

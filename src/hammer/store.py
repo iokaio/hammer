@@ -1,4 +1,4 @@
-"""Campaigns on disk: the hammer home, state files, agents, inboxes and profiles.
+"""Campaigns on disk: the hammer home, state files, agents, inboxes, roles and profiles.
 
 Everything a campaign knows is in its directory, so an engine can stop at any
 point and another can continue from the files. State files are JSON that names
@@ -7,6 +7,7 @@ recognize is refused and left as it is.
 """
 
 import contextlib
+import copy
 import json
 import math
 import os
@@ -14,7 +15,7 @@ import re
 import sys
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,12 +31,20 @@ NAME_LIMIT = 64
 VERSION = 1
 CAMPAIGN_FORMAT = "hammer campaign"
 AGENT_FORMAT = "hammer agent"
+STOP_FORMAT = "hammer stop request"
 DEFAULT_TIME_LIMIT_MINUTES = 120.0
 DEFAULT_CONCURRENCY = 4
 DEFAULT_RENEW_AFTER_TURNS = 40
 DEFAULT_RENEW_AFTER_COMPACTIONS = 3
 PROFILE_KEYS = ("provider", "model", "effort")
 STATUSES = ("idle", "running", "blocked")
+# The roles of the working method. Each of the first three is set once; a
+# peer writer and a peer reviewer are set together as a named pair set.
+ROLES = ("coordinator", "coordinator-reviewer", "troubleshooter")
+PAIR_ROLES = {"peer-writer": "writer", "peer-reviewer": "reviewer"}
+ALL_ROLES = (*ROLES, *PAIR_ROLES)
+DEFAULT_SET = "default"
+VALUE_LIMIT = 200
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _ORDINAL = re.compile(r"\d{3,}")
@@ -43,6 +52,8 @@ _REPLACE_ATTEMPTS = 40
 _REPLACE_PAUSE_SECONDS = 0.05
 _GUARD_SECONDS = 30.0
 _GUARD_PAUSE_SECONDS = 0.02
+_TABLE_HEADER = re.compile(r"\s*\[([^\[\]]+)\]\s*(?:#.*)?")
+_PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class StoreError(ValueError):
@@ -122,6 +133,23 @@ def drop_guard(handle):
 
 
 @contextlib.contextmanager
+def _held(path, what):
+    """Hold a guard file's lock, waiting a while for another hammer process to let go of it."""
+    deadline = time.monotonic() + _GUARD_SECONDS
+    while True:
+        handle = take_guard(path)
+        if handle is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise StoreError(f"{what} is being changed by another hammer process; nothing was changed, try again")
+        time.sleep(_GUARD_PAUSE_SECONDS)
+    try:
+        yield
+    finally:
+        drop_guard(handle)
+
+
+@contextlib.contextmanager
 def agent_lock(campaign, name):
     """Hold one agent's files, so that two hammer processes never change them at once.
 
@@ -129,19 +157,8 @@ def agent_lock(campaign, name):
     not re-entrant: code that holds it calls nothing that takes it.
     """
     read_agent(campaign, name)
-    path = agent_directory(campaign, name) / "agent.guard"
-    deadline = time.monotonic() + _GUARD_SECONDS
-    while True:
-        handle = take_guard(path)
-        if handle is not None:
-            break
-        if time.monotonic() >= deadline:
-            raise StoreError(f"agent {name} is being changed by another hammer process; nothing was changed, try again")
-        time.sleep(_GUARD_PAUSE_SECONDS)
-    try:
+    with _held(agent_directory(campaign, name) / "agent.guard", f"agent {name}"):
         yield
-    finally:
-        drop_guard(handle)
 
 
 def _publish(path, data):
@@ -183,9 +200,10 @@ class Campaign:
 
 @dataclass(frozen=True)
 class Profile:
-    """An operator's choice of tool for a role, with an optional model and effort of its own.
+    """A choice of tool, with an optional model and effort of its own.
 
-    A profile that names no model uses the one set for its tool under
+    It is what a turn asks for, whether it came from a role or from a named
+    profile. One that names no model uses the one set for its tool under
     ``[models]``.
     """
 
@@ -193,6 +211,18 @@ class Profile:
     provider: str
     model: str | None = None
     effort: str | None = None
+
+
+@dataclass
+class Configuration:
+    """What one configuration file says, or what several say together."""
+
+    default_provider: str | None = None
+    models: dict = field(default_factory=dict)
+    profiles: dict = field(default_factory=dict)
+    # role -> the keys it sets; pair set -> {"writer": keys, "reviewer": keys}.
+    roles: dict = field(default_factory=dict)
+    pairs: dict = field(default_factory=dict)
 
 
 def create_campaign(
@@ -318,38 +348,69 @@ def _known_provider(path, key, value):
         raise StoreError(f"{path}: {key} is {value!r}; known providers: {', '.join(known)}")
 
 
-def _configuration(path):
-    """Return (models, profiles) from one configuration file, or raise naming the file and key."""
+def _read_toml(path):
+    """Return a configuration file's tables as written; a file that is not there holds nothing."""
     path = Path(path)
     if not path.exists():
-        return {}, {}
+        return {}
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise StoreError(f"{path} cannot be read as TOML: {exc}") from exc
+
+
+def _choice(path, where, table):
+    """Return the keys one role or profile sets, refusing any that is not a tool, a model or an effort."""
+    if not isinstance(table, dict):
+        raise StoreError(f"{path}: {where} must be a table")
+    for key, value in table.items():
+        if key not in PROFILE_KEYS:
+            raise StoreError(f"{path}: unknown key {where}.{key}")
+        _text(path, f"{where}.{key}", value)
+    if "provider" in table:
+        _known_provider(path, f"{where}.provider", table["provider"])
+    return dict(table)
+
+
+def _checked(path, data):
+    """Return the Configuration these tables describe, or raise naming the file and key."""
     for key in data:
-        if key not in ("models", "profiles"):
+        if key not in ("defaults", "models", "profiles", "roles", "pairs"):
             raise StoreError(f"{path}: unknown key {key}")
-    for key in ("models", "profiles"):
+    for key in ("defaults", "models", "profiles", "roles", "pairs"):
         if not isinstance(data.get(key, {}), dict):
             raise StoreError(f"{path}: {key} must be a table")
-    models = {}
+    found = Configuration()
+    for key, value in data.get("defaults", {}).items():
+        if key != "provider":
+            raise StoreError(f"{path}: unknown key defaults.{key}")
+        _known_provider(path, "defaults.provider", value)
+        found.default_provider = value
     for key, value in data.get("models", {}).items():
         _known_provider(path, f"models.{key}", key)
-        models[key] = _text(path, f"models.{key}", value)
-    found = {}
+        found.models[key] = _text(path, f"models.{key}", value)
     for name, table in data.get("profiles", {}).items():
-        if not isinstance(table, dict):
-            raise StoreError(f"{path}: profiles.{name} must be a table")
-        for key, value in table.items():
-            if key not in PROFILE_KEYS:
-                raise StoreError(f"{path}: unknown key profiles.{name}.{key}")
-            _text(path, f"profiles.{name}.{key}", value)
-        if "provider" not in table:
+        chosen = _choice(path, f"profiles.{name}", table)
+        if "provider" not in chosen:
             raise StoreError(f"{path}: profiles.{name}.provider is missing")
-        _known_provider(path, f"profiles.{name}.provider", table["provider"])
-        found[name] = Profile(name, table["provider"], table.get("model"), table.get("effort"))
-    return models, found
+        found.profiles[name] = Profile(name, chosen["provider"], chosen.get("model"), chosen.get("effort"))
+    for role, table in data.get("roles", {}).items():
+        if role in PAIR_ROLES:
+            raise StoreError(f"{path}: {role} is set for a pair set, under [pairs.NAME.{PAIR_ROLES[role]}], not under roles")
+        if role not in ROLES:
+            raise StoreError(f"{path}: roles.{role} is not a role; the roles set here are: {', '.join(ROLES)}")
+        found.roles[role] = _choice(path, f"roles.{role}", table)
+    for name, members in data.get("pairs", {}).items():
+        if not _NAME.fullmatch(name) or len(name) > NAME_LIMIT:
+            raise StoreError(f"{path}: pair set name {name!r} must be lower-case words joined by single hyphens")
+        if not isinstance(members, dict):
+            raise StoreError(f"{path}: pairs.{name} must be a table")
+        found.pairs[name] = {member: {} for member in PAIR_ROLES.values()}
+        for member, table in members.items():
+            if member not in PAIR_ROLES.values():
+                raise StoreError(f"{path}: pairs.{name}.{member} is not a member of a pair; the members are: {', '.join(PAIR_ROLES.values())}")
+            found.pairs[name][member] = _choice(path, f"pairs.{name}.{member}", table)
+    return found
 
 
 def configuration_files(home_directory, campaign=None):
@@ -360,14 +421,31 @@ def configuration_files(home_directory, campaign=None):
     return files
 
 
-def read_configuration(files):
-    """Return (models, profiles) from these files. A later file's model for a tool, or profile of a name, replaces an earlier one whole."""
-    models, found = {}, {}
+def configuration(files):
+    """Return what these files say together.
+
+    A later file's default tool, model for a tool, or profile of a name
+    replaces an earlier one. For a role or a member of a pair set, a later
+    file replaces only the keys it sets itself.
+    """
+    merged = Configuration()
     for path in files:
-        file_models, file_profiles = _configuration(path)
-        models.update(file_models)
-        found.update(file_profiles)
-    return models, found
+        found = _checked(path, _read_toml(path))
+        merged.default_provider = found.default_provider or merged.default_provider
+        merged.models.update(found.models)
+        merged.profiles.update(found.profiles)
+        for role, chosen in found.roles.items():
+            merged.roles.setdefault(role, {}).update(chosen)
+        for name, members in found.pairs.items():
+            for member, chosen in members.items():
+                merged.pairs.setdefault(name, {member: {} for member in PAIR_ROLES.values()})[member].update(chosen)
+    return merged
+
+
+def read_configuration(files):
+    """Return (models, profiles) from these files."""
+    found = configuration(files)
+    return found.models, found.profiles
 
 
 def settle(files, name):
@@ -384,6 +462,57 @@ def settle(files, name):
     return Profile(found.name, found.provider, models[found.provider], found.effort)
 
 
+def role_label(role, set_name=None):
+    return f"{role} of pair set {set_name or DEFAULT_SET}" if role in PAIR_ROLES else role
+
+
+def role_table(role, set_name=None):
+    """Return the name of the configuration table that sets a role."""
+    return f"pairs.{set_name or DEFAULT_SET}.{PAIR_ROLES[role]}" if role in PAIR_ROLES else f"roles.{role}"
+
+
+def check_role(role, set_name=None):
+    if role not in ALL_ROLES:
+        raise StoreError(f"unknown role {role!r}; the roles are: {', '.join(ALL_ROLES)}")
+    if role in PAIR_ROLES:
+        check_name("pair set", set_name or DEFAULT_SET)
+    elif set_name:
+        raise StoreError(f"role {role} belongs to no pair set; only {' and '.join(PAIR_ROLES)} do")
+
+
+def role_slots(found):
+    """Return every (role, pair set) a configuration can settle: the single roles, then each pair set's two."""
+    sets = [DEFAULT_SET, *sorted(name for name in found.pairs if name != DEFAULT_SET)]
+    return [(role, None) for role in ROLES] + [(role, name) for name in sets for role in PAIR_ROLES]
+
+
+def settle_role(files, role, set_name=None):
+    """Return what a role's turns ask for.
+
+    The tool is the role's own, else the default tool. The model is the
+    role's own, else the one set for that tool. Where neither is set the role
+    is refused: hammer never picks a tool or a model itself.
+    """
+    check_role(role, set_name)
+    found = configuration(files)
+    places = " or ".join(str(path) for path in files)
+    label, where = role_label(role, set_name), role_table(role, set_name)
+    if role in PAIR_ROLES:
+        set_name = set_name or DEFAULT_SET
+        if set_name != DEFAULT_SET and set_name not in found.pairs:
+            raise StoreError(f"no pair set named {set_name}; pair sets defined: {', '.join(sorted({DEFAULT_SET, *found.pairs}))}")
+        chosen = found.pairs.get(set_name, {}).get(PAIR_ROLES[role], {})
+    else:
+        chosen = found.roles.get(role, {})
+    provider = chosen.get("provider") or found.default_provider
+    if not provider:
+        raise StoreError(f"no tool is set for {label}: set {where}.provider or defaults.provider in {places}")
+    model = chosen.get("model") or found.models.get(provider)
+    if not model:
+        raise StoreError(f"no model is set for {label}: set {where}.model or models.{provider} in {places}")
+    return Profile(label, provider, model, chosen.get("effort"))
+
+
 def profiles(campaign):
     """Return a campaign's profiles as written."""
     return read_configuration(configuration_files(campaign.home, campaign))[1]
@@ -393,28 +522,60 @@ def profile(campaign, name):
     return settle(configuration_files(campaign.home, campaign), name)
 
 
+def assigned(agent):
+    """Return how an agent's tool and model are chosen, in words: its role, or its profile."""
+    if agent.get("role"):
+        return role_label(agent["role"], agent.get("set"))
+    return f"profile {agent['profile']}"
+
+
+def assignment(campaign, agent):
+    """Return what an agent's next turn asks for, from its role or else its profile, as the files say now."""
+    files = configuration_files(campaign.home, campaign)
+    if agent.get("role"):
+        return settle_role(files, agent["role"], agent.get("set"))
+    return settle(files, agent["profile"])
+
+
 def configuration_template():
-    """Return the text of a new configuration file, with every tool listed and nothing chosen."""
+    """Return the text of a new configuration file, with every tool and role listed and nothing chosen."""
+    tools = [item.key for item in providers.PROVIDERS]
     lines = [
         "# hammer configuration. A line that starts with # is a comment.",
         "#",
-        "# [models] names the model hammer asks each AI tool for on every turn it",
-        "# runs with that tool. Remove the # in front of a tool and put the model's",
-        "# name between the quotes, written the way that tool's own model option",
-        "# accepts it. hammer ships no model names: they change, and each machine",
-        "# has its own.",
+        "# To set something, remove the # in front of its line and put the value",
+        "# between the quotes. The same can be done with `hammer config set` and",
+        "# from the Roles and models panel of `hammer view`; both keep the comments.",
+        "# hammer ships no model names: they change, and each machine has its own.",
+        "# Write a model's name the way the tool's own model option accepts it.",
         "",
+        "# The tool a role uses when it names none: " + ", ".join(tools) + ".",
+        "[defaults]",
+        '# provider = ""',
+        "",
+        "# The model hammer asks each tool for when a role or profile names none.",
         "[models]",
-        *(f'# {item.key} = ""' for item in providers.PROVIDERS),
+        *(f'# {key} = ""' for key in tools),
         "",
-        "# A profile is a named choice of tool for an agent. It uses the tool's model",
-        "# from [models] unless it names a model of its own, and it may set a",
-        "# reasoning effort.",
+        "# Each role may name its own tool, model and reasoning effort. What a role",
+        "# leaves out comes from [defaults] and [models], so with one tool installed",
+        "# the roles differ only in the model each one sets.",
+    ]
+    for table in [f"roles.{role}" for role in ROLES]:
+        lines += ["", f"[{table}]", *(f'# {key} = ""' for key in PROFILE_KEYS)]
+    lines += [
+        "",
+        "# A peer writer and a peer reviewer are set together as a pair set. The set",
+        "# named default is used when an agent names no set. Add more sets under",
+        "# other names, for example [pairs.planning.writer].",
+    ]
+    for member in PAIR_ROLES.values():
+        lines += ["", f"[pairs.{DEFAULT_SET}.{member}]", *(f'# {key} = ""' for key in PROFILE_KEYS)]
+    lines += [
+        "",
+        "# A profile is a named choice for an agent that has none of the roles above.",
         "#",
-        "# [profiles.main]",
-        '# provider = "copilot"',
-        "#",
-        "# [profiles.second]",
+        "# [profiles.extra]",
         '# provider = "copilot"',
         '# model = ""',
         '# effort = "high"',
@@ -433,13 +594,149 @@ def create_configuration(home_directory):
     return path
 
 
+def check_setting(key, value):
+    """Refuse a key that is not a setting of the configuration, or a value it cannot hold. ``None`` removes the key."""
+    parts = key.split(".")
+    tools = [item.key for item in providers.PROVIDERS]
+    known = (
+        parts == ["defaults", "provider"]
+        or (len(parts) == 2 and parts[0] == "models" and parts[1] in tools)
+        or (len(parts) == 3 and parts[0] == "roles" and parts[1] in ROLES and parts[2] in PROFILE_KEYS)
+        or (len(parts) == 3 and parts[0] == "profiles" and _PROFILE_NAME.fullmatch(parts[1]) and parts[2] in PROFILE_KEYS)
+        or (
+            len(parts) == 4
+            and parts[0] == "pairs"
+            and _NAME.fullmatch(parts[1])
+            and len(parts[1]) <= NAME_LIMIT
+            and parts[2] in PAIR_ROLES.values()
+            and parts[3] in PROFILE_KEYS
+        )
+    )
+    if not known:
+        raise StoreError(
+            f"{key} is not a setting; the settings are defaults.provider, models.TOOL, roles.ROLE.KEY, pairs.SET.writer.KEY, "
+            f"pairs.SET.reviewer.KEY and profiles.NAME.KEY, where TOOL is one of {', '.join(tools)}, ROLE is one of {', '.join(ROLES)} "
+            f"and KEY is one of {', '.join(PROFILE_KEYS)}"
+        )
+    if value is None:
+        return
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise StoreError(f"{key} must be given a value with no space before or after it; remove the setting to leave it unset")
+    if len(value) > VALUE_LIMIT or any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise StoreError(f"{key} must be at most {VALUE_LIMIT} characters on one line")
+    if parts[-1] == "provider" and value not in tools:
+        raise StoreError(f"{key} is {value!r}; known providers: {', '.join(tools)}")
+
+
+def _table_named(line):
+    """Return the table a line opens, or None when it opens none."""
+    found = _TABLE_HEADER.fullmatch(line)
+    return ".".join(part.strip() for part in found.group(1).split(".")) if found else None
+
+
+def _edit(lines, table, name, value):
+    """Set or remove one key of one table in a configuration file's lines, leaving every other line as it is.
+
+    A key that is there is rewritten in place. One that is not takes the
+    place of a commented-out line for it, as the template has, or goes after
+    the table's last key. A table that is not there is added at the end.
+    """
+    written = None if value is None else f"{name} = {json.dumps(value, ensure_ascii=False)}"
+    start = next((index for index, line in enumerate(lines) if _table_named(line) == table), None)
+    if start is None:
+        if written is not None:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines += ([""] if lines else []) + [f"[{table}]", written]
+        return
+    end = next((index for index in range(start + 1, len(lines)) if lines[index].lstrip().startswith("[")), len(lines))
+    live = re.compile(rf"(\s*){re.escape(name)}\s*=")
+    at = next((index for index in range(start + 1, end) if live.match(lines[index])), None)
+    if at is not None:
+        if written is None:
+            del lines[at]
+        else:
+            lines[at] = live.match(lines[at]).group(1) + written
+        return
+    if written is None:
+        return
+    # A commented-out table further down has commented-out keys of its own.
+    own = next((index for index in range(start + 1, end) if re.match(r"\s*#\s*\[", lines[index])), end)
+    spare = re.compile(rf"(\s*)#\s*{re.escape(name)}\s*=")
+    at = next((index for index in range(start + 1, own) if spare.match(lines[index])), None)
+    if at is not None:
+        lines[at] = spare.match(lines[at]).group(1) + written
+        return
+    last = max(index for index in range(start, own) if lines[index].strip() and not lines[index].lstrip().startswith("#"))
+    lines.insert(last + 1, written)
+
+
+def set_values(path, changes):
+    """Set keys in one configuration file, or remove those given as None, and keep the rest of the file as written.
+
+    The file is edited as text so the operator's comments survive. The
+    edited text is then read back: unless it says exactly what the file said
+    before plus these changes, and is a configuration hammer accepts, nothing
+    is written.
+    """
+    path = Path(path)
+    for key, value in changes.items():
+        check_setting(key, value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _held(path.with_name(path.name + ".guard"), str(path)):
+        try:
+            raw = path.read_bytes().decode("utf-8") if path.exists() else ""
+        except (OSError, UnicodeDecodeError) as exc:
+            raise StoreError(f"{path} cannot be read as UTF-8 text: {exc}") from exc
+        before = _read_toml(path)
+        _checked(path, before)
+        expected = copy.deepcopy(before)
+        lines = raw.replace("\r\n", "\n").split("\n")
+        for key, value in changes.items():
+            *tables, name = key.split(".")
+            node = expected
+            for part in tables:
+                node = node.setdefault(part, {}) if value is not None else node.get(part, {})
+            if value is None:
+                node.pop(name, None)
+            else:
+                node[name] = value
+            _edit(lines, ".".join(tables), name, value)
+        text = "\n".join(lines).rstrip("\n") + "\n"
+        try:
+            after = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            after = None
+        if after != expected:
+            raise StoreError(
+                f"{path} is written in a way hammer cannot change safely; change {', '.join(changes)} there in a text editor. The file was left unchanged"
+            )
+        _checked(path, after)
+        _publish(path, text.replace("\n", "\r\n" if "\r\n" in raw else "\n").encode("utf-8"))
+    return path
+
+
 def agent_directory(campaign, name):
     return campaign.directory / "agents" / name
 
 
-def add_agent(campaign, name, profile_name):
+def add_agent(campaign, name, profile_name=None, role=None, set_name=None):
+    """Add an agent that takes its tool and model from a role, or from a named profile.
+
+    The role or profile must be usable now, so that a mistake is found here
+    and not at the agent's first turn.
+    """
     check_name("agent", name)
-    profile(campaign, profile_name)
+    if bool(profile_name) == bool(role):
+        raise StoreError("give the agent a role or a profile, not both")
+    if role:
+        check_role(role, set_name)
+        set_name = (set_name or DEFAULT_SET) if role in PAIR_ROLES else None
+        settle_role(configuration_files(campaign.home, campaign), role, set_name)
+    else:
+        if set_name:
+            raise StoreError("a pair set goes with a peer role, not with a profile")
+        profile(campaign, profile_name)
     directory = agent_directory(campaign, name)
     if directory.exists():
         raise StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
@@ -447,8 +744,13 @@ def add_agent(campaign, name, profile_name):
     (directory / "turns").mkdir()
     agent = {
         "name": name,
-        "profile": profile_name,
+        # Exactly one of these two says where the agent's tool and model come from.
+        "profile": profile_name or None,
+        "role": role or None,
+        "set": set_name,
         "session": None,
+        # The tool that made the session, which no other tool can continue.
+        "session_provider": None,
         "status": "idle",
         "turns": 0,
         "blocked": None,
@@ -469,13 +771,16 @@ def add_agent(campaign, name, profile_name):
 def _read_agent_file(path, name):
     """Return an agent's state, refusing a file whose content does not describe that agent."""
     data = read_state(path, AGENT_FORMAT)
-    blocked, running = data.get("blocked"), data.get("running")
+    blocked, running, role = data.get("blocked"), data.get("running"), data.get("role")
     problems = [
         problem
         for wrong, problem in (
             (data.get("name") != name, f"name is {data.get('name')!r} where the directory is {name}"),
             (data.get("status") not in STATUSES, f"status is {data.get('status')!r}, not one of {', '.join(STATUSES)}"),
-            (not isinstance(data.get("profile"), str) or not data.get("profile"), "profile is not a name"),
+            (role is None and (not isinstance(data.get("profile"), str) or not data.get("profile")), "profile is not a name"),
+            (role is not None and role not in ALL_ROLES, f"role is {role!r}, not one of {', '.join(ALL_ROLES)}"),
+            (role is not None and data.get("profile") is not None, "it has both a role and a profile"),
+            (data.get("set") is not None and (role not in PAIR_ROLES or not isinstance(data.get("set"), str) or not _NAME.fullmatch(data.get("set"))), "set does not name a pair set of a peer role"),
             (type(data.get("turns")) is not int or data.get("turns", 0) < 0, "turns is not a count"),
             (data.get("session") is not None and (not isinstance(data.get("session"), str) or not data.get("session")), "session is not an identity"),
             (blocked is not None and not (isinstance(blocked, dict) and type(blocked.get("turn")) is int), "blocked does not name a turn"),
@@ -616,6 +921,36 @@ def renew(campaign, name):
         agent["renew"] = True
         write_agent(campaign, agent)
         return agent
+
+
+def stop_request(campaign, name):
+    return agent_directory(campaign, name) / "stop.json"
+
+
+def request_stop(campaign, name):
+    """Ask the engine to end the agent's running turn; return the turn's number.
+
+    The request is a file the engine looks for on each pass. The turn ends as
+    interrupted and the agent is blocked like any other interrupted agent.
+    """
+    with agent_lock(campaign, name):
+        agent = read_agent(campaign, name)
+        if agent["status"] != "running" or not agent.get("running"):
+            raise StoreError(f"agent {name} is {status(campaign, agent)}, not running; there is no turn to stop")
+        number = agent["running"].get("turn")
+        write_state(stop_request(campaign, name), STOP_FORMAT, {"turn": number, "requested": now()})
+        return number
+
+
+def stop_requested(campaign, name, number):
+    """True when the operator asked for this turn of the agent to be stopped."""
+    path = stop_request(campaign, name)
+    if not path.exists():
+        return False
+    try:
+        return read_state(path, STOP_FORMAT).get("turn") == number
+    except StoreError:
+        return False
 
 
 def ledger(campaign, name):

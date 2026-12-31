@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hammer view</title>
+<style nonce="__NONCE__">
+  :root {
+    --ink: #1a2030; --soft: #505a6c; --line: #c9cfdb; --bg: #f2f4f8; --card: #ffffff; --bar: #1a2030; --bar-ink: #ffffff;
+    --accent: #1b55b0; --accent-ink: #ffffff; --focus: #b3470a;
+    --ok: #0a5a27; --ok-bg: #e1f4e6; --wait: #173f8a; --wait-bg: #e3edfc; --bad: #931818; --bad-bg: #fde6e6; --rest: #414a5c; --rest-bg: #e9ecf2;
+    --alert-bg: #fff4d6; --alert-line: #d9b95c; --log-bg: #10131a; --log-ink: #e3e6ec; --log-soft: #99a2b3; --log-tool: #93c7ff; --log-ok: #86d894; --log-bad: #ff9c9c; --log-note: #e7c876;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8ebf1; --soft: #aab2c2; --line: #3a4252; --bg: #151922; --card: #1f2531; --bar: #0d1017; --bar-ink: #ffffff;
+      --accent: #8ab8ff; --accent-ink: #0d1017; --focus: #ffb347;
+      --ok: #8fe0a0; --ok-bg: #173522; --wait: #a9c8ff; --wait-bg: #1a2c4d; --bad: #ffabab; --bad-bg: #4a1c1c; --rest: #c9d0dd; --rest-bg: #2b3342;
+      --alert-bg: #3b3116; --alert-line: #8a7230;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { font-size: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.45 "Segoe UI", system-ui, Arial, sans-serif; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  header { background: var(--bar); color: var(--bar-ink); padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; align-items: baseline; }
+  header h1 { font-size: 1.15rem; margin: 0; font-weight: 600; }
+  header .meta { color: #c7cedb; font-size: .9rem; overflow-wrap: anywhere; }
+  header .engine { margin-left: auto; font-size: .9rem; }
+  header .engine.on { color: #9fe6ab; } header .engine.off { color: #ffd27a; }
+  #attention { background: var(--alert-bg); border-bottom: 1px solid var(--alert-line); padding: .5rem 1rem; display: flex; flex-direction: column; gap: .45rem; }
+  #attention:empty { display: none; }
+  #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  #attention .text { flex: 1 1 22rem; overflow-wrap: anywhere; }
+  #problem { background: var(--bad-bg); color: var(--bad); padding: .5rem 1rem; font-weight: 600; }
+  #problem:empty { display: none; }
+  main { display: grid; grid-template-columns: minmax(13rem, 17rem) minmax(20rem, 1fr) minmax(22rem, 1.1fr); gap: 0; height: calc(100vh - var(--top, 6rem)); min-height: 28rem; }
+  @media (max-width: 70rem) { main { grid-template-columns: 1fr; height: auto; } section { max-height: 34rem; } }
+  section { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  section:last-child { border-right: 0; }
+  h2 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--soft); margin: 0; padding: .75rem 1rem .45rem; font-weight: 700; }
+  .scroll { overflow: auto; flex: 1; min-height: 0; padding: 0 .75rem .75rem; }
+  .hint { color: var(--soft); font-size: .88rem; padding: .5rem 1rem .75rem; margin: 0; }
+  button { font: 600 .9rem "Segoe UI", system-ui, Arial, sans-serif; border-radius: .4rem; padding: .4rem .75rem; border: 1px solid var(--soft); background: var(--card); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button:disabled { color: var(--soft); border-color: var(--line); background: var(--bg); cursor: not-allowed; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; font-weight: 400; }
+  .agent { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: .45rem; padding: .55rem .7rem; margin-bottom: .4rem; font-weight: 400; }
+  .agent[aria-pressed="true"] { border: 2px solid var(--accent); padding: calc(.55rem - 1px) calc(.7rem - 1px); }
+  .agent .first { display: flex; justify-content: space-between; gap: .5rem; align-items: center; font-weight: 600; font-size: 1rem; overflow-wrap: anywhere; }
+  .agent .second { display: block; color: var(--soft); font-size: .85rem; margin-top: .2rem; }
+  .pill { font-size: .8rem; font-weight: 700; border-radius: 1rem; padding: .05rem .6rem; border: 1px solid currentColor; white-space: nowrap; }
+  .running, .completed { color: var(--ok); background: var(--ok-bg); }
+  .queued { color: var(--wait); background: var(--wait-bg); }
+  .blocked, .failed, .timed-out, .interrupted, .refused { color: var(--bad); background: var(--bad-bg); }
+  .idle { color: var(--rest); background: var(--rest-bg); }
+  details.turn { background: var(--card); border: 1px solid var(--line); border-radius: .45rem; margin-bottom: .55rem; }
+  details.turn[open] { border-color: var(--soft); }
+  details.turn summary { cursor: pointer; padding: .5rem .7rem; display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; font-weight: 600; }
+  details.turn summary .when { margin-left: auto; font-weight: 400; color: var(--soft); font-size: .85rem; }
+  .body { padding: .2rem .7rem .7rem; border-top: 1px solid var(--line); }
+  .label { color: var(--soft); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; margin: .6rem 0 .15rem; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .facts { color: var(--soft); font-size: .85rem; margin: .5rem 0 0; overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .outhead { display: flex; flex-wrap: wrap; gap: .3rem 1rem; align-items: center; padding-right: 1rem; }
+  .outhead label { font-size: .88rem; color: var(--soft); }
+  #log { background: var(--log-bg); color: var(--log-ink); border-radius: .45rem; margin: 0 .75rem; padding: .6rem .75rem; font: .88rem/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; overflow: auto; flex: 1; min-height: 9rem; }
+  #log .line { display: grid; grid-template-columns: 5.2rem 3.6rem 1fr; gap: .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log .line.untimed { grid-template-columns: 3.6rem 1fr; }
+  #log .time { color: var(--log-soft); } #log .kind { font-weight: 700; }
+  #log .says .kind { color: #ffffff; } #log .tool .kind { color: var(--log-tool); } #log .ok .kind, #log .done .kind { color: var(--log-ok); }
+  #log .error .kind, #log .failed .kind { color: var(--log-bad); } #log .note .kind, #log .other .kind { color: var(--log-note); }
+  #log .other, #log .note { color: var(--log-soft); }
+  #log.plain .other { display: none; }
+  #steer { padding: 0 .75rem .75rem; display: flex; flex-direction: column; gap: .5rem; }
+  #steer label { font-size: .88rem; color: var(--soft); }
+  textarea { width: 100%; min-height: 4.6rem; border: 1px solid var(--soft); border-radius: .4rem; padding: .5rem .6rem; font: 1rem/1.4 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); resize: vertical; }
+  #said { min-height: 1.4rem; font-size: .9rem; margin: 0; overflow-wrap: anywhere; }
+  #said.bad { color: var(--bad); font-weight: 600; }
+  code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .9em; background: var(--rest-bg); padding: 0 .3em; border-radius: .2em; }
+  .gone { padding: 2rem 1rem; max-width: 40rem; }
+  header button { background: transparent; color: var(--bar-ink); border-color: #c7cedb; }
+  dialog { width: min(64rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--soft); border-radius: .6rem; background: var(--bg); color: var(--ink); }
+  dialog::backdrop { background: rgba(8, 10, 16, .6); }
+  .sheet { display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
+  .sheet > .top, .sheet > .foot { padding: .8rem 1rem; background: var(--card); }
+  .sheet > .top { border-bottom: 1px solid var(--line); }
+  .sheet > .foot { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+  .sheet > .middle { overflow: auto; padding: .25rem 1rem 1rem; }
+  .sheet h2 { font-size: 1.15rem; text-transform: none; letter-spacing: 0; color: var(--ink); padding: 0; margin: 0 0 .3rem; }
+  .sheet h3 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--soft); margin: 1.1rem 0 .4rem; }
+  .sheet p { margin: .2rem 0; }
+  .sheet .soft { color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
+  fieldset { border: 1px solid var(--line); border-radius: .45rem; background: var(--card); margin: 0 0 .55rem; padding: .5rem .75rem .65rem; min-width: 0; }
+  fieldset.changed { border-color: var(--accent); border-width: 2px; padding: calc(.5rem - 1px) calc(.75rem - 1px) calc(.65rem - 1px); }
+  legend { font-weight: 600; padding: 0 .35rem; }
+  .fields { display: flex; flex-wrap: wrap; gap: .5rem .9rem; }
+  .field { display: flex; flex-direction: column; gap: .15rem; flex: 1 1 13rem; min-width: 0; font-size: .88rem; color: var(--soft); }
+  .field.short { flex: 0 1 16rem; }
+  .field input, .field select { font: 1rem/1.3 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--soft); border-radius: .4rem; padding: .35rem .5rem; width: 100%; min-height: 2.2rem; }
+  .field input::placeholder { color: var(--soft); opacity: 1; font-style: italic; }
+  .use { margin: .45rem 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+  .use.bad { color: var(--bad); font-weight: 600; }
+  .choice { display: flex; gap: .5rem; align-items: baseline; margin: .25rem 0; overflow-wrap: anywhere; }
+  #settings-said { flex: 1 1 16rem; margin: 0; min-height: 1.4rem; overflow-wrap: anywhere; }
+  #settings-said.bad { color: var(--bad); font-weight: 600; }
+</style>
+</head>
+<body>
+<header id="top">
+  <h1 id="title">hammer</h1>
+  <span class="meta" id="workspace"></span>
+  <span class="meta" id="counts"></span>
+  <span class="engine" id="engine" role="status"></span>
+  <button id="open-settings" aria-haspopup="dialog">Roles and models</button>
+</header>
+<div id="problem" role="alert"></div>
+<div id="attention" role="region" aria-label="Agents that wait for you" aria-live="polite"></div>
+<main>
+  <section aria-labelledby="agents-title">
+    <h2 id="agents-title">Agents</h2>
+    <div class="scroll" id="agents"></div>
+    <p class="hint">Select an agent to read its turns. This page asks hammer on this machine for changes and loads nothing from the network.</p>
+  </section>
+  <section aria-labelledby="turns-title">
+    <h2 id="turns-title">Turns</h2>
+    <div class="scroll" id="turns" tabindex="0"></div>
+  </section>
+  <section aria-labelledby="output-title">
+    <div class="outhead">
+      <h2 id="output-title">Output</h2>
+      <label><input type="checkbox" id="follow" checked> Follow the newest line</label>
+      <label><input type="checkbox" id="every"> Show every record</label>
+    </div>
+    <div id="log" class="plain" role="log" aria-labelledby="output-title" tabindex="0"></div>
+    <h2 id="steer-title">Steer</h2>
+    <div id="steer" role="group" aria-labelledby="steer-title">
+      <label for="words">Text for the agent's next turn, or a decision and its reason for the ledger</label>
+      <textarea id="words"></textarea>
+      <div class="row">
+        <button class="primary" id="send" data-action="send">Send as input for the next turn</button>
+        <button id="note" data-action="note">Add as a note to the ledger</button>
+      </div>
+      <div class="row">
+        <button class="danger" id="stop" data-action="stop">Stop this turn</button>
+        <button id="renew" data-action="renew">Renew session at the next turn</button>
+        <button id="retry" data-action="retry">Retry</button>
+        <button id="retry-fresh" data-action="retry-fresh">Retry in a fresh session</button>
+        <button id="release" data-action="release">Release</button>
+      </div>
+      <p id="said" role="status" aria-live="polite"></p>
+      <p class="hint" id="same"></p>
+    </div>
+  </section>
+</main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="sheet">
+    <div class="top">
+      <h2 id="settings-title">Roles and models</h2>
+      <p>Each agent has a role, and hammer asks the agent's tool for the model set for that role. A field left empty falls back on what its grey text names. hammer never picks a tool or a model itself: a role with neither cannot run.</p>
+    </div>
+    <div class="middle" id="settings-body"></div>
+    <div class="foot">
+      <button class="primary" id="settings-save" disabled>Save changes</button>
+      <button id="settings-discard" disabled>Discard changes</button>
+      <p id="settings-said" role="status" aria-live="polite"></p>
+      <button id="settings-close">Close</button>
+    </div>
+  </div>
+</dialog>
+<datalist id="known-models"></datalist>
+<script nonce="__NONCE__">
+"use strict";
+(function () {
+  const POLL_MILLISECONDS = 1500;
+  const $ = (id) => document.getElementById(id);
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  };
+
+  // The token arrives in the address's fragment, which is never sent to a
+  // server. It is kept for this tab and taken out of the address bar.
+  let token = location.hash.slice(1);
+  try {
+    if (token) { sessionStorage.setItem("hammer-token", token); history.replaceState(null, "", location.pathname); }
+    else token = sessionStorage.getItem("hammer-token") || "";
+  } catch (error) { /* A browser that refuses storage still works until the page is reloaded. */ }
+  if (!token) {
+    document.querySelector("main").replaceWith(make("p", "gone", "This page needs the address that hammer view printed when it started, which ends in a token. Copy that whole address into the browser."));
+    return;
+  }
+
+  let campaign = null;      // the latest /api/state
+  let selected = null;      // the agent whose turns are shown
+  let listed = "";          // what the turn list was drawn from, to redraw only on change
+  let turns = [];           // the selected agent's turns
+  const opened = new Map(); // agent/turn -> whether its details are open
+  const shown = { agent: null, turn: null, offset: 0, pinned: false, busy: false };
+
+  async function ask(path, change) {
+    const options = { headers: { "X-Hammer-Token": token }, cache: "no-store" };
+    if (change) {
+      options.method = "POST";
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(change);
+    }
+    const response = await fetch(path, options);
+    let answer = null;
+    try { answer = await response.json(); } catch (error) { /* Answered below. */ }
+    if (!response.ok) throw new Error(answer && answer.error ? answer.error : "hammer answered with status " + response.status);
+    return answer;
+  }
+
+  const clock = (iso) => {
+    if (!iso) return "";
+    const date = new Date(iso);
+    return isNaN(date) ? "" : date.toLocaleTimeString([], { hour12: false });
+  };
+  const span = (from, to) => {
+    const seconds = Math.max(0, Math.round((new Date(to) - new Date(from)) / 1000));
+    if (isNaN(seconds)) return "";
+    return seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min " + String(seconds % 60).padStart(2, "0") + " s";
+  };
+  const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
+  const agentNamed = (name) => campaign && campaign.agents.find((agent) => agent.name === name);
+
+  function drawHeader() {
+    document.title = "hammer · " + campaign.campaign;
+    $("title").textContent = "hammer · " + campaign.campaign;
+    $("workspace").textContent = "workspace " + campaign.workspace;
+    const tally = {};
+    campaign.agents.forEach((agent) => { tally[agent.status] = (tally[agent.status] || 0) + 1; });
+    $("counts").textContent = [plural(campaign.agents.length, "agent")].concat(Object.keys(tally).sort().map((status) => tally[status] + " " + status)).join(" · ");
+    const engine = campaign.engine;
+    const on = engine && engine.running;
+    $("engine").className = "engine " + (on ? "on" : "off");
+    $("engine").textContent = (on ? "Engine running, process " + engine.pid : "No engine is running: queued input waits until you start one with hammer run " + campaign.campaign + " --watch") + " · updated " + clock(campaign.time);
+    document.documentElement.style.setProperty("--top", ($("top").offsetHeight + $("attention").offsetHeight + $("problem").offsetHeight) + "px");
+  }
+
+  function drawAttention() {
+    const region = $("attention");
+    const wanted = JSON.stringify(campaign.agents.filter((agent) => agent.blocked).map((agent) => [agent.name, agent.blocked]));
+    if (region.dataset.drawn === wanted) return;
+    region.dataset.drawn = wanted;
+    region.replaceChildren();
+    campaign.agents.filter((agent) => agent.blocked).forEach((agent) => {
+      const item = make("div", "item");
+      const text = make("span", "text");
+      text.append(make("strong", "", "Blocked: " + agent.name), document.createTextNode(", turn " + agent.blocked.turn + " " + agent.blocked.outcome + ": " + (agent.blocked.reason || "no reason recorded")));
+      item.append(text);
+      [["retry", "Retry"], ["retry-fresh", "Retry in a fresh session"], ["release", "Release"]].forEach(([action, label]) => {
+        const button = make("button", "", label);
+        button.setAttribute("aria-label", label + " " + agent.name);
+        button.addEventListener("click", () => act(action, agent.name));
+        item.append(button);
+      });
+      region.append(item);
+    });
+  }
+
+  function describe(agent) {
+    const parts = [];
+    if (agent.status === "running" && agent.running) parts.push("turn " + agent.running.turn + " for " + span(agent.running.started, campaign.time));
+    else if (agent.blocked) parts.push("turn " + agent.blocked.turn + " " + agent.blocked.outcome);
+    else parts.push(plural(agent.turns, "turn"));
+    if (agent.queued) parts.push(plural(agent.queued, "input") + " queued");
+    if (agent.stop_requested) parts.push("stop requested");
+    parts.push(agent.assigned + ": " + (agent.provider ? agent.provider + ", " + agent.model : "cannot be used"));
+    if (agent.has_session) parts.push("session " + agent.sessions + ": " + agent.session_turns + " of " + campaign.limits.renew_after_turns + " turns before renewal");
+    if (agent.renewal_due) parts.push("fresh session next turn");
+    return parts.join(" · ");
+  }
+
+  function drawAgents() {
+    const list = $("agents");
+    if (!campaign.agents.length) { list.replaceChildren(make("p", "hint", "This campaign has no agents. Add one with hammer agent add " + campaign.campaign + " NAME --role coordinator.")); return; }
+    const known = new Map(Array.from(list.querySelectorAll("button.agent")).map((button) => [button.dataset.name, button]));
+    if (known.size !== campaign.agents.length || campaign.agents.some((agent) => !known.has(agent.name))) {
+      list.replaceChildren();
+      known.clear();
+      campaign.agents.forEach((agent) => {
+        const button = make("button", "agent");
+        button.dataset.name = agent.name;
+        const first = make("span", "first");
+        first.append(make("span", "name", agent.name), make("span", "pill"));
+        button.append(first, make("span", "second"));
+        button.addEventListener("click", () => select(agent.name, true));
+        list.append(button);
+        known.set(agent.name, button);
+      });
+    }
+    campaign.agents.forEach((agent) => {
+      const button = known.get(agent.name);
+      const pill = button.querySelector(".pill");
+      pill.className = "pill " + agent.status;
+      pill.textContent = agent.status;
+      button.querySelector(".second").textContent = describe(agent);
+      button.setAttribute("aria-pressed", String(agent.name === selected));
+    });
+  }
+
+  function select(name, byHand) {
+    if (selected !== name) { selected = name; listed = ""; shown.pinned = false; shown.agent = null; }
+    if (byHand) $("said").textContent = "";
+    drawAgents();
+    drawSteer();
+    refreshTurns();
+  }
+
+  function drawSteer() {
+    const agent = agentNamed(selected);
+    $("steer-title").textContent = agent ? "Steer " + agent.name : "Steer";
+    const allowed = {
+      send: !!agent, note: !!agent,
+      stop: !!agent && agent.status === "running" && !agent.stop_requested,
+      renew: !!agent && agent.has_session && !agent.renewal_due,
+      retry: !!agent && !!agent.blocked, "retry-fresh": !!agent && !!agent.blocked, release: !!agent && !!agent.blocked,
+    };
+    Object.keys(allowed).forEach((action) => { $(action).disabled = !allowed[action]; });
+    $("same").replaceChildren();
+    if (!agent) return;
+    const waits = agent.status === "running" ? "Input sent now waits in the inbox and is delivered when turn " + agent.running.turn + " ends. " : agent.blocked ? "Input sent now waits until the agent is retried or released. " : (campaign.engine && campaign.engine.running ? "" : "Input sent now waits until an engine runs. ");
+    $("same").append(document.createTextNode(waits + "Each button does what the matching command does, for example "), make("code", "", "hammer agent send " + campaign.campaign + " " + agent.name + " \"...\""), document.createTextNode(". Stop applies to a running turn; Retry and Release apply to a blocked agent."));
+  }
+
+  async function act(action, name) {
+    const said = $("said");
+    const text = action === "send" || action === "note" ? $("words").value : "";
+    try {
+      const answer = await ask("/api/action", { action: action, agent: name, text: text });
+      said.className = "";
+      said.textContent = answer.message;
+      if (action === "send" || action === "note") $("words").value = "";
+    } catch (error) {
+      said.className = "bad";
+      said.textContent = error.message;
+    }
+    await refresh();
+  }
+  document.querySelectorAll("#steer button[data-action]").forEach((button) => {
+    button.addEventListener("click", () => { if (selected) act(button.dataset.action, selected); });
+  });
+
+  function drawTurn(turn) {
+    const key = selected + "/" + turn.number;
+    const details = make("details", "turn");
+    details.dataset.turn = turn.number;
+    details.open = opened.has(key) ? opened.get(key) : turn.number === turns[turns.length - 1].number;
+    details.addEventListener("toggle", () => opened.set(key, details.open));
+    const summary = make("summary");
+    const when = turn.outcome === "running" ? "started " + clock(turn.started) : [clock(turn.started), turn.finished && turn.started ? span(turn.started, turn.finished) : ""].filter(Boolean).join(" · ");
+    summary.append(make("span", "", "Turn " + turn.number), make("span", "pill " + turn.outcome, turn.outcome), make("span", "when", when));
+    const body = make("div", "body");
+    const part = (label, text, total, field) => {
+      body.append(make("p", "label", label));
+      const shownText = make("p", "text", text || "(none)");
+      body.append(shownText);
+      if (total > (text || "").length) {
+        const more = make("button", "link", "Show all " + total + " characters");
+        more.addEventListener("click", async () => {
+          try { shownText.textContent = (await ask("/api/turn?name=" + encodeURIComponent(selected) + "&turn=" + turn.number))[field] || "(none)"; more.remove(); }
+          catch (error) { more.textContent = error.message; }
+        });
+        body.append(more);
+      }
+    };
+    part("Input", turn.input, turn.input_characters, "input");
+    if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running. Its output is in the pane on the right."));
+    else part("Reply", turn.reply, turn.reply_characters, "reply");
+    if (turn.reason) { body.append(make("p", "label", "Why the agent is blocked"), make("p", "text", turn.reason)); }
+    const facts = [turn.provider ? turn.provider + ", model " + (turn.model || "not reported") : "", turn.session ? "session " + turn.session + (turn.renewed_because ? " (fresh: " + turn.renewed_because + ")" : turn.resumed ? " (continued)" : " (new)") : "", "records in " + turn.directory].filter(Boolean).join(" · ");
+    body.append(make("p", "facts", facts));
+    if (turn.has_output) {
+      const look = make("button", "", "Show this turn's output");
+      look.addEventListener("click", () => { shown.pinned = turn.number !== turns[turns.length - 1].number; showOutput(selected, turn.number); $("log").focus(); });
+      const row = make("div", "row");
+      row.append(look);
+      body.append(row);
+    }
+    details.append(summary, body);
+    return details;
+  }
+
+  async function refreshTurns() {
+    const agent = agentNamed(selected);
+    if (!agent) { $("turns").replaceChildren(); $("turns-title").textContent = "Turns"; return; }
+    const wanted = [agent.name, agent.turns, agent.status, agent.queued, agent.blocked && agent.blocked.turn].join("|");
+    if (wanted === listed) return;
+    let view;
+    try { view = await ask("/api/agent?name=" + encodeURIComponent(agent.name)); } catch (error) { problem(error); return; }
+    if (agent.name !== selected) return;
+    listed = wanted;
+    turns = view.turns;
+    const box = $("turns");
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || !box.childElementCount;
+    $("turns-title").textContent = agent.name + " · " + plural(turns.length, "turn") + ", oldest first";
+    box.replaceChildren();
+    if (!turns.length) box.append(make("p", "hint", "No turn has run yet."));
+    turns.forEach((turn) => box.append(drawTurn(turn)));
+    view.queued.forEach((item) => {
+      const waiting = make("details", "turn");
+      const summary = make("summary");
+      summary.append(make("span", "", "Input " + String(item.number).padStart(3, "0")), make("span", "pill queued", "queued"));
+      const body = make("div", "body");
+      body.append(make("p", "text", item.text));
+      waiting.append(summary, body);
+      box.append(waiting);
+    });
+    if (view.ledger) {
+      const ledger = make("details", "turn");
+      ledger.append(make("summary", "", "Ledger: decisions and reasons given to every fresh session"));
+      const body = make("div", "body");
+      body.append(make("p", "text", view.ledger));
+      ledger.append(body);
+      box.append(ledger);
+    }
+    if (atEnd) box.scrollTop = box.scrollHeight;
+    if (!shown.pinned && turns.length) {
+      const newest = turns[turns.length - 1];
+      if (shown.agent !== agent.name || shown.turn !== newest.number) showOutput(agent.name, newest.number);
+    } else if (!turns.length) showOutput(agent.name, null);
+  }
+
+  function showOutput(name, number) {
+    shown.agent = name; shown.turn = number; shown.offset = 0;
+    $("log").replaceChildren();
+    $("output-title").textContent = number === null ? "Output" : "Output · " + name + " turn " + number;
+    if (number === null) $("log").append(make("div", "line other", "No turn has run yet."));
+    else refreshOutput();
+  }
+
+  async function refreshOutput() {
+    if (shown.busy || shown.turn === null || shown.agent === null) return;
+    shown.busy = true;
+    const agent = shown.agent, number = shown.turn;
+    try {
+      const answer = await ask("/api/output?name=" + encodeURIComponent(agent) + "&turn=" + number + "&offset=" + shown.offset);
+      if (agent !== shown.agent || number !== shown.turn) return;
+      const log = $("log");
+      answer.events.forEach((event) => {
+        const time = clock(event.time);
+        const line = make("div", "line " + event.kind + (time ? "" : " untimed"));
+        if (time) line.append(make("span", "time", time));
+        line.append(make("span", "kind", event.kind), make("span", "words", event.text));
+        log.append(line);
+      });
+      shown.offset = answer.offset;
+      const turn = turns.find((candidate) => candidate.number === number);
+      $("output-title").textContent = "Output · " + agent + " turn " + number + " (" + answer.outcome + ")";
+      if (turn && turn.outcome !== answer.outcome) listed = "";
+      if (!log.childElementCount && answer.outcome !== "running") log.append(make("div", "line other", answer.reason || "This turn printed nothing."));
+      if (answer.events.length && $("follow").checked) log.scrollTop = log.scrollHeight;
+    } catch (error) { problem(error); }
+    finally { shown.busy = false; }
+  }
+
+  function problem(error) { $("problem").textContent = error ? "hammer view: " + error.message : ""; }
+
+  async function refresh() {
+    try {
+      campaign = await ask("/api/state");
+      problem(null);
+    } catch (error) {
+      problem(error instanceof TypeError ? new Error("hammer view is not answering. It may have been stopped; start it again and open the new address.") : error);
+      return;
+    }
+    if (!agentNamed(selected)) {
+      const first = campaign.agents.find((agent) => agent.status === "running") || campaign.agents.find((agent) => agent.blocked) || campaign.agents[0];
+      selected = first ? first.name : null;
+      listed = "";
+    }
+    drawAttention();
+    drawHeader();
+    drawAgents();
+    drawSteer();
+    await refreshTurns();
+    await refreshOutput();
+  }
+
+  // Roles and models: what each role's turns ask for, read from and saved to
+  // the same configuration files the hammer config command uses.
+  const settings = { data: null, scope: "home", fields: [], added: [], busy: false };
+  const settingsSaid = (text, bad) => { $("settings-said").className = bad ? "bad" : ""; $("settings-said").textContent = text || ""; };
+  const changedFields = () => settings.fields.filter((field) => field.control.value.trim() !== field.was);
+
+  function markChanges() {
+    const changed = changedFields();
+    $("settings-save").disabled = !changed.length || settings.busy;
+    $("settings-discard").disabled = !changed.length || settings.busy;
+    settings.fields.forEach((field) => field.box.classList.remove("changed"));
+    changed.forEach((field) => field.box.classList.add("changed"));
+    // The place to save cannot change while there is something unsaved.
+    document.querySelectorAll('#settings input[name="scope"]').forEach((radio) => { radio.disabled = !!changed.length && !radio.checked; });
+    $("scope-note").textContent = changed.length ? "Save or discard your " + plural(changed.length, "change") + " to choose the other file." : "";
+  }
+
+  function field(box, labelText, key, written, fallback, options) {
+    const label = make("label", "field" + (options ? " short" : ""));
+    label.append(make("span", "", labelText));
+    let control;
+    if (options) {
+      control = make("select");
+      control.append(new Option(fallback, ""));
+      options.forEach((tool) => control.append(new Option(tool.name + " (" + tool.key + ")", tool.key)));
+    } else {
+      control = make("input");
+      control.type = "text";
+      control.autocomplete = "off";
+      control.spellcheck = false;
+      control.placeholder = fallback;
+      if (key.endsWith(".model") || key.startsWith("models.")) control.setAttribute("list", "known-models");
+    }
+    control.value = written || "";
+    control.setAttribute("aria-label", labelText + " for " + box.dataset.title);
+    control.addEventListener("input", markChanges);
+    control.addEventListener("change", markChanges);
+    label.append(control);
+    settings.fields.push({ key: key, control: control, was: written || "", box: box });
+    return label;
+  }
+
+  function drawSettings() {
+    const data = settings.data, scope = settings.scope, other = scope === "campaign" ? "home" : null;
+    const body = $("settings-body");
+    const typed = new Map(settings.fields.filter((item) => item.control.value.trim() !== item.was).map((item) => [item.key, item.control.value]));
+    settings.fields = [];
+    body.replaceChildren();
+    const fromHome = (value) => value + " (set for every campaign)";
+
+    body.append(make("h3", "", "Where changes are saved"));
+    const places = make("div", "");
+    places.setAttribute("role", "radiogroup");
+    places.setAttribute("aria-label", "Where changes are saved");
+    [["home", "For every campaign on this machine", data.files.home], ["campaign", "Only for campaign " + data.campaign + ", over what is set for every campaign", data.files.campaign]].forEach(([value, text, path]) => {
+      const row = make("label", "choice");
+      const radio = make("input");
+      radio.type = "radio"; radio.name = "scope"; radio.value = value; radio.checked = scope === value;
+      radio.addEventListener("change", () => { settings.scope = value; drawSettings(); });
+      const words = make("span");
+      words.append(document.createTextNode(text + " "), make("span", "soft", path));
+      row.append(radio, words);
+      places.append(row);
+    });
+    body.append(places, make("p", "soft", ""));
+    body.lastChild.id = "scope-note";
+
+    body.append(make("h3", "", "Defaults"));
+    const defaults = make("fieldset");
+    defaults.dataset.title = "the defaults";
+    defaults.append(make("legend", "", "When a role names no tool or model"));
+    const row = make("div", "fields");
+    const homeTool = other && data.default_tool.home;
+    row.append(field(defaults, "Default tool", "defaults.provider", data.default_tool[scope], homeTool ? fromHome(homeTool) : "Not set", data.tools));
+    data.models.forEach((model) => {
+      const below = other && model.home;
+      row.append(field(defaults, "Model for " + model.tool, "models." + model.tool, model[scope], below ? fromHome(below) : "Not set"));
+    });
+    defaults.append(row);
+    body.append(defaults);
+
+    const drawRole = (role) => {
+      const box = make("fieldset");
+      box.dataset.title = role.title + (role.set ? " of pair set " + role.set : "");
+      box.append(make("legend", "", role.title));
+      const below = other ? (role.home || {}) : {};
+      // What an empty field falls back on, so the grey text names a real value.
+      const tool = (role.campaign && role.campaign.provider) || (role.home && role.home.provider) || data.default_tool.in_use;
+      const toolModel = tool && (data.models.find((model) => model.tool === tool) || {}).in_use;
+      const fields = make("div", "fields");
+      fields.append(
+        field(box, "Tool", role.table + ".provider", (role[scope] || {}).provider, below.provider ? fromHome(below.provider) : (data.default_tool.in_use ? "Default tool: " + data.default_tool.in_use : "Default tool, which is not set"), data.tools),
+        field(box, "Model", role.table + ".model", (role[scope] || {}).model, below.model ? fromHome(below.model) : (toolModel ? "Model for " + tool + ": " + toolModel : "The tool's model, which is not set")),
+        field(box, "Effort", role.table + ".effort", (role[scope] || {}).effort, below.effort ? fromHome(below.effort) : "The tool's own")
+      );
+      box.append(fields);
+      const use = make("p", "use" + (role.problem ? " bad" : ""));
+      if (role.in_use) use.append(make("strong", "", "In use: "), document.createTextNode(role.in_use.provider + ", model " + role.in_use.model + (role.in_use.effort ? ", effort " + role.in_use.effort : "")));
+      else use.append(make("strong", "", "Cannot run: "), document.createTextNode(role.problem));
+      box.append(use);
+      const own = scope === "home" ? data.keys.filter((key) => (role.campaign || {})[key]).map((key) => (key === "provider" ? "tool" : key) + " " + role.campaign[key]) : [];
+      if (own.length) box.append(make("p", "soft", "Campaign " + data.campaign + " sets its own " + own.join(", ") + ", which is used there instead. Choose \"Only for campaign " + data.campaign + "\" above to change that."));
+      box.append(make("p", "soft", role.agents.length ? "Agents with this role: " + role.agents.join(", ") : "No agent has this role yet."));
+      return box;
+    };
+
+    body.append(make("h3", "", "Coordination"));
+    data.roles.filter((role) => !role.set).forEach((role) => body.append(drawRole(role)));
+    const sets = [];
+    data.roles.forEach((role) => { if (role.set && !sets.includes(role.set)) sets.push(role.set); });
+    settings.added.forEach((name) => { if (!sets.includes(name)) sets.push(name); });
+    sets.forEach((name) => {
+      body.append(make("h3", "", "Pair set " + name + (name === "default" ? " (used when an agent names no set)" : "")));
+      const known = data.roles.filter((role) => role.set === name);
+      const members = known.length ? known : [["peer-writer", "Peer writer", "writer"], ["peer-reviewer", "Peer reviewer", "reviewer"]].map(([role, title, member]) => (
+        { role: role, set: name, title: title, table: "pairs." + name + "." + member, home: {}, campaign: {}, in_use: null, problem: "This set is saved once one of its fields is filled.", agents: [] }));
+      members.forEach((role) => body.append(drawRole(role)));
+    });
+
+    body.append(make("h3", "", "Another pair set"));
+    const adding = make("fieldset");
+    adding.append(make("legend", "", "Add a pair set"));
+    const addRow = make("div", "fields");
+    const nameLabel = make("label", "field");
+    nameLabel.append(make("span", "", "Name: lower-case words joined by hyphens, for example planning"));
+    const nameBox = make("input");
+    nameBox.type = "text"; nameBox.autocomplete = "off"; nameBox.spellcheck = false;
+    nameLabel.append(nameBox);
+    const add = make("button", "", "Add this set");
+    add.addEventListener("click", () => {
+      const name = nameBox.value.trim();
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) { settingsSaid("A pair set's name is lower-case words joined by single hyphens.", true); nameBox.focus(); return; }
+      if (sets.includes(name)) { settingsSaid("There is already a pair set named " + name + ".", true); return; }
+      settings.added.push(name);
+      settingsSaid("Added pair set " + name + " below. It is saved once one of its fields is filled.");
+      drawSettings();
+      const first = settings.fields.find((item) => item.key.startsWith("pairs." + name + "."));
+      if (first) first.control.focus();
+    });
+    addRow.append(nameLabel, add);
+    adding.append(addRow);
+    body.append(adding);
+    if (data.profile_agents.length) body.append(make("p", "soft", "These agents take their tool and model from a named profile in the file, not from a role: " + data.profile_agents.join(", ") + "."));
+
+    // What was typed and not saved stays in its field across a redraw.
+    settings.fields.forEach((item) => { if (typed.has(item.key)) item.control.value = typed.get(item.key); });
+    const models = new Set();
+    data.models.forEach((model) => { ["home", "campaign"].forEach((place) => { if (model[place]) models.add(model[place]); }); });
+    data.roles.forEach((role) => { ["home", "campaign"].forEach((place) => { if (role[place] && role[place].model) models.add(role[place].model); }); });
+    $("known-models").replaceChildren(...Array.from(models).sort().map((model) => new Option(model, model)));
+    markChanges();
+  }
+
+  // Draw the panel from the files as they are now. What is typed and not
+  // saved stays in its field, so nothing typed during a save is lost.
+  async function loadSettings() {
+    try {
+      settings.data = await ask("/api/settings");
+      drawSettings();
+      return true;
+    } catch (error) {
+      $("settings-body").replaceChildren(make("p", "use bad", error.message));
+      settings.fields = [];
+      $("settings-save").disabled = true;
+      $("settings-discard").disabled = true;
+      return false;
+    }
+  }
+
+  $("open-settings").addEventListener("click", async () => {
+    settingsSaid("");
+    settings.added = [];
+    settings.fields = [];
+    $("settings").showModal();
+    await loadSettings();
+  });
+  $("settings-save").addEventListener("click", async () => {
+    if (settings.busy) return;
+    const changes = {};
+    changedFields().forEach((item) => { changes[item.key] = item.control.value.trim(); });
+    settings.busy = true;
+    markChanges();
+    settingsSaid("Saving.");
+    try {
+      const answer = await ask("/api/settings", { scope: settings.scope, changes: changes });
+      if (await loadSettings()) settingsSaid(answer.message);
+      refresh();
+    } catch (error) { settingsSaid(error.message, true); }
+    finally { settings.busy = false; if (settings.fields.length) markChanges(); }
+  });
+  $("settings-discard").addEventListener("click", () => { settings.fields = []; settings.added = []; drawSettings(); settingsSaid("Your changes were discarded. Nothing was saved."); });
+  const closeSettings = () => {
+    if (changedFields().length) { settingsSaid("You have changes that are not saved. Save or discard them before closing.", true); return false; }
+    $("settings").close();
+    $("open-settings").focus();
+    return true;
+  };
+  $("settings-close").addEventListener("click", closeSettings);
+  // Escape closes a dialog; with unsaved changes it says so instead.
+  $("settings").addEventListener("cancel", (event) => { event.preventDefault(); closeSettings(); });
+
+  $("every").addEventListener("change", () => $("log").classList.toggle("plain", !$("every").checked));
+  $("follow").addEventListener("change", () => { if ($("follow").checked) { shown.pinned = false; listed = ""; $("log").scrollTop = $("log").scrollHeight; } });
+  window.addEventListener("resize", () => { if (campaign) drawHeader(); });
+
+  (async function loop() {
+    await refresh();
+    setTimeout(loop, document.hidden ? POLL_MILLISECONDS * 4 : POLL_MILLISECONDS);
+  })();
+})();
+</script>
+</body>
+</html>

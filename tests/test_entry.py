@@ -110,6 +110,42 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn("Not ready: no installed AI tool can run headless turns through hammer.", output)
 
 
+class HelpTests(unittest.TestCase):
+    def help_of(self, *arguments):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+            cli.main([*arguments, "--help"])
+        self.assertEqual(stopped.exception.code, 0)
+        return output.getvalue()
+
+    def test_the_first_help_lists_every_command_and_the_order_of_a_first_run(self):
+        text = self.help_of()
+        for command in ("doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor"):
+            self.assertRegex(text, rf"\n    {command} +\S")
+        self.assertIn("a first run:", text)
+        self.assertIn("hammer run NAME --view", text)
+        self.assertIn("hammer COMMAND ACTION --help", text)
+
+    def test_every_command_and_action_says_what_it_does_in_its_own_help(self):
+        actions = {
+            "skills": ("list", "install", "verify", "uninstall"),
+            "config": ("init", "show", "set", "unset"),
+            "campaign": ("new", "list", "status"),
+            "agent": ("add", "send", "retry", "release", "renew", "stop", "note"),
+        }
+        for command in ("doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor"):
+            listed = self.help_of(command)
+            for action in actions.get(command, ()):
+                with self.subTest(command=command, action=action):
+                    self.assertRegex(listed, rf"\n    {action} +\S")
+                    own = self.help_of(command, action)
+                    described = own.split("\n\n")[1]
+                    self.assertTrue(described and not described.startswith(("positional arguments", "options")), own)
+            with self.subTest(command=command):
+                described = listed.split("\n\n")[1]
+                self.assertTrue(described and not described.startswith(("positional arguments", "options")), listed)
+
+
 class SingleFileTests(unittest.TestCase):
     def test_the_single_file_build_runs_and_carries_the_skills(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -125,6 +161,14 @@ class SingleFileTests(unittest.TestCase):
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             self.assertEqual(done.stdout.splitlines(), ["clarify-artifact: installed", "write-for-agents: installed", "write-for-humans: installed"])
             self.assertTrue((Path(directory) / "skills" / "write-for-agents" / "references" / "writing-guidance.md").is_file())
+
+    def test_the_single_file_build_carries_the_page_of_the_browser_view(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = build_pyz.build(Path(directory) / "hammer.pyz")
+            environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+            script = "import sys; sys.path.insert(0, sys.argv[1]); from hammer import view; page = view.page(); print('__NONCE__' in page, 'Roles and models' in page)"
+            done = subprocess.run([sys.executable, "-c", script, str(archive)], cwd=directory, env=environment, capture_output=True, encoding="utf-8")
+            self.assertEqual((done.returncode, done.stderr, done.stdout.strip()), (0, "", "True True"))
 
 
 if __name__ == "__main__":

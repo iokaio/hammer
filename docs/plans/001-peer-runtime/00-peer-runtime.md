@@ -129,9 +129,14 @@ The sequence is provisional; split, combine or reorder as the work teaches.
 1. **[Foundations](01-foundations.md)** (Delivered). Interpreter check,
    provider probing, the turn command and reader for each of the five AI
    tools, the skill bundle and installer, the single-file build.
-2. **[Turn engine](02-turn-engine.md)** (In progress). Campaigns, profiles, and one
-   or more agents run through successive turns with durable records and
-   explicit failure states.
+2. **[Turn engine](02-turn-engine.md)** (In progress). Campaigns, roles and
+   their models, and one or more agents run through successive turns with
+   durable records and explicit failure states. It also holds what the
+   operator asked for while it was built: a browser view for watching and
+   steering a campaign, stopping one turn, and a tool and model for each
+   role (coordinator, coordinator reviewer, troubleshooter, and sets of peer
+   writer and peer reviewer), set in a file, from the command line or in the
+   view.
 3. **Messages and pairs** (Scoped). Agent-side `hammer` commands and the
    runtime guide; delivery and the check of what each turn owed; a pair's
    worktree, records, frozen positions, handoffs and round counts; the adapted
@@ -140,8 +145,10 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    completing a small task.
 4. **Coordinator and console** (Scoped). A coordinator skill written for
    hammer from the practice described above, the operator's conversation with
-   the coordinator, the status board, the queue of questions for the operator,
-   and moving roles to other profiles during a run.
+   the coordinator, the status board and the queue of questions for the
+   operator, which also appears in the browser view. Moving a role to another
+   tool or model during a run is already built: the configuration is read at
+   every turn.
 5. **Session renewal** (In progress: built for a single agent). The operator
    has decided that the engine renews a session itself instead of asking the
    outgoing agent to hand over, and that a coordinator is renewed after 40
@@ -180,7 +187,8 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    recommended next step, records the answer, and delivers it to the troubled
    agent as the input of a new turn. It needs only the engine, so it can
    follow Increment 2. Limits that keep it inside constraints 4 and 6:
-   - It is off unless a campaign names a troubleshooting profile.
+   - It is off unless a campaign has an agent with the `troubleshooter` role,
+     whose tool and model the configuration already sets.
    - It may advise and cause one retry per blocked turn. A second failure of
      the same turn goes to the operator.
    - It never changes a model, effort, permission or scope. A recommendation
@@ -212,6 +220,14 @@ where noted.
    chatting with the coordinator in the AI tool's own interface while it calls
    hammer, keeps that interface's conveniences but puts counting and
    succession back on hooks and blocking waits. Affects Increments 4 and 5.
+   Decided in part: the operator chose a browser view as the surface for
+   watching agents and intervening, and it is built. The console stays
+   line-oriented and is where the conversation with the coordinator will
+   happen. Still open: whether the target machine lets a program listen on
+   `127.0.0.1` and a browser open that address. Where it does not, every
+   intervention exists as a command, and the terminal watchers and static
+   report described in [how hammer works](../../how-it-works.md#where-a-local-server-is-not-allowed)
+   would be built.
 2. **Permissions for headless turns.** A headless Copilot turn denies any tool
    use that no allow rule covers. Recommended: allow all tools inside a pair's
    worktree and deny pushing and publishing by rule, if the target machine's
@@ -242,6 +258,10 @@ where noted.
 - Claude Code, Codex and Antigravity turns are verified on one version each;
   [compatibility](../../compatibility.rst) names them.
 - Linux and macOS.
+- The browser view has shown only the suite's stand-in tool, in Chrome on
+  the development machine. How promptly each real tool writes its records
+  during a turn, and whether a tool accepts another model when it resumes a
+  session, are not observed.
 
 ## Proposed commit subject
 

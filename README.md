@@ -30,7 +30,11 @@ hammer can:
   with the reason until you retry or release it;
 - give an agent a fresh session, built from the records of its turns and the
   decisions you noted, after 40 turns or 3 compactions or when you ask;
-- take each tool's model from a text file you edit;
+- take the tool and model of each role (coordinator, coordinator reviewer,
+  troubleshooter, and sets of peer writer and peer reviewer) from a text
+  file you edit, or change from the command line or the browser;
+- show a campaign in your browser, where you read every turn, follow the
+  running one, steer an agent, stop its turn and set each role's model;
 - install, verify and remove the skills it carries;
 - display a plan status file.
 
@@ -42,9 +46,11 @@ versions.
 
 `hammer run` has completed two turns in one session on live Copilot CLI
 1.0.125 and on Codex 0.180.0. A fresh session has been given only to the
-stand-in tool of the test suite, not yet to a real tool. Agents cannot yet
-send each other messages, work as pairs or be directed by a coordinator;
-those are the next increments of the plan.
+stand-in tool of the test suite, not yet to a real tool. The browser view has
+been driven in Chrome against the stand-in tool only. Agents cannot yet send
+each other messages, work as pairs or be directed by a coordinator; those
+are the next increments of the plan, and until then a role decides only
+which tool and model an agent's turns ask for.
 
 ## Put it on a locked-down machine
 
@@ -70,33 +76,56 @@ adds a `hammer` command.
 
 ## Run agents
 
-Say which model each AI tool should use, once:
+Say once which tool and model each role uses:
 
 ```sh
 hammer config init        # writes config.toml in the hammer home
 ```
 
-Open the file it names and fill it in. hammer ships no model names:
+Open the file it names and fill it in. hammer ships no model names. With one
+tool installed, the roles differ only in the model each one sets:
 
 ```toml
+[defaults]
+provider = "copilot"
+
 [models]
 copilot = "the-model-name"
 
-[profiles.main]
-provider = "copilot"
+[roles.coordinator]
+model = "a-larger-model"
+
+[pairs.default.writer]
+model = "a-fast-model"
+
+[pairs.default.reviewer]
+model = "a-careful-model"
 ```
 
-A profile is a named choice of tool for an agent. It uses the tool's model
-from `[models]` unless it sets `model` itself, and it may set `effort`. Then
-create a campaign for a directory, add an agent, give it input and run:
+The roles are `coordinator`, `coordinator-reviewer`, `troubleshooter`,
+`peer-writer` and `peer-reviewer`. A role uses its own `provider`, `model`
+and `effort` where it sets them, else the tool under `[defaults]` and that
+tool's model under `[models]`. A peer writer and reviewer are set together
+as a pair set; `[pairs.planning.writer]` starts a second set named
+`planning`. The same values can be set with
+`hammer config set roles.coordinator.model NAME` or in the browser view,
+and both keep the file's comments. A change applies from each agent's next
+turn.
+
+Then create a campaign for a directory, add an agent, give it input and run:
 
 ```sh
 hammer campaign new demo --workspace path/to/project
-hammer agent add demo alpha --profile main
-hammer agent send demo alpha --file brief.md
-hammer run demo
+hammer agent add demo lead --role coordinator
+hammer agent send demo lead --file brief.md
+hammer run demo --view
 hammer campaign status demo
 ```
+
+`--view` keeps the engine running and opens a page in your browser that shows
+every agent and turn and has a button for each intervention.
+`hammer view demo` opens the same page from another terminal. Only your
+machine can reach the page, and only with the address hammer prints.
 
 Everything a campaign knows is kept in the hammer home, `~/.hammer` unless
 `HAMMER_HOME` names another directory, and nothing is written into the
@@ -111,6 +140,9 @@ in full. `hammer agent renew` asks for one at the next turn.
 
 ## Commands
 
+`hammer --help` lists the commands and the order of a first run, and
+`hammer COMMAND --help` and `hammer COMMAND ACTION --help` explain each one.
+
 ```sh
 hammer doctor                                  # check Python, AI tools and skills
 hammer providers [--probe]                     # list AI tools; --probe runs each one
@@ -119,18 +151,22 @@ hammer skills install [NAME ...] --provider copilot [--scope project]
 hammer skills verify --provider copilot
 hammer skills uninstall [NAME ...] --provider copilot
 hammer config init                             # write a config.toml to fill in
-hammer config show [CAMPAIGN]                  # each tool's model, and the profiles
+hammer config show [CAMPAIGN]                  # the tool and model each role uses
+hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.model
+hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N]
 hammer campaign list
 hammer campaign status NAME                    # each agent's status, turns and block reason
-hammer agent add CAMPAIGN NAME --profile PROFILE
+hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent retry CAMPAIGN NAME [--new-session]
 hammer agent release CAMPAIGN NAME
+hammer agent stop CAMPAIGN NAME                # end the agent's running turn
 hammer agent renew CAMPAIGN NAME               # a fresh session at the next turn
 hammer agent note CAMPAIGN NAME TEXT           # a decision and its reason; or --file PATH
-hammer run CAMPAIGN [--watch]                  # run turns; --watch waits for more input
+hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input
+hammer view CAMPAIGN [--port N] [--no-browser] # the campaign in your browser
 hammer status examples/plan.json               # show a plan status file
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C
 ```

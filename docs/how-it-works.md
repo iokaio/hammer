@@ -3,8 +3,9 @@
 hammer today runs agents one turn at a time and records every turn. It
 checks a machine, finds out what each installed AI tool supports, runs a
 campaign's agents through headless turns of those tools, gives an agent a
-fresh session built from its records when its context has aged, and installs
-the skills it carries. What makes agents work together (messages, pairs, the
+fresh session built from its records when its context has aged, shows the
+campaign in a browser page from which you steer it, and installs the skills
+it carries. What makes agents work together (messages, pairs, the
 coordinator and the console) is designed and not built.
 
 This page shows both and marks which is which. The last two sections list the
@@ -18,9 +19,11 @@ again on a development machine:
 npx @mermaid-js/mermaid-cli -i docs/diagrams/NAME.mmd -o docs/diagrams/NAME.png -b white -s 2 -w 1600
 ```
 
-Pictures 14 to 16 are screenshots of the mockup pages in [mockups](mockups),
+Pictures 14 and 15 are screenshots of the mockup pages in [mockups](mockups),
 which hold invented sample data. To change one, edit its HTML file and take
-the screenshot again with a browser.
+the screenshot again with a browser. Pictures 16 and 18 are screenshots of
+the real browser view, showing a demonstration campaign whose turns were run
+by the test suite's stand-in tool.
 
 ## What is built and what is not
 
@@ -31,17 +34,18 @@ Solid boxes exist and are tested. Dashed boxes are design only.
 | Part | Where | State | What it does |
 | --- | --- | --- | --- |
 | Interpreter check | `src/hammer/compat.py`, `entry.py` | Built | Refuses Python older than 3.12 in one sentence before anything else loads |
-| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `config`, `campaign`, `agent`, `run`, `skills`, `status`, `monitor` |
+| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `config`, `campaign`, `agent`, `run`, `view`, `skills`, `status`, `monitor` |
 | Tool probing | `src/hammer/providers.py` | Built | Finds each AI tool and reads its version and documented options |
 | Turn command and reader | `src/hammer/launch.py` | Built | Turns a request into one command for one tool, and reads the session, reply and outcome from what the tool printed |
 | Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Built | Carries three skills and installs them without touching files it does not own |
 | Single-file build | `tools/build_pyz.py` | Built | Packs the program and its skills into `dist/hammer.pyz` |
 | Plan status display | `src/hammer/plans.py` | Built (the original scaffold) | Prints a plan status file |
-| Campaign storage and configuration | `src/hammer/store.py` | Built, not yet landed | Keeps campaigns, agents, inboxes and turn records on disk, and reads each tool's model and the profiles from `config.toml` |
+| Campaign storage and configuration | `src/hammer/store.py` | Built, not yet landed | Keeps campaigns, agents, inboxes and turn records on disk; reads the tool and model of each role from `config.toml`, and changes that file without losing its comments |
 | Process control | `src/hammer/process.py` | Built, not yet landed | Runs a tool to its end, its time limit or a stop, and ends everything it started |
 | Engine | `src/hammer/engine.py` | Built, not yet landed | Runs agents turn by turn, records each outcome, blocks an agent when a turn goes wrong, and renews an agent's session from its records |
+| Browser view | `src/hammer/view.py`, `records.py`, `pages/view.html` | Built, not yet landed | Serves one page to this machine only: every agent, every turn, the running turn's output as it is written, the controls that steer an agent or stop its turn, and the tool and model of each role |
 | Messages, pairs, coordinator, console, troubleshooting agent | [The plan's increments](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The peer working method itself |
-| Spy consoles, static report, browser view, stopping one turn | [Watching and steering a campaign](#watching-and-steering-a-campaign) | Proposed, not built | Let you read what any agent is doing and has done, and act on it without touching the agent's tool |
+| Spy consoles, static report | [Watching and steering a campaign](#watching-and-steering-a-campaign) | Proposed, not built | The same reading in a terminal, and as one file where a local server is not allowed |
 
 "Not yet landed" means the code is on the `feat/build` branch and has not
 been merged.
@@ -185,33 +189,87 @@ model is unavailable, so hammer takes Copilot's model only from a reply.
 
 ## Running agents
 
-### Which model each tool uses
+### Which tool and model each role uses
 
-`hammer config init` writes `config.toml` in the hammer home, listing every
-tool with nothing chosen. You edit it:
+An agent is given a role, and `config.toml` in the hammer home says which
+tool and model each role uses. The roles are the coordinator, the
+coordinator reviewer, the troubleshooter, and the peer writer and peer
+reviewer of a pair set. `hammer config init` writes the file with every tool
+and role listed and nothing chosen. With one tool installed it can be as
+short as this:
 
 ```toml
+[defaults]
+provider = "copilot"              # the tool a role uses when it names none
+
 [models]
-copilot = "the-model-name"
-codex = "another-model-name"
+copilot = "the-model-name"        # the model a role uses when it names none
 
-[profiles.main]
-provider = "copilot"
-
-[profiles.second]
-provider = "copilot"
-model = "a-different-model"
+[roles.coordinator]
+model = "a-larger-model"
 effort = "high"
+
+[roles.troubleshooter]
+model = "a-model-that-reasons-longer"
+
+[pairs.default.writer]
+model = "a-fast-model"
+
+[pairs.default.reviewer]
+model = "a-careful-model"
 ```
 
-`[models]` names the model hammer asks a tool for on every turn it runs with
-that tool. A profile is the named choice of tool an agent is given. It uses
-its tool's model from `[models]` unless it sets one itself, which is how two
-agents on one tool can use two models. A profile with no model anywhere is
-refused with both places to set one named. hammer ships no model names, and
-passes the model on every turn, so the model is fixed by your file even on
-the tools that do not report which model answered. A campaign may have a
-`config.toml` of its own, which wins over the home's.
+Here every role runs on Copilot, the coordinator reviewer uses
+`the-model-name` because it sets nothing, and each of the other roles uses
+its own model. A role may also name a `provider` of its own, and then uses
+that tool's model from `[models]` unless it sets one.
+
+A peer writer and a peer reviewer are set together as a pair set, so that a
+planning pair and an implementation pair can use different models:
+`[pairs.planning.writer]` and `[pairs.planning.reviewer]` define a set named
+`planning`. The set named `default` is used by an agent that names no set
+and needs no table of its own.
+
+hammer settles a role in this order and stops at the first that is set:
+
+| | First | Then | Otherwise |
+| --- | --- | --- | --- |
+| Tool | The role's `provider` | `[defaults] provider` | The role is refused, naming both places |
+| Model | The role's `model` | `[models]` for that tool | The role is refused, naming both places |
+| Effort | The role's `effort` | | hammer passes none and the tool uses its own |
+
+hammer ships no model names and never picks a tool or model itself. It passes
+the model on every turn, so the model is fixed by your file even on the
+tools that do not report which model answered.
+
+There are three ways to change the file, and all three keep its comments:
+a text editor, `hammer config set roles.coordinator.model NAME` (and
+`hammer config unset`), and the
+[Roles and models panel](#roles-and-models) of the browser view. A campaign
+may have a `config.toml` of its own; `--campaign NAME` or the panel's second
+choice writes there. For a role, the campaign's file replaces only the keys
+it sets, so a campaign can change a role's model and keep its effort.
+
+The file is read at the start of every turn, so a change applies from each
+agent's next turn. A changed model continues the same session. A changed
+tool cannot, because one tool cannot continue another's session, so the
+agent's next turn starts a [fresh session](#a-fresh-session-when-the-context-has-aged)
+built from its records. A role that can no longer be settled refuses the
+turn with the reason, and the agent's input is kept for a retry.
+
+`hammer config set` edits the file as text and then reads the result back.
+Unless the file then says exactly what it said before plus the change,
+hammer writes nothing and asks you to make the change in a text editor. That
+happens with a file written in a form it does not edit, such as dotted keys.
+
+`hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]` gives an agent its
+role. An agent that fits none of the roles can instead be given a profile, a
+named choice of tool, model and effort under `[profiles.NAME]`, with
+`--profile NAME`.
+
+Today a role decides only which tool and model an agent's turns ask for. The
+behavior that makes a coordinator, a pair or a troubleshooter is in the
+increments that are not built.
 
 ### Where a campaign lives
 
@@ -351,203 +409,194 @@ Three limits are worth knowing:
 
 ## Watching and steering a campaign
 
-Today you can see that a turn started and how it ended, and you can read
-everything an agent did only by opening its files. You can scroll back
-through what hammer printed with the terminal's own scrollback, and that is
-all a console can offer: hammer prints one line per event, so the scrollback
-never holds an agent's work. The work is in the turn records, which are
-complete and permanent. Three ways to read them are proposed here, and none
-is built:
+`hammer view CAMPAIGN` opens a page in your browser that shows every agent,
+every turn it has taken and the output of the turn that is running, and has
+a button for every intervention. `hammer run CAMPAIGN --view` does the same
+from the engine's own terminal. In both you steer hammer and hammer steers
+the agents: nothing types into an agent's tool or attaches to its session.
 
-| Proposed | What you see | How you scroll | Needs |
-| --- | --- | --- | --- |
-| Spy consoles: `hammer watch`, `hammer log` | One agent's messages, tool calls and errors, live or from any past turn | The terminal's scrollback, a pager, or a file you redirect to | A second terminal |
-| Static report: `hammer report` | The whole campaign as one HTML file | The browser | A browser that opens a local file |
-| Browser view: `hammer view` | The whole campaign, updating, with buttons for every intervention | The browser | A browser, and permission for a local program to listen on this machine only |
+![The browser view of a demonstration campaign: one blocked agent in the strip at the top, the list of agents with their roles and states, the selected agent's turns with the running one open, the running turn's output, and the controls that steer the agent](diagrams/16-browser-view.png)
 
-In all three you steer hammer and hammer steers the agents. Nothing here
-types into an agent's tool or attaches to its session.
+### What the page shows
 
-The command names and the slash commands in the pictures are illustrative.
-Each picture is a mockup with invented data.
+- **The strip at the top** holds what waits for you: each blocked agent with
+  its reason and the buttons that retry or release it.
+- **Agents** lists each agent with its state, its role, the tool and model
+  its next turn will ask for, and how far its session is from renewal.
+- **Turns** shows every turn of the selected agent, oldest first, with its
+  input, its reply, its outcome and where its records are. This is the
+  scrollable history. It comes from the turn records, so it goes back to the
+  first turn and is still there after the browser, the view and the engine
+  have been closed. Inputs that are queued and the agent's ledger follow the
+  turns.
+- **Output** follows the running turn line by line: what the agent said,
+  which tool it called and what failed. "Show this turn's output" on any
+  earlier turn shows that turn instead. "Show every record" adds the records
+  hammer has no words for, each as one line naming its type, so nothing is
+  hidden.
+- **Steer** queues input for the agent's next turn, adds a note to its
+  ledger, stops its running turn, renews its session, and retries or
+  releases it when it is blocked.
 
-### What exists today
+The page follows your system's light or dark setting, uses the browser's own
+text size and zoom, reflows to one column in a narrow window, and can be
+used from the keyboard alone. State is always given in words, never by
+color alone.
+
+### How it reaches the campaign
+
+`hammer view` starts a small web server inside hammer, built on the standard
+library, and serves one page that carries its own styles and script. The
+page loads nothing from the network. Every second and a half it asks the
+server what changed, and it asks for a running turn's output from the last
+byte it has, so a long turn costs no more to follow than a short one.
+
+![How the operator's commands, the browser view and the proposed spy consoles and static report reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
+
+A button does what the matching command does and nothing more. The server
+calls the same functions `hammer agent send`, `note`, `stop`, `retry`,
+`release`, `renew` and `hammer config set` call, so the engine sees a file
+change exactly as if you had typed the command. Input sent to an agent that
+is running waits in its inbox until the turn ends.
+
+The engine never knows whether a view is running, and closing the browser
+or stopping `hammer view` changes nothing for a turn. The view keeps no
+state of its own. Agents still reach the runtime only through files, and no
+agent talks to a server. `hammer view` can run with no engine; the page then
+says that queued input waits until one is started.
+
+### What protects it
+
+- **It listens on `127.0.0.1` only**, so no other machine can reach it.
+- **Every request for data or for a change must carry a random token** made
+  when the view starts. The token arrives in the part of the address after
+  `#`, which a browser never sends to a server. The page keeps it for that
+  tab, removes it from the address bar, and sends it in a header. It is
+  worthless once the command stops.
+- **A page from another site cannot use it.** Such a page does not know the
+  token, and a browser asks leave before sending another site's request with
+  that header, which the view never gives. A change must also come from the
+  view's own page and be sent as JSON.
+- **A request must name this server as its host**, which defeats a hostile
+  domain name that points at your machine.
+- **The page cannot be shown inside a frame**, and its content policy allows
+  no script or style but its own.
+- **No file path is ever taken from a request.** A request names an agent
+  and a turn number, and the server builds the path.
+
+A private browser window adds one thing: it normally runs without your
+browser extensions, so none of them can read the page. `--no-browser`
+prints the address for you to open where you choose. None of this protects
+against software already running as you, which can read the campaign's
+files directly.
+
+### Stopping one turn
+
+"Stop this turn", or `hammer agent stop CAMPAIGN AGENT`, writes a stop
+request into the agent's directory. The engine sees it on its next pass,
+ends that turn's tool and everything it started, and records the turn as
+interrupted with the reason "the operator stopped this turn". The other
+turns keep running. The agent is then blocked like any other interrupted
+agent, and you retry or release it.
+
+### Roles and models
+
+The "Roles and models" button opens a panel that shows the
+[tool, model and effort of each role](#which-tool-and-model-each-role-uses)
+and lets you change them.
+
+![The Roles and models panel: where changes are saved, the default tool and each tool's model, and for each role its tool, model and effort with what is in use and which agents have the role](diagrams/18-roles-and-models.png)
+
+- An empty field shows in grey what it falls back on, and under each role
+  the panel says what is in use once both files are read, or why the role
+  cannot run.
+- "Where changes are saved" chooses between the file for every campaign and
+  this campaign's own file. Where the campaign sets its own value for a
+  role, the panel says so beside the value it overrides.
+- "Add a pair set" adds a peer writer and peer reviewer under a new name.
+- "Save changes" writes only the fields you changed, through the same
+  function as `hammer config set`, so the file keeps its comments. A value
+  hammer refuses is reported in the panel and nothing is written. The panel
+  does not close while a change is unsaved.
+
+Each agent uses the saved values from its next turn.
+
+### The terminal
 
 - `hammer run CAMPAIGN --watch` prints one line when a turn starts and one
   when it ends, with the reason when it did not complete. Ctrl+C ends every
   running turn and records each as interrupted.
-- `hammer campaign status CAMPAIGN` prints each agent's state, turn count and
-  block reason.
-- `hammer agent send`, `note`, `retry`, `release` and `renew` are how you
-  intervene. Each one changes a file, and the engine acts on the change at
-  its next pass. They work from any terminal while the engine runs.
-- Every turn's directory holds `input/`, `brief.md`, `command.json`,
-  `output.jsonl`, `stderr.txt` and `result.json`. The tool's standard output
-  is the `output.jsonl` file itself, so the records are on disk while the
-  turn is still running.
+- `hammer campaign status CAMPAIGN` prints each agent's state, role, turn
+  count and block reason.
+- `hammer agent send`, `note`, `stop`, `retry`, `release` and `renew` are
+  the interventions. Each changes a file, and the engine acts on the change
+  at its next pass. They work from any terminal while the engine runs.
 
-There is no command that shows those records in readable form, and none that
-ends one turn and leaves the others running.
+You can scroll back through what `hammer run` printed with the terminal's
+own scrollback, and that is all a terminal can offer: hammer prints one line
+per event, so the scrollback never holds an agent's work. In Windows
+Terminal that history is 9,001 lines by default, is gone when the window
+closes, and has every agent interleaved.
 
-### The console
+### The console, which is planned
 
 The console planned for Increment 4 is the engine's terminal with a prompt.
 It prints a line for each event, shows the coordinator's messages to you and
 the questions waiting for you, and takes a message for the coordinator or a
-command.
+command. The picture is a mockup with invented data, and its command names
+are illustrative.
 
 ![Mockup of the proposed console: event lines, a coordinator message, a blocked agent, a question for the operator, and the operator's commands at a prompt](diagrams/14-console.png)
-
-Its history is whatever the terminal kept. In Windows Terminal you scroll
-with the mouse wheel or Ctrl+Shift+PgUp and PgDn and search with
-Ctrl+Shift+F. That history has three limits: the terminal keeps a fixed
-number of lines (9,001 by default in Windows Terminal), it is gone when the
-window closes, and it holds only what hammer printed, with every agent
-interleaved.
 
 A full-screen console with its own scrolling panes, one per agent, is not
 proposed. Python's standard library has no full-screen terminal library on
 Windows. One can be written with terminal escape sequences and direct key
 reading, but that is a second program to maintain and to test on every
-terminal the target machine might have, and it would occupy the terminal the
-engine reports to. Separate terminals and a browser give the same panes
-without it.
+terminal the target machine might have. The browser view gives the same
+panes without it.
 
 One detail of the console is unsettled. A line-oriented program cannot hold
 a prompt at the bottom while lines print above it, so an event that arrives
 while you type appears in the middle of your line on screen, although what
 you typed is still read correctly. Holding events back while you type needs
-direct key reading. The commands you type in a second terminal today have no
-such problem.
+direct key reading.
 
-### Spy consoles
+### Where a local server is not allowed
+
+The view needs a local program to listen on `127.0.0.1` and a browser to
+open that address. Policy on a locked-down machine may forbid either. Two
+ways to read the same records without a server are proposed and not built.
 
 `hammer watch CAMPAIGN [AGENT]` in another terminal would follow an agent as
-it works. `hammer log CAMPAIGN AGENT [--turn N]` would print turns that are
-over, back to the first, so you can page through them, search them or
-redirect them to a file.
+it works, and `hammer log CAMPAIGN AGENT [--turn N]` would print turns that
+are over, so you can page through them, search them or redirect them to a
+file. Both would read the turn's files and nothing else, using the code that
+already turns each tool's records into readable lines for the view.
 
 ![Mockup of two spy consoles: hammer watch following a running turn line by line, and hammer log printing a failed turn with its input, its errors and the commands that act on it](diagrams/15-spy-console.png)
 
-Both read the turn's files and nothing else. `watch` reads `output.jsonl`
-from where it last stopped and prints each new record as one readable line:
-what the agent said, which tool it called, what failed. When `result.json`
-appears it prints the outcome and waits for the agent's next turn. Without
-an agent name it follows every agent and puts the agent's name on each line.
-
-Neither command connects to the engine, because there is nothing to connect
-to: the engine keeps its state in files. So you can run as many watchers as
-you like, start and stop them at any time, and run them when no engine is
-running. A watcher opens files for reading only and cannot delay or change a
-turn.
-
-Turning records into readable lines is the work in this proposal. Each tool
-names its records differently. hammer already reads the session, the reply
-and the errors of all five tools; the records for tool calls must be taken
-from each tool's real output in the same way. A record hammer does not
-recognize would be printed as one line naming its type, so nothing is
-hidden.
-
-### Browser view
-
-`hammer view CAMPAIGN` would start a small web server inside hammer, built on
-the standard library, that listens on this machine only, and would open one
-page in your browser. The page is a single file with its styles and script
-inside it. It loads nothing from the network.
-
-![Mockup of the proposed browser view: a strip of what needs the operator, the list of agents with their states, every turn of the selected agent with its input and reply, the live output of its running turn, and the controls that steer it](diagrams/16-browser-view.png)
-
-- **Agents** lists each agent with its state, turn count and session.
-- **Turns** shows every turn of the selected agent, oldest first, with its
-  input, its reply and its outcome, and opens a turn's full output on
-  request. This is the scrollable history: it comes from the records, so it
-  goes back to the first turn and survives closing the browser.
-- **Live output** follows the running turn. The page asks the server for the
-  records after the last byte it has, so a long turn costs no more to follow
-  than a short one.
-- **The strip at the top** holds what waits for you: blocked agents with
-  their reasons, and later the coordinator's questions.
-- **The controls** queue input for the agent's next turn, add a note to its
-  ledger, retry or release a blocked agent, renew its session and stop its
-  running turn.
-
-A button does what the matching command does and nothing more. The server
-calls the same functions `hammer agent send`, `note`, `retry`, `release` and
-`renew` call, so the engine sees a file change exactly as if you had typed
-the command. Input sent to an agent that is running waits in its inbox until
-the turn ends, as it does today.
-
-![How the operator's commands, the spy consoles, the static report and the browser view reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
-
-Dashed boxes are proposed. The engine never knows whether a viewer is
-running, and closing the browser or stopping `hammer view` changes nothing
-for a turn. This keeps the earlier decision intact: agents still reach the
-runtime only through files, and no agent talks to a server. The viewer is an
-optional tool for you that keeps no state of its own.
-
-What protects the server:
-
-- It listens on `127.0.0.1` only, on a free port, so no other machine can
-  reach it.
-- It makes a random token when it starts and refuses any request without it.
-  The token is in the address it opens and is worthless once `hammer view`
-  stops.
-- It checks that each request names this server as its host and, for an
-  action, that it came from its own page. A web page from elsewhere cannot
-  press its buttons.
-- It changes something only on a POST request, and only through the fixed
-  set of actions above.
-- It never takes a file path from a request. A request names a campaign's
-  agent and turn number, and the server builds the path.
-
-A page opened directly from a file cannot replace the server. A browser does
-not let such a page read other files on the disk, and lets no page write
-any. So the fallback where a local server is not allowed is
-`hammer report CAMPAIGN`: hammer writes the same view as one HTML file with
-the data inside it, for reading only, and beside each agent it shows the
-command to type for each intervention. Asked to keep it current, hammer
-would rewrite the file and the page would reload itself, which loses your
-place in a long turn. That is the reason to prefer the live view where it is
-allowed.
-
-### Stopping one turn
-
-Stopping a single running turn is the one intervention with no command
-today. Proposed: `hammer agent stop CAMPAIGN AGENT` writes a stop request
-into the agent's directory. The engine checks for it on each pass, ends that
-turn's tool and everything it started, and records the turn as interrupted.
-The agent is then blocked like any other interrupted agent, and you retry or
-release it.
+`hammer report CAMPAIGN` would write the view as one HTML file with the data
+inside it, for reading only, and beside each agent the command to type for
+each intervention. A page opened from a file cannot replace the server: a
+browser does not let such a page read other files on the disk, and lets no
+page write any.
 
 ### What is not known
 
-- **Whether the target machine allows the browser view.** It needs a local
-  program to listen on `127.0.0.1` and the browser to open that address.
-  Policy on a locked-down machine may forbid either. The spy consoles need
-  neither, and the report needs only a browser that opens a local file.
-- **How promptly each tool writes its records during a turn.** A tool that
-  holds its output until the end would make live following show nothing
-  until then. This has not been measured for any tool.
-- **Times for past turns.** `watch` can stamp each line as it arrives.
-  `log` can show a time only where the tool put one in the record.
-- **How readable each tool's tool-call records are.** Only replies, sessions
-  and errors have been read so far.
-
-### Recommendation
-
-Build them in this order:
-
-1. **Spy consoles and `agent stop`.** They are the smallest piece, they work
-   on every machine that runs hammer, and the code that turns records into
-   readable lines is needed by both browser options.
-2. **The static report.** It adds the browser's scrolling and search with no
-   server.
-3. **The browser view**, once the target machine is known to allow a
-   loopback server.
-
-The console of Increment 4 stays line-oriented and stays the place for the
-conversation with the coordinator. These three are how you look inside an
-agent.
+- **Whether the target machine allows the browser view.** If `hammer view`
+  cannot listen, it says so and ends. Every intervention also exists as a
+  command.
+- **How promptly each real tool writes its records during a turn.** A tool
+  that holds its output until the end would make the Output pane show
+  nothing until then. The view has followed only the suite's stand-in tool,
+  which writes each record at once.
+- **How readable each tool's tool-call records are.** The lines for Copilot,
+  Claude Code and Codex tool calls follow records seen in those tools' own
+  logs, not their headless output. A record hammer does not recognize is
+  still shown, by its type.
+- **Other browsers.** The page has been driven in Chrome only.
+- **The coordinator's questions.** The strip at the top will also hold them
+  once Increment 4 exists.
 
 ## Skills
 
@@ -640,9 +689,10 @@ them.
 When a turn fails, runs too long or ends without what it owed, a
 troubleshooting agent would be given the turn's record, asked for a
 diagnosis, and its answer delivered to the troubled agent as the input of
-one new turn. It would be off unless a campaign names a profile for it, would
-never change a model, effort or permission, and would not be used for a
-refused turn, where the agent cannot run and the cause is configuration.
+one new turn. It would be off unless a campaign has an agent with the
+`troubleshooter` role, would never change a model, effort or permission,
+and would not be used for a refused turn, where the agent cannot run and the
+cause is configuration.
 
 ## What was observed
 
@@ -650,7 +700,7 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 169 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 230 tests on Python 3.12.10 and on Python 3.13.12 |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |
@@ -664,6 +714,11 @@ Everything below ran on Windows 11.
 | An engine that stops at any point loses no block, session or input | `RecoveryTests` in `tests/test_engine.py` put the files in the state each stopping point leaves |
 | Senders and the engine working at once never share an input number or lose an input | `AgentTests` in `tests/test_store.py`, six senders and a consumer |
 | A fresh session is given the records | `RenewalTests` in `tests/test_engine.py`, against the stand-in tool |
+| Each role's turns ask for the tool and model the file sets, and a change applies from the next turn | `tests/test_roles.py`: one tool with a model per role, a campaign's own values, a changed model in the same session, a changed tool in a fresh session, and a role with no model refused |
+| A change to the file keeps its comments, and an unsafe change writes nothing | `EditTests` in `tests/test_roles.py`, including every setting of a new file and files written in forms hammer does not edit |
+| The browser view shows a campaign and its buttons act on it | Driven in Chrome 159 against a campaign run by the stand-in tool: note, send, stop a running turn, release, retry, reading other turns, reload, keyboard only, light, dark and narrow; no script error and no request left this machine |
+| The Roles and models panel reads and saves the configuration | Driven in Chrome 159: save for every campaign and for one campaign, a refused value, discard, a new pair set, a role moved to a tool with no model, and typing during a save |
+| The view refuses what it should | `ProtectionTests` and `SettingsTests` in `tests/test_view.py`: no token, another host, another origin, a browser's request for leave, a path in a request, and a malformed or oversized change |
 | A real reviewing turn ran through the engine | A Codex 0.180.0 agent on `gpt-6.3-astra` reviewed this repository in one turn of four minutes through `hammer run`; its 24 findings were each checked against the code and acted on |
 | Copilot loads skills hammer installed | `copilot skill list` on 1.0.125 showed them enabled in a project |
 | Nothing shipped depends on Orca or Node.js | `tests/test_independence.py` scans every file under `src/hammer` |
@@ -687,6 +742,9 @@ Not verified:
   not observed under the engine.
 - **Session renewal on a real tool, and compaction records in headless
   output.** Only the stand-in tool has been renewed.
+- **The browser view with a real tool, in another browser, or on the target
+  machine.** It has shown only turns of the stand-in tool, in Chrome on the
+  development machine.
 - **Starting a tool suspended on a managed machine.** It works on the
   development machine. Security software that objects to it would show as a
   turn that fails to start, with the reason.
@@ -712,20 +770,21 @@ python dist\hammer.pyz doctor             # the single file gives the same answe
 ```
 
 To run an agent, with a scratch hammer home so that nothing touches your real
-one. Set a model for Copilot in the file `config init` names before the
-`agent add` line:
+one. Put a model name your Copilot accepts in place of `THE-MODEL-NAME`:
 
 ```powershell
 $env:HAMMER_HOME = "$env:TEMP\hammer-home"
 python -m hammer config init
-# edit config.toml: set copilot under [models], and add [profiles.main] with provider = "copilot"
+python -m hammer config set defaults.provider copilot
+python -m hammer config set models.copilot THE-MODEL-NAME
 python -m hammer campaign new demo --workspace .
-python -m hammer agent add demo alpha --profile main
+python -m hammer agent add demo alpha --role coordinator
 python -m hammer agent send demo alpha "Reply with the single word: ready"
 python -m hammer run demo
 python -m hammer campaign status demo
 python -m hammer agent note demo alpha "Decided X because Y."   # kept for every fresh session
 python -m hammer agent renew demo alpha                         # the next turn starts a fresh session
+python -m hammer view demo                                      # the campaign in your browser; Ctrl+C stops it
 ```
 
 To see installation behave without touching a real skill directory, use a

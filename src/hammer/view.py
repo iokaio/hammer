@@ -1,0 +1,457 @@
+"""A page in the operator's browser for watching a campaign and steering it.
+
+``hammer view`` serves one page from this machine to this machine. The page
+asks for small JSON answers built from the campaign's files, and its buttons
+call the same ``store`` functions the ``hammer agent`` and ``hammer config``
+commands call. So the engine sees a button exactly as it sees a command: as
+a changed file. The viewer keeps no state, the engine never knows whether one
+is running, and no agent ever talks to it.
+
+What protects it: it listens on the loopback address only; every request
+for data or for a change must carry a token made when it starts; a request
+must name this server as its host, and a change must come from its own page;
+no path is ever taken from a request.
+"""
+
+import hmac
+import http.server
+import json
+import secrets
+import socket
+import sys
+import threading
+import urllib.parse
+import webbrowser
+from importlib import resources
+
+from . import engine, providers, records, store
+
+ADDRESS = "127.0.0.1"
+TOKEN_HEADER = "X-Hammer-Token"
+BODY_LIMIT_BYTES = 1_000_000
+# How much of a refused request's body is read and thrown away so that the
+# refusal reaches a sender that is still sending.
+DRAIN_LIMIT_BYTES = 16_000_000
+EXCERPT_CHARACTERS = 600
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop")
+# Where a change to the configuration is written: the file for every campaign
+# in the hammer home, or the file of this campaign alone.
+SCOPES = ("home", "campaign")
+ROLE_TITLES = {
+    "coordinator": "Coordinator",
+    "coordinator-reviewer": "Coordinator reviewer",
+    "troubleshooter": "Troubleshooter",
+    "peer-writer": "Peer writer",
+    "peer-reviewer": "Peer reviewer",
+}
+
+
+class Refused(Exception):
+    """A request the viewer will not serve, with the HTTP status to answer."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def page():
+    """Return the page's HTML, which carries its own styles and script."""
+    return resources.files("hammer").joinpath("pages", "view.html").read_text(encoding="utf-8")
+
+
+def _excerpt(text):
+    text = text or ""
+    return text if len(text) <= EXCERPT_CHARACTERS else text[:EXCERPT_CHARACTERS].rstrip() + " ..."
+
+
+def state(campaign):
+    """Return the campaign as the page's first column and header show it."""
+    agents = []
+    for agent in store.agents(campaign):
+        try:
+            profile = store.assignment(campaign, agent)
+            tool, model, problem = profile.provider, profile.model, None
+        except store.StoreError as exc:
+            tool, model, problem = None, None, str(exc)
+        agents.append(
+            {
+                "name": agent["name"],
+                "status": store.status(campaign, agent),
+                "assigned": store.assigned(agent),
+                "provider": tool,
+                "model": model,
+                "profile_problem": problem,
+                "turns": agent["turns"],
+                "queued": len(store.inbox(campaign, agent["name"])),
+                "blocked": agent["blocked"],
+                "running": agent["running"],
+                "has_session": bool(agent.get("session")),
+                "sessions": len(agent.get("sessions") or []),
+                "session_turns": agent.get("session_turns", 0),
+                "session_compactions": agent.get("session_compactions", 0),
+                "renewal_due": engine.due_for_renewal(campaign, agent),
+                "stop_requested": bool(agent["running"]) and store.stop_requested(campaign, agent["name"], agent["running"].get("turn")),
+            }
+        )
+    return {
+        "campaign": campaign.name,
+        "workspace": campaign.workspace,
+        "engine": engine.holder(campaign),
+        "limits": {
+            "renew_after_turns": campaign.renew_after_turns,
+            "renew_after_compactions": campaign.renew_after_compactions,
+            "turn_time_limit_seconds": campaign.time_limit_seconds,
+        },
+        "agents": agents,
+        "time": store.now(),
+    }
+
+
+def _turn(campaign, name, number, whole):
+    """Return one turn as the page shows it: excerpts for the list, everything when opened."""
+    directory = store.turn_directory(campaign, name, number)
+    inputs = sorted((directory / "input").glob("*.md")) if (directory / "input").is_dir() else []
+    given = "\n\n".join(path.read_text(encoding="utf-8", errors="replace").rstrip() for path in inputs)
+    try:
+        result = engine.read_result(campaign, name, number)
+    except store.StoreError:
+        result = None
+    try:
+        command = store.read_state(directory / "command.json", engine.COMMAND_FORMAT)
+    except store.StoreError:
+        command = {}
+    asked = command.get("requested") if isinstance(command.get("requested"), dict) else {}
+    reply = (result or {}).get("reply") or ""
+    return {
+        "number": number,
+        "outcome": result["outcome"] if result else "running",
+        "reason": (result or {}).get("reason"),
+        "started": (result or {}).get("started"),
+        "finished": (result or {}).get("finished"),
+        "provider": asked.get("provider"),
+        "model": (result or {}).get("model") or asked.get("model"),
+        "session": (result or {}).get("session") or asked.get("session"),
+        "resumed": asked.get("resume"),
+        "renewed_because": command.get("renewed_because"),
+        "containment": (result or {}).get("containment"),
+        "has_output": (directory / "output.jsonl").exists(),
+        "directory": str(directory),
+        "input": given if whole else _excerpt(given),
+        "reply": reply if whole else _excerpt(reply),
+        "input_characters": len(given),
+        "reply_characters": len(reply),
+    }
+
+
+def agent(campaign, name):
+    """Return one agent's turns, oldest first, with what is queued for it and its ledger."""
+    record = store.read_agent(campaign, name)
+    box = store.agent_directory(campaign, name) / "inbox"
+    ledger = store.ledger(campaign, name)
+    turns = [_turn(campaign, name, number, whole=False) for number in store.turn_numbers(campaign, name)]
+    if record["running"] and turns and turns[-1]["outcome"] == "running":
+        turns[-1]["started"] = record["running"].get("started")
+    return {
+        "name": name,
+        "turns": turns,
+        "queued": [
+            {"number": number, "text": _excerpt((box / f"{store.ordinal(number)}.md").read_text(encoding="utf-8", errors="replace"))}
+            for number in store.inbox(campaign, name)
+        ],
+        "ledger": ledger.read_text(encoding="utf-8", errors="replace") if ledger.exists() else "",
+    }
+
+
+def turn(campaign, name, number):
+    """Return one turn with its whole input and reply."""
+    store.read_agent(campaign, name)
+    if number not in store.turn_numbers(campaign, name):
+        raise store.StoreError(f"agent {name} has no turn {number}")
+    return _turn(campaign, name, number, whole=True)
+
+
+def output(campaign, name, number, offset):
+    """Return the readable events of a turn's output from a byte offset on, and where to ask next."""
+    found = turn(campaign, name, number)
+    directory = store.turn_directory(campaign, name, number)
+    events, after = records.read(found["provider"], directory / "output.jsonl", offset) if found["provider"] else ([], offset)
+    return {"events": events, "offset": after, "outcome": found["outcome"], "reason": found["reason"]}
+
+
+def act(campaign, action, name, text=""):
+    """Do what a button asks by calling what the matching command calls; return what to tell the operator."""
+    if action == "send":
+        return f"Queued input {store.ordinal(store.queue(campaign, name, text))} for {name}. It is delivered when the agent's next turn starts."
+    if action == "note":
+        store.note(campaign, name, text)
+        return f"Recorded in the ledger of {name}."
+    if action in ("retry", "retry-fresh"):
+        store.retry(campaign, name, new_session=action == "retry-fresh")
+        return f"{name} will receive its unfinished input again in a new turn{' of a fresh session' if action == 'retry-fresh' else ''}."
+    if action == "release":
+        store.release(campaign, name)
+        return f"{name} is no longer blocked; its unfinished input was not queued again."
+    if action == "renew":
+        store.renew(campaign, name)
+        return f"{name} will start its next turn in a fresh session built from its records."
+    if action == "stop":
+        return f"Asked the engine to stop turn {store.request_stop(campaign, name)} of {name}."
+    raise store.StoreError(f"unknown action {action!r}; the actions are: {', '.join(ACTIONS)}")
+
+
+def settings(campaign):
+    """Return the configuration as the Roles and models panel shows it.
+
+    Each setting is given as each of the two files writes it, with what is in
+    use once both are read, so the page can show what a blank field falls
+    back on. A role that cannot be used carries the reason.
+    """
+    files = dict(zip(SCOPES, store.configuration_files(campaign.home, campaign)))
+    written = {scope: store.configuration([path]) for scope, path in files.items()}
+    paths = list(files.values())
+    merged = store.configuration(paths)
+    agents = store.agents(campaign)
+    roles = []
+    for role, set_name in store.role_slots(merged):
+        if role in store.PAIR_ROLES:
+            chosen = {scope: found.pairs.get(set_name, {}).get(store.PAIR_ROLES[role], {}) for scope, found in written.items()}
+        else:
+            chosen = {scope: found.roles.get(role, {}) for scope, found in written.items()}
+        try:
+            found = store.settle_role(paths, role, set_name)
+            in_use, problem = {"provider": found.provider, "model": found.model, "effort": found.effort}, None
+        except store.StoreError as exc:
+            in_use, problem = None, str(exc)
+        roles.append(
+            {
+                "role": role,
+                "set": set_name,
+                "title": ROLE_TITLES[role],
+                "table": store.role_table(role, set_name),
+                **chosen,
+                "in_use": in_use,
+                "problem": problem,
+                "agents": [agent["name"] for agent in agents if agent.get("role") == role and (agent.get("set") or None) == set_name],
+            }
+        )
+    return {
+        "files": {scope: str(path) for scope, path in files.items()},
+        "campaign": campaign.name,
+        "keys": list(store.PROFILE_KEYS),
+        "tools": [{"key": item.key, "name": item.name} for item in providers.PROVIDERS],
+        "default_tool": {**{scope: found.default_provider for scope, found in written.items()}, "in_use": merged.default_provider},
+        "models": [
+            {"tool": item.key, **{scope: found.models.get(item.key) for scope, found in written.items()}, "in_use": merged.models.get(item.key)}
+            for item in providers.PROVIDERS
+        ],
+        "roles": roles,
+        "profile_agents": [agent["name"] for agent in agents if not agent.get("role")],
+    }
+
+
+def configure(campaign, scope, changes):
+    """Write the panel's changes to one configuration file; a setting given as an empty string is removed."""
+    if scope not in SCOPES:
+        raise store.StoreError(f"unknown place {scope!r}; a change is saved for {' or '.join(SCOPES)}")
+    if not changes:
+        raise store.StoreError("there is nothing to save")
+    path = dict(zip(SCOPES, store.configuration_files(campaign.home, campaign)))[scope]
+    store.set_values(path, {key: (value or None) for key, value in changes.items()})
+    count = len(changes)
+    return f"Saved {count} setting{'' if count == 1 else 's'} in {path}. Each agent uses them from its next turn."
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows the usual "reuse address" setting would let another program
+    # listen on the same port and answer in this server's place.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+class Viewer:
+    """Serves one campaign's page until closed."""
+
+    def __init__(self, campaign, port=0):
+        self.campaign = campaign
+        self.token = secrets.token_urlsafe(24)
+        try:
+            self._server = _Server((ADDRESS, port), self._handler())
+        except OSError as exc:
+            raise store.StoreError(f"hammer could not listen on {ADDRESS}{f' port {port}' if port else ''}: {exc}") from exc
+        self.port = self._server.server_address[1]
+        self._thread = None
+
+    @property
+    def url(self):
+        # The token rides in the fragment, which a browser never sends to a
+        # server or puts in a referrer. The page reads it from there.
+        return f"http://{ADDRESS}:{self.port}/#{self.token}"
+
+    def serve(self):
+        """Serve until ``close`` is called from another thread, or the process is interrupted."""
+        self._server.serve_forever(poll_interval=0.2)
+
+    def start(self):
+        """Serve from a thread of its own and return at once."""
+        self._thread = threading.Thread(target=self.serve, daemon=True)
+        self._thread.start()
+        return self
+
+    def close(self):
+        if self._thread is not None:
+            self._server.shutdown()
+            self._thread.join()
+            self._thread = None
+        self._server.server_close()
+
+    def open_browser(self):
+        """Open the page in the operator's default browser; return whether a browser took it."""
+        try:
+            return bool(webbrowser.open(self.url))
+        except webbrowser.Error:
+            return False
+
+    def _handler(self):
+        viewer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            server_version = "hammer"
+            sys_version = ""
+
+            def log_message(self, *_arguments):
+                pass  # The engine's own lines are what the terminal is for.
+
+            def do_GET(self):
+                self._answer(viewer._get)
+
+            def do_POST(self):
+                self._answer(viewer._post)
+
+            def _drain(self):
+                """Read what is left of a request's body. A sender cut off while still sending never sees the answer."""
+                try:
+                    left = int(self.headers.get("Content-Length") or 0) - self.taken
+                except ValueError:
+                    left = 0
+                if left > DRAIN_LIMIT_BYTES:
+                    self.close_connection = True
+                    return
+                while left > 0:
+                    read = self.rfile.read(min(left, 65536))
+                    if not read:
+                        break
+                    left -= len(read)
+
+            def _answer(self, respond):
+                self.taken = 0
+                try:
+                    status, content_type, body, headers = respond(self)
+                except Refused as exc:
+                    status, content_type, body, headers = exc.status, "application/json", json.dumps({"error": str(exc)}).encode("utf-8"), {}
+                except store.StoreError as exc:
+                    status, content_type, body, headers = 400, "application/json", json.dumps({"error": str(exc)}).encode("utf-8"), {}
+                except Exception as exc:  # One bad request must not end the page for the operator.
+                    message = f"hammer could not answer: {type(exc).__name__}: {exc}"
+                    status, content_type, body, headers = 500, "application/json", json.dumps({"error": message}).encode("utf-8"), {}
+                self._drain()
+                self.send_response(status)
+                self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+        return Handler
+
+    def _origins(self):
+        return {f"http://{host}:{self.port}" for host in (ADDRESS, "localhost")}
+
+    def _check_host(self, request):
+        # A page elsewhere can be given a name that resolves to this machine;
+        # it would still have to name this server to be answered.
+        if f"http://{request.headers.get('Host', '')}" not in self._origins():
+            raise Refused(403, "this request does not name this hammer view as its host")
+
+    def _check_token(self, request):
+        if not hmac.compare_digest(request.headers.get(TOKEN_HEADER, "").encode("utf-8"), self.token.encode("utf-8")):
+            raise Refused(403, "this request does not carry the token of this hammer view; open the address hammer printed")
+
+    def _get(self, request):
+        self._check_host(request)
+        parsed = urllib.parse.urlsplit(request.path)
+        if parsed.path == "/":
+            nonce = secrets.token_urlsafe(16)
+            policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            return 200, "text/html", page().replace("__NONCE__", nonce).encode("utf-8"), {"Content-Security-Policy": policy}
+        if not parsed.path.startswith("/api/"):
+            raise Refused(404, "there is nothing at this address")
+        self._check_token(request)
+        query = {key: values[-1] for key, values in urllib.parse.parse_qs(parsed.query).items()}
+
+        def number(key):
+            try:
+                value = int(query.get(key, ""))
+            except ValueError:
+                value = -1
+            if value < 0:
+                raise Refused(400, f"{key} must be a whole number")
+            return value
+
+        if parsed.path == "/api/state":
+            answer = state(self.campaign)
+        elif parsed.path == "/api/agent":
+            answer = agent(self.campaign, query.get("name", ""))
+        elif parsed.path == "/api/turn":
+            answer = turn(self.campaign, query.get("name", ""), number("turn"))
+        elif parsed.path == "/api/output":
+            answer = output(self.campaign, query.get("name", ""), number("turn"), number("offset"))
+        elif parsed.path == "/api/settings":
+            answer = settings(self.campaign)
+        else:
+            raise Refused(404, "there is nothing at this address")
+        return 200, "application/json", json.dumps(answer).encode("utf-8"), {}
+
+    def _post(self, request):
+        self._check_host(request)
+        if request.headers.get("Origin") not in self._origins():
+            raise Refused(403, "a change must come from this hammer view's own page")
+        self._check_token(request)
+        path = urllib.parse.urlsplit(request.path).path
+        if path not in ("/api/action", "/api/settings"):
+            raise Refused(404, "there is nothing at this address")
+        if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise Refused(415, "a change must be sent as JSON")
+        try:
+            length = int(request.headers.get("Content-Length", ""))
+        except ValueError:
+            raise Refused(411, "a change must say how long it is") from None
+        if not 0 <= length <= BODY_LIMIT_BYTES:
+            raise Refused(413, f"a change may be at most {BODY_LIMIT_BYTES} bytes; put longer input in a file and use hammer agent send --file")
+        try:
+            body = request.rfile.read(length)
+            request.taken = len(body)
+            asked = json.loads(body.decode("utf-8"))
+        except ValueError:
+            raise Refused(400, "the change is not readable JSON") from None
+        if not isinstance(asked, dict):
+            raise Refused(400, "a change is a JSON object")
+        if path == "/api/settings":
+            changes = asked.get("changes")
+            if not isinstance(asked.get("scope"), str) or not isinstance(changes, dict) or not all(isinstance(value, str) for value in changes.values()):
+                raise Refused(400, "a change to the settings names where to save it and gives each setting as text")
+            message = configure(self.campaign, asked["scope"], changes)
+        else:
+            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text")):
+                raise Refused(400, "a change names an action and an agent, and may carry text")
+            message = act(self.campaign, asked.get("action", ""), asked.get("agent", ""), asked.get("text", ""))
+        return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}

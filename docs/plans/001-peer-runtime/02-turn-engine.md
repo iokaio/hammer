@@ -14,21 +14,25 @@ another yet: the operator supplies each agent's input.
 
 ## Observable behavior
 
-1. The operator creates a campaign for a workspace directory and defines
-   profiles of tool, model and optional effort.
-2. The operator adds an agent with a name and profile and queues a brief for
+1. The operator creates a campaign for a workspace directory and sets the
+   tool, model and optional effort of each role.
+2. The operator adds an agent with a name and a role and queues a brief for
    it.
 3. The engine starts a turn for every agent that has queued input and no turn
    running, up to a concurrency limit. The first turn starts a session; later
    turns resume it.
 4. When a turn ends, its command, raw output, error output and result are on
    record, and the agent's status and turn count are current.
-5. A status command prints each agent's name, profile, status, turn count and,
+5. A status command prints each agent's name, role, status, turn count and,
    when blocked, the reason.
+6. The operator ends one running turn without ending the others.
+7. The operator watches and steers the campaign from a page in a browser on
+   the same machine, and sets each role's tool and model there.
 
-The commands are `hammer config init|show`, `hammer campaign new|list|status`,
-`hammer agent add|send|retry|release` and `hammer run`; `README.md` lists
-them.
+The commands are `hammer config init|show|set|unset`,
+`hammer campaign new|list|status`,
+`hammer agent add|send|note|stop|retry|release|renew`, `hammer run` and
+`hammer view`; `README.md` lists them.
 
 ## Contract
 
@@ -39,13 +43,14 @@ temporary file and renamed into place. hammer refuses, without changing it, a
 state file whose format or version it does not recognize.
 
 ```text
-<home>/config.toml                      each tool's model, and profiles (optional)
+<home>/config.toml                      the default tool, each tool's model, roles, pair sets, profiles
 <home>/campaigns/<name>/
   campaign.json                         name, workspace, settings
-  config.toml                           this campaign's models and profiles (optional)
+  config.toml                           this campaign's own values (optional)
   engine.lock                           held while an engine runs this campaign
   agents/<agent>/
-    agent.json                          name, profile as requested, session, status, counts
+    agent.json                          name, role or profile, session, status, counts
+    stop.json                           a request to end the running turn, removed when it ends
     inbox/<NNN>.md                      queued input, oldest first
     turns/<NNN>/
       input/<NNN>.md                    the queued input this turn took
@@ -59,15 +64,32 @@ state file whose format or version it does not recognize.
 Ordinals are three digits from `001`. A finished turn directory is never
 written again.
 
-**Models and profiles.** `config.toml` holds a `[models]` table that names
-the model for each tool, and `[profiles.<name>]` tables with `provider` and
-optional `model` and `effort`. A profile without a model uses the one set for
-its tool; with neither, the profile is refused with both places named. The
-campaign file is read after the home file: its model for a tool replaces the
-home's, and a profile defined in both is taken whole from the campaign. An
-unknown key, an unknown tool, a missing `provider` or an empty value fails
-with the file and key named. hammer ships no model and no profile;
-`hammer config init` writes a file that lists every tool and chooses nothing.
+**Roles, models and profiles.** The operator decided that the model is set
+for each role, because on a machine with one tool the roles differ only in
+their models. `config.toml` holds `[defaults] provider`, the tool a role
+uses when it names none; a `[models]` table that names the model for each
+tool; `[roles.<role>]` tables for `coordinator`, `coordinator-reviewer` and
+`troubleshooter`; and `[pairs.<set>.writer]` and `[pairs.<set>.reviewer]`
+tables for the peer writer and peer reviewer of a named pair set, of which
+`default` always exists. Each role table may set `provider`, `model` and
+`effort`. A role's tool is its own, else the default; its model is its own,
+else the one set for its tool; with neither, the role is refused with both
+places named. `[profiles.<name>]` tables remain for an agent with none of
+the roles; a profile must name its `provider`.
+
+The campaign file is read after the home file. Its default tool and its
+model for a tool replace the home's; for a role or a member of a pair set it
+replaces only the keys it sets; a profile defined in both is taken whole
+from the campaign. An unknown key, role or tool, a missing `provider` in a
+profile or an empty value fails with the file and key named. hammer ships no
+model; `hammer config init` writes a file that lists every tool and role and
+chooses nothing.
+
+The files are read at the start of every turn. A changed model is asked for
+in the same session. A changed tool starts a fresh session from the records,
+as session renewal does. `hammer config set` and the browser view change a
+file as text, keep its other lines, and write nothing unless the result
+reads back as the old content plus the change.
 
 **Turn input.** A turn consumes every item in the agent's inbox at the moment
 it starts, in order. Its brief is those items under a short generated heading
@@ -149,6 +171,10 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E13 | Senders queue input while a consumer takes it; a retry is cut short; a release follows a cut-short retry | Every number is used once, no input is lost or replaced, and a released input is not delivered |
 | E14 | Two engines find a record left by a dead engine | Exactly one takes the campaign |
 | E15 | The tool cannot be started, or the engine is stopped before the tool starts | The turn is `failed` or `interrupted` and no agent is left marked running |
+| E16 | Roles on one tool with a model each; a model changed between turns; a role moved to another tool; a role with no model | Each turn asks for its role's model; the changed model is asked for in the same session; the moved role starts a fresh session; the turn of the role with no model is `refused` and its input kept |
+| E17 | The configuration is changed from the command line and from the browser view, in files with comments and in files written in forms hammer does not edit | The value is set and every other line kept, or nothing is written and the reason is given |
+| E18 | The operator stops one of the running turns | That turn is `interrupted` with the reason, its agent is blocked, and the other turns continue |
+| E19 | The browser view is asked without its token, by another host or origin, or for a path | Refused; with the token it shows the campaign and its actions do what the commands do |
 
 ### Where each scenario is checked
 
@@ -169,6 +195,10 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E13 | `tests/test_store.py`: `AgentTests.test_senders_and_a_consumer_working_at_once_never_share_a_number_or_lose_an_input`; `tests/test_engine.py`: `FailureTests.test_a_retry_cut_short_can_be_repeated_and_never_replaces_another_input`, `test_releasing_keeps_input_queued_since_and_drops_what_a_cut_short_retry_queued` | Passes |
 | E14 | `LockTests.test_of_two_engines_that_find_a_dead_holder_only_one_takes_the_campaign` | Passes |
 | E15 | `FailureTests.test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine`, `test_stopping_the_engine_before_the_tool_starts_leaves_no_agent_marked_running` | Passes |
+| E16 | `tests/test_roles.py`: `RoleTests`, `AgentRoleTests`, `RoleTurnTests` | Passes |
+| E17 | `tests/test_roles.py`: `EditTests`, `RoleCommandTests`; `tests/test_view.py`: `SettingsTests` | Passes |
+| E18 | `tests/test_view.py`: `ActionTests`; in Chrome, recorded in [compatibility](../../compatibility.rst) | Passes |
+| E19 | `tests/test_view.py`: `ProtectionTests`, `StateTests`, `ActionTests`, `CommandTests`; in Chrome, recorded in compatibility | Passes |
 
 ### Independent review
 
@@ -216,7 +246,7 @@ recommendations were taken in a narrower form, for the reasons given:
 
 ## Exit criteria
 
-E1 to E10 and E12 to E15 pass on Python 3.12 and on the newest interpreter
+E1 to E10 and E12 to E19 pass on Python 3.12 and on the newest interpreter
 available, E11 is recorded, `README.md`, the architecture and compatibility pages describe the
 engine as built, and the terms campaign, agent, turn, profile and outcome are
 defined once in the architecture page.

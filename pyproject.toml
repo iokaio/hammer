@@ -24,4 +24,4 @@ hammer = "hammer.entry:run"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hammer = ["bundle/**/*"]
+hammer = ["bundle/**/*", "pages/*"]

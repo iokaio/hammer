@@ -166,6 +166,54 @@ tool's process tree and the file locks are written and have never run; and
 starting a tool suspended on a machine whose security software watches for
 it.
 
+Roles
+~~~~~
+
+Which tool and model a turn asks for comes from the agent's role. The suite
+shows, against the stand-in tool, that a turn asks for its role's model, that
+a changed model is asked for from the next turn in the same session, that a
+role moved to another tool starts a fresh session, and that a role with no
+tool or model refuses the turn. Not observed: any of this on a real tool, and
+whether each real tool accepts a different model when it resumes a session.
+A tool that reports a model other than the one requested blocks the agent
+with both named, on the tools that report one.
+
+The browser view
+----------------
+
+``hammer view`` was driven in Chrome 159 on Windows 11 with Python 3.12.10,
+against a campaign of three agents whose turns the suite's stand-in tool
+ran while an engine watched. Every step below did what it should, the page
+reported no script or content-policy error, and no request left
+``127.0.0.1``:
+
+- The page listed the agents, selected the running one, and removed the
+  token from the address; a reload kept working.
+- A note was added, input was queued, a running turn was stopped and its
+  agent shown blocked with the reason, one agent was released from the strip
+  at the top, another was retried and ran a new turn, and an earlier turn's
+  output was read.
+- Every control was reached with the Tab key. The page was read in light and
+  dark and at a width of 700 pixels.
+- The Roles and models panel saved a model for every campaign and for one
+  campaign, kept the file's comments, reported a refused value without
+  writing, discarded changes, added a pair set, showed why a role moved to a
+  tool with no model cannot run, and kept what was typed during a save.
+
+The suite checks what the view refuses: a request without the token, with
+another host or from another origin, a browser's request for leave to send
+another site's request, a path in a request, and a malformed or oversized
+change. It also starts ``hammer view`` as a command and reads a campaign
+through the address it prints.
+
+Not observed: the view following a real tool's turn, so how promptly each
+tool writes its records during a turn is unknown; any browser other than
+Chrome; a screen reader; and a machine whose policy forbids a program to
+listen on ``127.0.0.1`` or a browser to open that address. The readable
+lines for tool calls follow records found in session logs that Copilot,
+Claude Code and Codex wrote on the development machine, not their headless
+output.
+
 Skill directories
 -----------------
 

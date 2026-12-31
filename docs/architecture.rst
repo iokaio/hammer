@@ -31,22 +31,38 @@ What exists
     Antigravity and Grok. It does not run the command; the engine does.
 
 ``store``
-    Keeps campaigns on disk. These five terms are used throughout:
+    Keeps campaigns on disk. These six terms are used throughout:
 
     - A **campaign** is one body of work: a workspace directory the agents
       work in, settings, and a directory in the hammer home that holds
       everything the campaign knows.
-    - An **agent** is one named participant in a campaign. It has a profile,
-      an inbox of queued input, the session its tool reported and a record of
-      every turn.
-    - A **profile** is the operator's named choice of AI tool for an agent,
-      with an optional model and effort of its own. Without a model it uses
-      the one set for its tool under ``[models]`` in ``config.toml``.
+    - An **agent** is one named participant in a campaign. It has a role or
+      a profile, an inbox of queued input, the session its tool reported and
+      a record of every turn.
+    - A **role** is what an agent is in the working method: ``coordinator``,
+      ``coordinator-reviewer``, ``troubleshooter``, ``peer-writer`` or
+      ``peer-reviewer``. ``config.toml`` sets the tool, model and effort of
+      each. A peer writer and a peer reviewer are set together as a named
+      **pair set**, so that different pairs can use different models. Today a
+      role decides only what an agent's turns ask for.
+    - A **profile** is the operator's named choice of tool, model and effort
+      for an agent that has none of the roles.
     - A **turn** is one run of the agent's tool on everything queued for it,
       from start to exit. The first turn starts a session and later turns
       resume it.
     - An **outcome** is how a turn ended: ``completed``, ``failed``,
       ``timed-out``, ``interrupted`` or ``refused``.
+
+    A role's tool is its own, else the one under ``[defaults]``; its model
+    is its own, else the one set for that tool under ``[models]``. Where
+    neither is set the role is refused with both places named. A campaign's
+    ``config.toml`` replaces, for a role, only the keys it sets. The files
+    are read at the start of every turn.
+
+    ``config.toml`` is the operator's file, so hammer changes it as text and
+    keeps every other line. It then reads the result back and writes nothing
+    unless the file says exactly what it said before plus the change and is
+    still a configuration hammer accepts.
 
     State files are JSON that names its own format and version and is
     replaced whole. A file hammer does not recognize, or whose values are of
@@ -83,7 +99,31 @@ What exists
     per campaign. The engine asks a tool about itself again whenever the
     tool did not answer or its executable file has changed.
 
-    The engine also renews sessions; see `Session renewal`_.
+    The engine ends one running turn when the operator asks, by a stop
+    request written into the agent's directory, and records it as
+    interrupted. It also renews sessions; see `Session renewal`_. An agent
+    whose role was moved to another tool starts a fresh session the same
+    way, because one tool cannot continue another's session.
+
+``records``
+    Turns each tool's output records into readable events: what the agent
+    said, which tool it called, what failed and how the turn ended. It reads
+    a turn's output from a byte offset, so a running turn can be followed. A
+    record it does not recognize becomes an event that names its type.
+
+``view``
+    Serves the operator one page in a browser on the same machine: every
+    agent, every turn, the running turn's output, the controls that steer
+    an agent, and the tool and model of each role. It is a standard-library
+    web server that listens on ``127.0.0.1`` only. The page is one file with
+    its styles and script inside it and loads nothing from the network.
+
+    The view keeps no state and the engine does not know of it. A button
+    calls the function the matching command calls, so the engine sees a
+    changed file either way. Every request for data or for a change must
+    carry a token made when the view starts; a request must name the view as
+    its host; a change must come from the view's own page as JSON; and no
+    path is taken from a request.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would
@@ -112,7 +152,9 @@ The runtime to be built
 
 Of the sections below, turns, campaigns, records and session renewal for a
 single agent exist as described under ``engine`` and ``store``. Requests
-between agents, pairs and the console do not.
+between agents, pairs and the console do not. The browser view described
+under ``view`` exists and is not the console: it shows and steers agents,
+and the conversation with a coordinator comes with the console.
 
 The design follows from how the peer skills were actually used over several
 weeks of multi-day runs: an operator talks to one coordinator, the coordinator
@@ -217,7 +259,9 @@ The operator works in one console: a conversation with the coordinator, a
 status board of agents, pairs, turn counts and generations, and a queue of
 questions waiting for the operator. It is line-oriented and uses only the
 standard library, because Python has no full-screen terminal library on
-Windows.
+Windows. The browser view is where the operator reads what an agent did and
+scrolls through its history; the questions waiting for the operator will
+appear there as well.
 
 Skills
 ~~~~~~

@@ -3,7 +3,8 @@
 It prints the same JSON lines as a headless Copilot turn. A line in the brief
 of the form ``stand-in: <directive>`` makes it fail, print nothing, hang,
 pause, wait until other turns have started, report compactions, report
-another model, report another session or report no session.
+another model, report another session or report no session. A line of the
+form ``run: <command>`` makes it report a tool call with that command.
 """
 
 import argparse
@@ -22,10 +23,15 @@ def emit(record):
 
 
 def note(state, agent, session, event):
-    """Record a start or an end in a file of its own: turns that run at once cannot share one."""
+    """Record a start or an end in a file of its own: turns that run at once cannot share one.
+
+    The time is from the high-resolution counter, which processes on one
+    machine share; the wall clock is too coarse on Windows to order a turn's
+    end and the next turn's start.
+    """
     events = state / "events"
     events.mkdir(exist_ok=True)
-    (events / f"{uuid.uuid4()}.json").write_text(json.dumps({"agent": agent, "session": session, "event": event, "time": time.time()}), encoding="utf-8")
+    (events / f"{uuid.uuid4()}.json").write_text(json.dumps({"agent": agent, "session": session, "event": event, "time": time.perf_counter_ns()}), encoding="utf-8")
 
 
 def starts(state):
@@ -80,6 +86,10 @@ def main():
         emit({"type": "session.start", "data": {"sessionId": session, "copilotVersion": "stand-in"}})
     for _ in range(int(directives.get("compact") or 0)):
         emit({"type": "session.compaction_complete", "data": {}})
+    for line in current:
+        if line.startswith("run:"):
+            emit({"type": "tool.execution_start", "data": {"toolName": "shell", "arguments": {"command": line.removeprefix("run:").strip()}}})
+            emit({"type": "tool.execution_complete", "data": {"success": True, "result": {"content": "done"}}})
     if "hang" in directives:
         helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         # Written whole, then renamed: a test reads it as soon as it exists.
