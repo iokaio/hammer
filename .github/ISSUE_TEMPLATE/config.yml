@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/iokaio/hammer/security
+    about: Report a vulnerability privately. SECURITY.md says how.
+  - name: How to use hammer
+    url: https://github.com/iokaio/hammer/blob/main/docs/how-to-use.md
+    about: A first campaign, and carrying on after an interruption.

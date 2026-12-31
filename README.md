@@ -12,7 +12,11 @@ fresh successor before its context degrades. The
 [plan](docs/plans/001-peer-runtime/00-peer-runtime.md) describes that goal and
 the order of work; the [architecture](docs/architecture.rst) describes the
 design. [How hammer works](docs/how-it-works.md) explains what is built, with
-diagrams and the evidence behind each claim.
+diagrams, screen captures and the evidence behind each claim.
+
+**[How to use hammer](docs/how-to-use.md)** walks through a first campaign
+with real transcripts: starting it, running it, watching it, and carrying
+on after a restart, a stopped engine or a failed turn.
 
 ## What works today
 
@@ -45,12 +49,17 @@ Grok turn has been observed, and hammer says so wherever it lists Grok.
 versions.
 
 `hammer run` has completed two turns in one session on live Copilot CLI
-1.0.125 and on Codex 0.180.0. A fresh session has been given only to the
-stand-in tool of the test suite, not yet to a real tool. The browser view has
-been driven in Chrome against the stand-in tool only. Agents cannot yet send
-each other messages, work as pairs or be directed by a coordinator; those
-are the next increments of the plan, and until then a role decides only
-which tool and model an agent's turns ask for.
+1.0.125 and on Codex 0.180.0. On Codex 0.180.0 a turn whose engine was
+killed was recorded as interrupted by the next engine and retried in the
+same session. A fresh session has started on Codex and read the records it
+was given, but its first turn was refused by the service; a fresh session's
+first turn has completed only on the stand-in tool of the test suite. The
+browser view has been driven in Chrome against the stand-in tool, and has
+followed one real Codex turn as it ran. It has not been tried with a screen
+reader. Agents cannot yet send each other messages, work as pairs or be
+directed by a coordinator; those are the next increments of the plan, and
+until then a role decides only which tool and model an agent's turns ask
+for.
 
 ## Put it on a locked-down machine
 
@@ -132,6 +141,13 @@ Everything a campaign knows is kept in the hammer home, `~/.hammer` unless
 project. A blocked agent waits for `hammer agent retry` or
 `hammer agent release`.
 
+After a restart or a stopped engine, run `hammer campaign status demo` and
+then `hammer run demo` again: queued input is still queued, a turn that was
+cut off is recorded as interrupted, and `hammer agent retry` gives its agent
+the same input again in the same session.
+[How to use hammer](docs/how-to-use.md#6-carry-on-after-an-interruption)
+covers each kind of interruption.
+
 An agent's session is replaced by a fresh one after 40 turns or 3
 compactions, so its context does not degrade. The fresh session is given the
 agent's original instructions, every note you recorded with
@@ -157,12 +173,12 @@ hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N]
 hammer campaign list
-hammer campaign status NAME                    # each agent's status, turns and block reason
+hammer campaign status NAME                    # each agent's status, turns and block reason; whether an engine runs
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent retry CAMPAIGN NAME [--new-session]
 hammer agent release CAMPAIGN NAME
-hammer agent stop CAMPAIGN NAME                # end the agent's running turn
+hammer agent stop CAMPAIGN NAME [--turn N]     # end the agent's running turn, or only turn N
 hammer agent renew CAMPAIGN NAME               # a fresh session at the next turn
 hammer agent note CAMPAIGN NAME TEXT           # a decision and its reason; or --file PATH
 hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input
@@ -186,3 +202,19 @@ PYTHONPATH=src python -m unittest discover -s tests
 In PowerShell, set the variable first: `$env:PYTHONPATH = 'src'`.
 
 [AGENTS.md](AGENTS.md) holds the rules for changing this repository.
+
+## Contribute
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+says how to propose a change and what a change must keep true,
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) says how we treat each other, and
+[SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
+[CHANGELOG.md](CHANGELOG.md) lists what each version changed.
+
+## License
+
+hammer is licensed under the [Apache License 2.0](LICENSE). The skills it
+carries under `src/hammer/bundle/skills` are copied unchanged from the peer
+skills project under the MIT License, whose text is in
+[`src/hammer/bundle/LICENSE-peer-skills-and-workflows`](src/hammer/bundle/LICENSE-peer-skills-and-workflows);
+`src/hammer/bundle/provenance.json` records the commit each came from.
