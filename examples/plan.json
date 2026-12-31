@@ -1,0 +1,9 @@
+{
+  "name": "Example campaign",
+  "agents": [
+    {"name": "builder-1", "role": "writer", "status": "waiting"},
+    {"name": "builder-2", "role": "builder reviewer", "status": "waiting"},
+    {"name": "manager-1", "role": "coordinator", "status": "waiting"},
+    {"name": "manager-2", "role": "manager reviewer", "status": "waiting"}
+  ]
+}
