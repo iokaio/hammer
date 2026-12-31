@@ -10,7 +10,7 @@ from unittest import mock
 
 import stand_in
 
-from hammer import cli, store
+from hammer import cli, engine, store
 
 ONE_TOOL = '[defaults]\nprovider = "copilot"\n\n[models]\ncopilot = "model-a"\n'
 
@@ -114,6 +114,8 @@ class RoleTests(RoleCase):
             '[pairs.Big_Set.writer]\nmodel = "m"\n': "pair set name 'Big_Set' must be lower-case words joined by single hyphens",
             '[defaults]\nprovider = "other"\n': "defaults.provider is 'other'; known providers:",
             '[defaults]\nmodel = "m"\n': "unknown key defaults.model",
+            '[models]\ncopilot = " padded "\n': "models.copilot must have no space before or after it",
+            '[roles.coordinator]\neffort = "two\\nlines"\n': "roles.coordinator.effort must be at most 200 characters on one line",
         }
         for text, message in cases.items():
             with self.subTest(text=text):
@@ -223,8 +225,78 @@ class EditTests(RoleCase):
 
         self.assertEqual(
             self.path.read_text(encoding="utf-8"),
-            '# mine\n[models]\ncopilot = "new"\n\n# about roles\n[roles.coordinator]\n  model = "m2"\neffort = "high"\n\n# closing words\n\n[pairs.planning.writer]\nmodel = "m3"\n',
+            '# mine\n[models]\ncopilot = "new"  # the fast one\n\n# about roles\n[roles.coordinator]\n  model = "m2"\neffort = "high"\n\n# closing words\n\n[pairs.planning.writer]\nmodel = "m3"\n',
         )
+
+    def test_a_comment_after_a_value_and_a_commented_line_the_operator_wrote_are_kept(self):
+        text = "[models]\ncopilot = 'old' # approved for the production campaign\ncodex = \"a # b\"\t# not a comment inside the quotes\n# claude = \"kept for later\"\n"
+        self.write(text)
+
+        store.set_values(self.path, {"models.copilot": "new", "models.codex": "c", "models.claude": "now"})
+
+        self.assertEqual(
+            self.path.read_text(encoding="utf-8"),
+            '[models]\ncopilot = "new" # approved for the production campaign\ncodex = "c"\t# not a comment inside the quotes\nclaude = "now"\n# claude = "kept for later"\n',
+        )
+
+    def test_a_change_that_changes_nothing_writes_nothing_and_a_real_change_keeps_each_lines_own_ending(self):
+        campaign = self.campaign()
+        own = campaign.directory / "config.toml"
+        store.set_values(own, {"roles.coordinator.model": None})
+        self.assertFalse(own.exists())
+
+        mixed = b'[models]\r\ncopilot = "a"\n\n[roles.coordinator]\r\nmodel = "m"\r\n\n\n'
+        self.path.write_bytes(mixed)
+        stamp = self.path.stat().st_mtime_ns
+        store.set_values(self.path, {"roles.troubleshooter.model": None, "models.copilot": "a"})
+        self.assertEqual((self.path.read_bytes(), self.path.stat().st_mtime_ns), (mixed, stamp))
+
+        store.set_values(self.path, {"models.copilot": "b", "roles.coordinator.effort": "high"})
+        self.assertEqual(self.path.read_bytes(), b'[models]\r\ncopilot = "b"\n\n[roles.coordinator]\r\nmodel = "m"\r\neffort = "high"\r\n\n\n')
+
+    def test_a_key_is_added_after_a_last_line_that_has_no_line_feed(self):
+        self.path.write_bytes(b'[models]\ncopilot = "a"')
+        store.set_values(self.path, {"models.codex": "c"})
+        self.assertEqual(self.path.read_bytes(), b'[models]\ncopilot = "a"\ncodex = "c"\n')
+
+    def test_a_change_based_on_a_value_that_has_since_changed_is_refused(self):
+        self.write(ONE_TOOL + '[roles.coordinator]\nmodel = "first"\n')
+        store.set_values(self.path, {"roles.coordinator.model": "second"}, seen={"roles.coordinator.model": "first"})
+        before = self.path.read_text(encoding="utf-8")
+
+        with self.assertRaisesRegex(store.StoreError, "roles.coordinator.model in .* is now 'second', changed since it was read here; nothing was saved"):
+            store.set_values(self.path, {"roles.coordinator.model": "third"}, seen={"roles.coordinator.model": "first"})
+        with self.assertRaisesRegex(store.StoreError, "roles.coordinator.effort in .* is now not set, changed since it was read here"):
+            store.set_values(self.path, {"roles.coordinator.effort": "low"}, seen={"roles.coordinator.effort": "high"})
+
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        store.set_values(self.path, {"roles.coordinator.effort": "low"}, seen={"roles.coordinator.effort": None, "roles.coordinator.model": "second"})
+        self.assertEqual(self.settled("coordinator"), ("copilot", "second", "low"))
+
+    def test_a_file_another_program_saves_during_the_change_is_not_replaced(self):
+        self.write(ONE_TOOL)
+        saved_by_editor = ONE_TOOL + "# saved by an editor meanwhile\n"
+        checked = store._checked
+
+        def check_then_save(path, data):
+            found = checked(path, data)
+            if "codex" in data.get("models", {}):
+                # The moment after hammer accepted the new text and before it writes.
+                self.write(saved_by_editor)
+            return found
+
+        with mock.patch.object(store, "_checked", check_then_save):
+            with self.assertRaisesRegex(store.StoreError, "was changed by another program while hammer was changing it; nothing was written"):
+                store.set_values(self.path, {"models.codex": "c"})
+        self.assertEqual(self.path.read_text(encoding="utf-8"), saved_by_editor)
+
+    def test_a_new_file_is_not_written_over_one_that_a_change_is_creating(self):
+        guard = store.take_guard(self.path.with_name("config.toml.guard"))
+        self.addCleanup(store.drop_guard, guard)
+        with mock.patch.object(store, "_GUARD_SECONDS", 0.2):
+            with self.assertRaisesRegex(store.StoreError, "is being changed by another hammer process; nothing was changed"):
+                store.create_configuration(self.home)
+        self.assertFalse(self.path.exists())
 
     def test_removing_a_value_removes_its_line_and_leaves_what_it_falls_back_on(self):
         self.write(ONE_TOOL + '[roles.coordinator]\nmodel = "model-big"\neffort = "high"\n')
@@ -264,7 +336,10 @@ class EditTests(RoleCase):
         cases = [
             ('roles.coordinator.model = "dotted"\n', {"roles.coordinator.model": "new"}, "is written in a way hammer cannot change safely; change roles.coordinator.model there in a text editor"),
             ('["roles"."coordinator"]\nmodel = "quoted"\n', {"roles.coordinator.model": None}, "cannot change safely"),
-            ('[models]\ncopilot = """\n[roles.coordinator]\n"""\n', {"roles.coordinator.model": "new"}, "cannot change safely"),
+            ('[models]\ncopilot = """\n[roles.coordinator]\n"""\n', {"roles.coordinator.model": "new"}, "models.copilot must have no space before or after it"),
+            ('[models]\ncopilot = """three quotes"""\n', {"models.copilot": "new"}, "cannot change safely"),
+            ('[models]\ncopilot = "a" "b"\n', {"models.codex": "new"}, "cannot be read as TOML"),
+            ('[models]\ncopilot = " padded "\n', {"models.codex": "new"}, "models.copilot must have no space before or after it"),
             ('[profiles.main]\nmodel = "m"\n', {"models.copilot": "new"}, "profiles.main.provider is missing"),
             ("[models\n", {"models.copilot": "new"}, "cannot be read as TOML"),
             ('[profiles.main]\nprovider = "copilot"\n', {"profiles.main.provider": None}, "profiles.main.provider is missing"),
@@ -285,8 +360,8 @@ class EditTests(RoleCase):
             ("pairs.Bad.writer.model", "m", "is not a setting"),
             ("models.other", "m", "is not a setting"),
             ("settings.x", "m", "is not a setting"),
-            ("roles.coordinator.model", "", "must be given a value"),
-            ("roles.coordinator.model", " padded ", "must be given a value with no space before or after it"),
+            ("roles.coordinator.model", "", "roles.coordinator.model must be a non-empty string; remove the setting to leave it unset"),
+            ("roles.coordinator.model", " padded ", "roles.coordinator.model must have no space before or after it"),
             ("roles.coordinator.model", "two\nlines", "must be at most 200 characters on one line"),
             ("roles.coordinator.model", "m" * 201, "must be at most 200 characters on one line"),
             ("roles.coordinator.provider", "other", "roles.coordinator.provider is 'other'; known providers:"),
@@ -406,7 +481,7 @@ class RoleTurnTests(RoleCase):
 
         store.set_values(self.path, {"roles.coordinator.provider": "codex"})
         store.queue(campaign, "lead", "say: two")
-        self.run_engine(campaign)
+        self.assertEqual(self.run_engine(campaign), [])
 
         second = self.command(campaign, 2)
         self.assertEqual((second["requested"]["provider"], second["requested"]["model"], second["requested"]["resume"]), ("codex", "model-c", False))
@@ -415,6 +490,55 @@ class RoleTurnTests(RoleCase):
         brief = (store.turn_directory(campaign, "lead", 2) / "brief.md").read_text(encoding="utf-8")
         self.assertIn("## You are continuing earlier work in a fresh session", brief)
         self.assertIn("say: one", brief)
+        # The turn ran on the other tool, which names its own session, and the next turn continues that session.
+        result = engine.read_result(campaign, "lead", 2)
+        self.assertEqual((result["outcome"], result["provider"], result["reply"]), ("completed", "codex", "turn 1: say: two"))
+        agent = store.read_agent(campaign, "lead")
+        self.assertEqual((agent["session_provider"], agent["session"], len(agent["sessions"])), ("codex", result["session"], 2))
+        store.queue(campaign, "lead", "say: three")
+        self.assertEqual(self.run_engine(campaign), [])
+        third = self.command(campaign, 3)
+        self.assertEqual((third["requested"]["provider"], third["requested"]["resume"], third["requested"]["session"]), ("codex", True, result["session"]))
+        self.assertEqual(engine.read_result(campaign, "lead", 3)["reply"], "turn 2: say: three")
+
+    def test_an_agent_made_before_the_sessions_tool_was_recorded_does_not_resume_it_with_another_tool(self):
+        self.write(ONE_TOOL + 'codex = "model-c"\n[profiles.main]\nprovider = "copilot"\n')
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", "main")
+        store.queue(campaign, "lead", "say: one")
+        self.assertEqual(self.run_engine(campaign), [])
+        path = store.agent_directory(campaign, "lead") / "agent.json"
+        old = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("role", "set", "session_provider")}
+        path.write_text(json.dumps(old), encoding="utf-8")
+
+        store.queue(campaign, "lead", "say: two")
+        self.assertEqual(self.run_engine(campaign), [])
+        self.assertTrue(self.command(campaign, 2)["requested"]["resume"])
+        self.assertEqual(store.read_agent(campaign, "lead")["session_provider"], "copilot")
+
+        path.write_text(json.dumps(old), encoding="utf-8")
+        store.set_values(self.path, {"profiles.main.provider": "codex"})
+        store.queue(campaign, "lead", "say: three")
+        self.run_engine(campaign)
+        third = self.command(campaign, 3)
+        self.assertEqual((third["requested"]["resume"], third["renewed_because"]), (False, "the agent's tool was changed from copilot to codex"))
+
+    def test_a_session_whose_tool_is_not_on_record_anywhere_is_not_resumed(self):
+        self.write(ONE_TOOL)
+        campaign = self.campaign()
+        store.add_agent(campaign, "lead", role="coordinator")
+        store.queue(campaign, "lead", "say: one")
+        self.assertEqual(self.run_engine(campaign), [])
+        path = store.agent_directory(campaign, "lead") / "agent.json"
+        old = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key != "session_provider"}
+        path.write_text(json.dumps(old), encoding="utf-8")
+        (store.turn_directory(campaign, "lead", 1) / "command.json").unlink()
+
+        store.queue(campaign, "lead", "say: two")
+        self.assertEqual(self.run_engine(campaign), [])
+
+        second = self.command(campaign, 2)
+        self.assertEqual((second["requested"]["resume"], second["renewed_because"]), (False, "the tool that made the agent's session is not on record"))
 
     def test_a_role_that_can_no_longer_run_refuses_the_turn_with_the_reason_and_keeps_the_input(self):
         self.write(ONE_TOOL)

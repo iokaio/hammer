@@ -336,9 +336,21 @@ def campaigns(home_directory):
     return sorted(entry.name for entry in root.iterdir() if (entry / "campaign.json").exists()) if root.is_dir() else []
 
 
-def _text(path, key, value):
+def _value_problem(value):
+    """Return what is wrong with a configuration value, or None. The same rule applies to a value read and a value to write."""
     if not isinstance(value, str) or not value.strip():
-        raise StoreError(f"{path}: {key} must be a non-empty string")
+        return "must be a non-empty string"
+    if value != value.strip():
+        return "must have no space before or after it"
+    if len(value) > VALUE_LIMIT or any(ord(character) < 32 or ord(character) == 127 for character in value):
+        return f"must be at most {VALUE_LIMIT} characters on one line"
+    return None
+
+
+def _text(path, key, value):
+    problem = _value_problem(value)
+    if problem:
+        raise StoreError(f"{path}: {key} {problem}")
     return value
 
 
@@ -587,11 +599,18 @@ def configuration_template():
 def create_configuration(home_directory):
     """Write a new configuration file in the hammer home; an existing one is never replaced."""
     path = Path(home_directory) / "config.toml"
-    if path.exists():
-        raise StoreError(f"{path} already exists; it was left unchanged")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(configuration_template(), encoding="utf-8", newline="\n")
+    # The guard that a change to the file takes, so a file made by
+    # `hammer config set` at the same moment is never replaced.
+    with _held(_configuration_guard(path), str(path)):
+        if path.exists():
+            raise StoreError(f"{path} already exists; it was left unchanged")
+        _publish(path, configuration_template().encode("utf-8"))
     return path
+
+
+def _configuration_guard(path):
+    return path.with_name(path.name + ".guard")
 
 
 def check_setting(key, value):
@@ -620,10 +639,9 @@ def check_setting(key, value):
         )
     if value is None:
         return
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise StoreError(f"{key} must be given a value with no space before or after it; remove the setting to leave it unset")
-    if len(value) > VALUE_LIMIT or any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise StoreError(f"{key} must be at most {VALUE_LIMIT} characters on one line")
+    problem = _value_problem(value)
+    if problem:
+        raise StoreError(f"{key} {problem}; remove the setting to leave it unset")
     if parts[-1] == "provider" and value not in tools:
         raise StoreError(f"{key} is {value!r}; known providers: {', '.join(tools)}")
 
@@ -634,85 +652,151 @@ def _table_named(line):
     return ".".join(part.strip() for part in found.group(1).split(".")) if found else None
 
 
+class _CannotEdit(Exception):
+    """A line is written in a form hammer does not rewrite."""
+
+
+def _value_end(text):
+    """Return where the one-line string that starts ``text`` ends, or None when it is not one."""
+    if text.startswith(('"' * 3, "'" * 3)):
+        return None
+    if text.startswith('"'):
+        index = 1
+        while index < len(text):
+            if text[index] == "\\":
+                index += 2
+            elif text[index] == '"':
+                return index + 1
+            else:
+                index += 1
+        return None
+    if text.startswith("'"):
+        end = text.find("'", 1)
+        return end + 1 if end > 0 else None
+    return None
+
+
 def _edit(lines, table, name, value):
     """Set or remove one key of one table in a configuration file's lines, leaving every other line as it is.
 
-    A key that is there is rewritten in place. One that is not takes the
-    place of a commented-out line for it, as the template has, or goes after
-    the table's last key. A table that is not there is added at the end.
+    ``lines`` is the file split at each line feed, so a line of a file with
+    Windows line endings still ends in a carriage return and keeps it. A key
+    that is there has its value rewritten in place, and a comment after the
+    value stays. A key that is not there takes the place of the line
+    ``# key = ""`` that the template has for it, or goes after the table's
+    last key. A table that is not there is added at the end. Raises
+    ``_CannotEdit`` for a value written in a form this does not rewrite.
     """
-    written = None if value is None else f"{name} = {json.dumps(value, ensure_ascii=False)}"
+    quoted = None if value is None else json.dumps(value, ensure_ascii=False)
     start = next((index for index, line in enumerate(lines) if _table_named(line) == table), None)
     if start is None:
-        if written is not None:
-            while lines and not lines[-1].strip():
-                lines.pop()
-            lines += ([""] if lines else []) + [f"[{table}]", written]
+        if quoted is None:
+            return
+        end_of_line = "\r" if any(line.endswith("\r") for line in lines) else ""
+        if lines and lines[-1] == "":
+            lines.pop()  # The empty piece after the file's last line feed.
+        if lines and lines[-1].strip():
+            lines.append(end_of_line)
+        lines += [f"[{table}]{end_of_line}", f"{name} = {quoted}{end_of_line}", ""]
         return
     end = next((index for index in range(start + 1, len(lines)) if lines[index].lstrip().startswith("[")), len(lines))
-    live = re.compile(rf"(\s*){re.escape(name)}\s*=")
-    at = next((index for index in range(start + 1, end) if live.match(lines[index])), None)
+    live = re.compile(rf"(\s*{re.escape(name)}[ \t]*=[ \t]*)(.*?)(\r?)")
+    at = next((index for index in range(start + 1, end) if live.fullmatch(lines[index])), None)
     if at is not None:
-        if written is None:
+        if quoted is None:
             del lines[at]
-        else:
-            lines[at] = live.match(lines[at]).group(1) + written
+            return
+        before, written, end_of_line = live.fullmatch(lines[at]).groups()
+        stop = _value_end(written)
+        if stop is None or not re.fullmatch(r"[ \t]*(#.*)?", written[stop:]):
+            raise _CannotEdit
+        lines[at] = before + quoted + written[stop:] + end_of_line
         return
-    if written is None:
+    if quoted is None:
         return
     # A commented-out table further down has commented-out keys of its own.
     own = next((index for index in range(start + 1, end) if re.match(r"\s*#\s*\[", lines[index])), end)
-    spare = re.compile(rf"(\s*)#\s*{re.escape(name)}\s*=")
-    at = next((index for index in range(start + 1, own) if spare.match(lines[index])), None)
+    spare = re.compile(rf'([ \t]*)#[ \t]*{re.escape(name)}[ \t]*=[ \t]*""[ \t]*(\r?)')
+    at = next((index for index in range(start + 1, own) if spare.fullmatch(lines[index])), None)
     if at is not None:
-        lines[at] = spare.match(lines[at]).group(1) + written
+        indent, end_of_line = spare.fullmatch(lines[at]).groups()
+        lines[at] = f"{indent}{name} = {quoted}{end_of_line}"
         return
     last = max(index for index in range(start, own) if lines[index].strip() and not lines[index].lstrip().startswith("#"))
-    lines.insert(last + 1, written)
+    lines.insert(last + 1, f"{name} = {quoted}{chr(13) if lines[start].endswith(chr(13)) else ''}")
+    if last + 2 == len(lines):
+        # The key went after a last line that had no line feed of its own.
+        lines.append("")
 
 
-def set_values(path, changes):
+def _written(data, key):
+    """Return the value a parsed configuration file gives a dotted key, or None."""
+    for part in key.split("."):
+        data = data.get(part) if isinstance(data, dict) else None
+    return data if isinstance(data, str) else None
+
+
+def set_values(path, changes, seen=None):
     """Set keys in one configuration file, or remove those given as None, and keep the rest of the file as written.
 
-    The file is edited as text so the operator's comments survive. The
-    edited text is then read back: unless it says exactly what the file said
-    before plus these changes, and is a configuration hammer accepts, nothing
+    The file is edited as text so the operator's comments, spacing and line
+    endings survive. The edited text is then read back: unless it says
+    exactly what the file said before plus these changes, and is a
+    configuration hammer accepts, nothing is written. A change that changes
+    nothing writes nothing.
+
+    ``seen`` maps keys to the values the caller last read. When the file no
+    longer holds one of them, someone else changed it meanwhile and nothing
     is written.
     """
     path = Path(path)
     for key, value in changes.items():
         check_setting(key, value)
+    if not path.exists() and all(value is None for value in changes.values()):
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _held(path.with_name(path.name + ".guard"), str(path)):
+    with _held(_configuration_guard(path), str(path)):
         try:
-            raw = path.read_bytes().decode("utf-8") if path.exists() else ""
-        except (OSError, UnicodeDecodeError) as exc:
-            raise StoreError(f"{path} cannot be read as UTF-8 text: {exc}") from exc
-        before = _read_toml(path)
+            original = path.read_bytes() if path.exists() else b""
+            raw = original.decode("utf-8")
+            before = tomllib.loads(raw)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise StoreError(f"{path} cannot be read as TOML: {exc}") from exc
         _checked(path, before)
+        for key, value in (seen or {}).items():
+            now_there = _written(before, key)
+            if now_there != value:
+                raise StoreError(
+                    f"{key} in {path} is now {'not set' if now_there is None else repr(now_there)}, changed since it was read here; "
+                    "nothing was saved. Look at the values as they are now and make the change again"
+                )
         expected = copy.deepcopy(before)
-        lines = raw.replace("\r\n", "\n").split("\n")
-        for key, value in changes.items():
-            *tables, name = key.split(".")
-            node = expected
-            for part in tables:
-                node = node.setdefault(part, {}) if value is not None else node.get(part, {})
-            if value is None:
-                node.pop(name, None)
-            else:
-                node[name] = value
-            _edit(lines, ".".join(tables), name, value)
-        text = "\n".join(lines).rstrip("\n") + "\n"
+        lines = raw.split("\n")
         try:
+            for key, value in changes.items():
+                *tables, name = key.split(".")
+                node = expected
+                for part in tables:
+                    node = node.setdefault(part, {}) if value is not None else node.get(part, {})
+                if value is None:
+                    node.pop(name, None)
+                else:
+                    node[name] = value
+                _edit(lines, ".".join(tables), name, value)
+            text = "\n".join(lines)
             after = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
+        except (_CannotEdit, tomllib.TOMLDecodeError):
             after = None
         if after != expected:
             raise StoreError(
                 f"{path} is written in a way hammer cannot change safely; change {', '.join(changes)} there in a text editor. The file was left unchanged"
             )
+        if after == before:
+            return path
         _checked(path, after)
-        _publish(path, text.replace("\n", "\r\n" if "\r\n" in raw else "\n").encode("utf-8"))
+        if (path.read_bytes() if path.exists() else b"") != original:
+            raise StoreError(f"{path} was changed by another program while hammer was changing it; nothing was written, try again")
+        _publish(path, text.encode("utf-8"))
     return path
 
 
@@ -829,6 +913,12 @@ def inbox(campaign, name):
     return _ordinals(agent_directory(campaign, name) / "inbox", ".md")
 
 
+def turn_inputs(campaign, name, number):
+    """Return the files of the input a turn took, in the order it was given them."""
+    directory = turn_directory(campaign, name, number) / "input"
+    return [directory / f"{ordinal(item)}.md" for item in _ordinals(directory, ".md")]
+
+
 def _inputs_used(campaign, agent):
     """Return the highest input number the agent has been given."""
     known = agent.get("inputs")
@@ -877,10 +967,13 @@ def status(campaign, agent):
     return agent["status"]
 
 
-def _blocked(campaign, name):
+def _blocked(campaign, name, turn=None):
+    """Return a blocked agent. ``turn`` is the turn the operator saw it blocked on; another turn by now is refused."""
     agent = read_agent(campaign, name)
     if agent["status"] != "blocked":
         raise StoreError(f"agent {name} is {status(campaign, agent)}, not blocked")
+    if turn is not None and agent["blocked"]["turn"] != turn:
+        raise StoreError(f"agent {name} is now blocked on turn {agent['blocked']['turn']}, not turn {turn}; nothing was changed")
     return agent
 
 
@@ -891,10 +984,10 @@ def _unfinished(campaign, agent):
     return [(box / f"{ordinal(number)}.md", (source / f"{ordinal(number)}.md").read_bytes()) for number in _ordinals(source, ".md")]
 
 
-def retry(campaign, name, new_session=False):
+def retry(campaign, name, new_session=False, turn=None):
     """Queue a blocked agent's unfinished input again, to be delivered in a new turn."""
     with agent_lock(campaign, name):
-        agent = _blocked(campaign, name)
+        agent = _blocked(campaign, name, turn)
         copies = _unfinished(campaign, agent)
         # An input's number is its own, so a file already there is this input
         # from a retry that was cut short. Anything else is refused whole.
@@ -927,17 +1020,21 @@ def stop_request(campaign, name):
     return agent_directory(campaign, name) / "stop.json"
 
 
-def request_stop(campaign, name):
+def request_stop(campaign, name, turn=None):
     """Ask the engine to end the agent's running turn; return the turn's number.
 
     The request is a file the engine looks for on each pass. The turn ends as
     interrupted and the agent is blocked like any other interrupted agent.
+    ``turn`` is the turn the operator meant: when another turn is running by
+    now, nothing is stopped.
     """
     with agent_lock(campaign, name):
         agent = read_agent(campaign, name)
         if agent["status"] != "running" or not agent.get("running"):
             raise StoreError(f"agent {name} is {status(campaign, agent)}, not running; there is no turn to stop")
         number = agent["running"].get("turn")
+        if turn is not None and turn != number:
+            raise StoreError(f"turn {turn} of {name} has ended and turn {number} is running now; nothing was stopped")
         write_state(stop_request(campaign, name), STOP_FORMAT, {"turn": number, "requested": now()})
         return number
 
@@ -953,6 +1050,19 @@ def stop_requested(campaign, name, number):
         return False
 
 
+def clear_stop(campaign, name):
+    """Remove an agent's stop request once it is met; return whether it is gone.
+
+    A request that cannot be removed now, because another program has the
+    file open, does no harm: it names a turn that is over.
+    """
+    try:
+        _retrying(lambda: stop_request(campaign, name).unlink(missing_ok=True))
+    except OSError:
+        return False
+    return True
+
+
 def ledger(campaign, name):
     return agent_directory(campaign, name) / "ledger.md"
 
@@ -966,13 +1076,13 @@ def note(campaign, name, text):
             file.write(f"## {now()}\n\n{text.strip()}\n\n")
 
 
-def release(campaign, name):
+def release(campaign, name, turn=None):
     """Clear a blocked agent without delivering its unfinished input again.
 
     Input queued since the turn began stays queued.
     """
     with agent_lock(campaign, name):
-        agent = _blocked(campaign, name)
+        agent = _blocked(campaign, name, turn)
         # A retry that was cut short may already have queued some of it.
         for target, _data in _unfinished(campaign, agent):
             target.unlink(missing_ok=True)

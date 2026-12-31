@@ -1,11 +1,12 @@
 # Plan 001: Peer runtime
 
 [Increment 1](01-foundations.md) is **Delivered**.
-[Increment 2](02-turn-engine.md) is **In progress**: implemented on the
-`feat/build` branch, reviewed once by an independent agent with its findings
-acted on, and not yet landed. Session renewal for a single agent, from
-Increment 5, is implemented on the same branch. Later increments are
-**Scoped**. This plan authorizes no work by itself.
+[Increment 2](02-turn-engine.md) is **In progress**: implemented, and
+reviewed twice by an independent agent with each review's findings acted
+on. Its exit criteria are met; the operator has not yet marked it
+delivered. Session renewal for a single agent, from Increment 5, is
+implemented with it. Later increments are **Scoped**. This plan authorizes
+no work by itself.
 
 ## Objective and scope
 
@@ -253,15 +254,18 @@ where noted.
   and macOS is written and has never run.
 - No successful Grok turn has been observed: the account's usage balance
   was exhausted. Its reader follows Grok's own guide and a recorded refusal.
-- No live turn on any tool has used the options that run tools without
-  confirmation or grant another directory.
+- No live turn on any tool has used the option that runs tools without
+  confirmation, and no live turn has changed a file.
 - Claude Code, Codex and Antigravity turns are verified on one version each;
   [compatibility](../../compatibility.rst) names them.
 - Linux and macOS.
-- The browser view has shown only the suite's stand-in tool, in Chrome on
-  the development machine. How promptly each real tool writes its records
-  during a turn, and whether a tool accepts another model when it resumes a
-  session, are not observed.
+- The browser view has shown the suite's stand-in tool and one real Codex
+  turn, in Chrome on the development machine. How promptly the other tools
+  write their records during a turn, and whether a tool accepts another
+  model when it resumes a session, are not observed. The page has not been
+  tried with a screen reader.
+- A fresh session's first turn has completed only on the stand-in tool. On
+  Codex one started and used its records, and the service refused the turn.
 
 ## Proposed commit subject
 

@@ -122,9 +122,11 @@ class HelpTests(unittest.TestCase):
         text = self.help_of()
         for command in ("doctor", "providers", "skills", "config", "campaign", "agent", "run", "view", "status", "monitor"):
             self.assertRegex(text, rf"\n    {command} +\S")
-        self.assertIn("a first run:", text)
-        self.assertIn("hammer run NAME --view", text)
-        self.assertIn("hammer COMMAND ACTION --help", text)
+        # The commands of a first run come in the order they are run in.
+        steps = ("a first run:", "hammer doctor ", "hammer config init ", "hammer campaign new NAME --workspace DIR ", "hammer agent add NAME AGENT --role coordinator ", 'hammer agent send NAME AGENT "what to do" ', "hammer run NAME --view ", "hammer COMMAND ACTION --help")
+        places = [text.find(step) for step in steps]
+        self.assertNotIn(-1, places, [step for step, place in zip(steps, places) if place < 0])
+        self.assertEqual(places, sorted(places))
 
     def test_every_command_and_action_says_what_it_does_in_its_own_help(self):
         actions = {

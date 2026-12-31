@@ -101,15 +101,18 @@ What exists
 
     The engine ends one running turn when the operator asks, by a stop
     request written into the agent's directory, and records it as
-    interrupted. It also renews sessions; see `Session renewal`_. An agent
+    interrupted. A request names its turn, so one meant for a turn that has
+    ended stops nothing. It also renews sessions; see `Session renewal`_. An agent
     whose role was moved to another tool starts a fresh session the same
     way, because one tool cannot continue another's session.
 
 ``records``
     Turns each tool's output records into readable events: what the agent
     said, which tool it called, what failed and how the turn ended. It reads
-    a turn's output from a byte offset, so a running turn can be followed. A
-    record it does not recognize becomes an event that names its type.
+    a turn's output from a byte offset, so a running turn can be followed,
+    and says whether more is waiting. Every record becomes at least one
+    event: one it does not recognize, or cannot put into words, becomes an
+    event that names its type, so no record hides the ones after it.
 
 ``view``
     Serves the operator one page in a browser on the same machine: every
@@ -120,7 +123,12 @@ What exists
 
     The view keeps no state and the engine does not know of it. A button
     calls the function the matching command calls, so the engine sees a
-    changed file either way. Every request for data or for a change must
+    changed file either way. A stop, a retry or a release carries the turn
+    the operator was looking at, and a change to the configuration carries
+    the values the page showed; either is refused when the files have moved
+    on since. What the tool reported is kept apart from what was asked of
+    it, and a turn with no readable result is never shown as running.
+    Every request for data or for a change must
     carry a token made when the view starts; a request must name the view as
     its host; a change must come from the view's own page as JSON; and no
     path is taken from a request.

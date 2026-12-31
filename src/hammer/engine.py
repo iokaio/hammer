@@ -102,6 +102,11 @@ class _Running:
     stop: threading.Event = field(default_factory=threading.Event)
 
 
+def _say(line):
+    """Print one line at once, so it can be read while the engine runs even when its output goes to a file."""
+    print(line, flush=True)
+
+
 def _default_probe(key):
     return providers.probe(providers.provider(key))
 
@@ -113,9 +118,7 @@ def _excerpt(text):
 
 def _turn_record(campaign, name, number):
     """Return (input text, outcome, reply) of a recorded turn."""
-    directory = store.turn_directory(campaign, name, number)
-    inputs = sorted((directory / "input").glob("*.md")) if (directory / "input").is_dir() else []
-    text = "\n".join(path.read_text(encoding="utf-8").rstrip() for path in inputs)
+    text = "\n".join(path.read_text(encoding="utf-8").rstrip() for path in store.turn_inputs(campaign, name, number))
     try:
         result = read_result(campaign, name, number)
     except store.StoreError:
@@ -183,13 +186,37 @@ def due_for_renewal(campaign, agent, provider=None):
         return None
     if agent.get("renew"):
         return "a fresh session was asked for"
-    made_by = agent.get("session_provider")
-    if provider and made_by and made_by != provider:
-        return f"the agent's tool was changed from {made_by} to {provider}"
+    if provider:
+        made_by = session_provider(campaign, agent)
+        if made_by is None:
+            return "the tool that made the agent's session is not on record"
+        if made_by != provider:
+            return f"the agent's tool was changed from {made_by} to {provider}"
     if agent.get("session_turns", 0) >= campaign.renew_after_turns:
         return f"the session has run {agent['session_turns']} turns"
     if agent.get("session_compactions", 0) >= campaign.renew_after_compactions:
         return f"the session's context was compacted {agent['session_compactions']} times"
+    return None
+
+
+def session_provider(campaign, agent):
+    """Return the tool that made an agent's session: from its record, or else from the turn that began the session.
+
+    An agent made before the tool was recorded has it only in its turns'
+    command records.
+    """
+    if agent.get("session_provider"):
+        return agent["session_provider"]
+    sessions = agent.get("sessions") or []
+    first = sessions[-1].get("first_turn") if sessions and isinstance(sessions[-1], dict) else None
+    numbers = [first] if type(first) is int else reversed(store.turn_numbers(campaign, agent["name"]))
+    for number in numbers:
+        try:
+            asked = store.read_state(store.turn_directory(campaign, agent["name"], number) / "command.json", COMMAND_FORMAT).get("requested")
+        except store.StoreError:
+            continue
+        if isinstance(asked, dict) and isinstance(asked.get("provider"), str):
+            return asked["provider"]
     return None
 
 
@@ -214,7 +241,7 @@ def _error_excerpt(path):
 class Engine:
     """Runs one campaign. ``probe``, ``command`` and ``read`` are replaceable for a stand-in tool."""
 
-    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=print, poll_seconds=0.2):
+    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=_say, poll_seconds=0.2):
         self.campaign = campaign
         self._probe = probe
         self._command = command
@@ -353,6 +380,10 @@ class Engine:
         except (launch.LaunchError, store.StoreError, ValueError) as exc:
             self._record(name, number, "refused", str(exc), started=started)
             return True
+        if store.stop_requested(self.campaign, name, number):
+            # Asked for while the tool was being probed: the tool never starts.
+            self._record(name, number, "interrupted", "the operator stopped this turn before its tool was started", started=started)
+            return True
         store.write_state(
             directory / "command.json",
             COMMAND_FORMAT,
@@ -489,7 +520,7 @@ class Engine:
         self._settle(name, number, result)
         # A request to stop this turn has been met or has no turn left to stop.
         self._stopped_by_operator.discard(name)
-        store.stop_request(self.campaign, name).unlink(missing_ok=True)
+        store.clear_stop(self.campaign, name)
         self._report(f"{name}: turn {number} {outcome}{f' ({reason})' if reason else ''}")
 
     def _settle(self, name, number, result):
@@ -513,6 +544,8 @@ class Engine:
                 # A new session: the counts that decide renewal start again.
                 agent.setdefault("sessions", []).append({"session": session, "first_turn": number})
                 agent.update(session=session, session_provider=result.get("provider"), session_turns=0, session_compactions=0, renew=False)
+            elif session and not agent.get("session_provider") and result.get("provider"):
+                agent["session_provider"] = result["provider"]
             if "reported_status" in result:
                 # The turn reached the tool, so it counts against the session.
                 agent["session_turns"] = agent.get("session_turns", 0) + 1
@@ -530,7 +563,8 @@ def holder(campaign):
         pid, host = int(record["pid"]), str(record["host"])
     except (store.StoreError, KeyError, TypeError, ValueError):
         return None
-    return {"pid": pid, "host": host, "started": record.get("started"), "running": host == socket.gethostname() and process.alive(pid)}
+    here = host == socket.gethostname()
+    return {"pid": pid, "host": host, "started": record.get("started"), "here": here, "running": here and process.alive(pid)}
 
 
 def read_result(campaign, name, number):

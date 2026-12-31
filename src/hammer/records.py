@@ -6,11 +6,13 @@ said, which tools it called and what failed. It reads from a byte offset, so
 a turn that is still running can be followed without reading its output again
 from the start.
 
-Every record becomes at least one event. A record this module does not know
-becomes an event of kind ``other`` that names its type, so nothing is hidden.
+Every record becomes at least one event. A record this module has no words
+for becomes an event of kind ``other`` that names its type, so nothing is
+hidden.
 """
 
 import json
+import os
 from pathlib import Path
 
 # The kinds of event, in the words the operator sees.
@@ -95,7 +97,7 @@ def _claude(record):
     if kind == "assistant":
         events = []
         for block in blocks:
-            if block.get("type") == "text" and str(block.get("text") or "").strip():
+            if block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
                 events.append(_event(SAYS, who + block["text"]))
             elif block.get("type") == "tool_use":
                 events.append(_event(TOOL, who + _call(block.get("name") or "tool", block.get("input"))))
@@ -118,7 +120,7 @@ def _codex(record):
     kind, item = record.get("type"), _part(record, "item")
     what = item.get("type")
     if kind == "item.completed" and what == "agent_message":
-        return [_event(SAYS, item["text"])] if str(item.get("text") or "").strip() else []
+        return [_event(SAYS, item["text"])] if isinstance(item.get("text"), str) and item["text"].strip() else []
     if what == "command_execution":
         if kind == "item.started":
             return [_event(TOOL, _call("shell", {"command": item.get("command")}))]
@@ -153,7 +155,7 @@ def _antigravity(record):
         return [_event(NOTE, f"session {record.get('conversation_id')}")]
     if kind == "result":
         result = _part(record, "result")
-        events = [_event(SAYS, result["response"])] if str(result.get("response") or "").strip() else []
+        events = [_event(SAYS, result["response"])] if isinstance(result.get("response"), str) and result["response"].strip() else []
         if result.get("status") == "SUCCESS":
             return [*events, _event(DONE, "the tool reported that the turn finished")]
         return [*events, _event(FAILED, _one_line(result.get("error") or result.get("status") or "the turn failed"))]
@@ -179,22 +181,41 @@ def _grok(record):
 _RENDERERS = {"copilot": _copilot, "claude": _claude, "codex": _codex, "antigravity": _antigravity, "grok": _grok}
 
 
+def _named(record):
+    """Say which record this is, in the tool's own words for it."""
+    parts = (record.get("type") or record.get("event"), record.get("subtype"), _part(record, "item").get("type"))
+    return "/".join(str(part) for part in parts if part) or "a record with no type"
+
+
 def render(provider_key, record):
-    """Return the events one output record stands for."""
+    """Return the events one output record stands for: always at least one.
+
+    A record that has no line of its own, such as the start of a turn,
+    becomes an event of kind ``other`` naming its type. So does a record
+    whose content is not what its type promises: one bad record never hides
+    the records after it.
+    """
     renderer = _RENDERERS.get(provider_key)
     if renderer is None or not isinstance(record, dict):
         return [_event(OTHER, "a record hammer cannot read for this tool")]
-    return renderer(record)
+    try:
+        events = renderer(record)
+    except Exception as exc:  # The record is in the output file whatever is wrong with it.
+        return [_event(OTHER, f"{_named(record)}: a record hammer could not put into words ({type(exc).__name__}); it is in the output file")]
+    return events or [_event(OTHER, _named(record))]
 
 
-def read(provider_key, path, offset=0):
-    """Return (events, next offset) for the complete records at and after a byte offset.
+def read(provider_key, path, offset=0, final=False):
+    """Return (events, next offset, whether more is waiting) for the complete records at and after a byte offset.
 
     A last line that the tool has not finished writing is left for the next
-    call. A missing file has no events.
+    call, unless ``final`` says the turn is over: then nothing more will be
+    written and the line is read as it stands. More is waiting when the file
+    goes on beyond what this call read. A missing file has no events.
     """
     try:
         with open(Path(path), "rb") as file:
+            size = os.fstat(file.fileno()).st_size
             file.seek(offset)
             data = file.read(CHUNK_BYTES)
             # A record longer than one chunk is read whole, up to a limit.
@@ -204,12 +225,15 @@ def read(provider_key, path, offset=0):
                     break
                 data += more
     except OSError:
-        return [], offset
+        return [], offset, False
+    reached = offset + len(data) >= size
     end = data.rfind(b"\n") + 1
+    if final and reached and data[end:].strip():
+        end = len(data)
     if not end:
         if len(data) >= RECORD_LIMIT_BYTES:
-            return [_event(OTHER, "a record too long to show; it is in the output file")], offset + len(data)
-        return [], offset
+            return [_event(OTHER, "a record too long to show; it is in the output file")], offset + len(data), not reached
+        return [], offset, False
     events = []
     for line in data[:end].decode("utf-8", errors="replace").split("\n"):
         line = line.strip()
@@ -223,4 +247,4 @@ def read(provider_key, path, offset=0):
             events += render(provider_key, record)
         else:
             events.append(_event(OTHER, "a line that is not a record: " + _one_line(line, 120)))
-    return events, offset + end
+    return events, offset + end, offset + end < size

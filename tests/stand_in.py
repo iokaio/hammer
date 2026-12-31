@@ -9,17 +9,21 @@ TOOL = str(Path(__file__).with_name("stand_in_tool.py"))
 PROFILES = '[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n'
 
 
-def probe(_key=None, without=()):
-    """A probe of a tool that documents everything Copilot does, less the named capabilities."""
-    item = providers.provider("copilot")
+def probe(key=None, without=()):
+    """A probe of a tool that documents everything the asked-for tool does, less the named capabilities.
+
+    The tool is Copilot unless another is named, so a test that moves a role
+    to another tool gets that tool's session handling and its output format.
+    """
+    item = providers.provider(key or "copilot")
     return providers.Probe(item, sys.executable, "stand-in 1.0.0", (1, 0, 0), {name: name not in without for name in item.capabilities})
 
 
 def command(state):
     """Return a replacement for ``launch.turn_command`` that runs the stand-in tool."""
 
-    def build(_probe, request):
-        argv = [sys.executable, TOOL, str(state)]
+    def build(probe, request):
+        argv = [sys.executable, TOOL, str(state), "--format", probe.provider.key]
         if request.session:
             argv += ["--session", request.session]
         if request.resume:

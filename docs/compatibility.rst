@@ -145,6 +145,31 @@ and completed it in one turn of four minutes, reading the code and running
 tests in a snapshot of the checkout under Codex's default permissions. Codex
 does not report the model that answered, so the model is the one requested.
 
+A fourth run interrupted a campaign on purpose. A Codex 0.180.0 agent on
+``gpt-6.3-astra`` completed one turn; during its second, the engine's
+process was killed.
+
+- The tool's process ended with the engine.
+- ``hammer campaign status`` still showed the turn as running and said that
+  no engine was running and that the turn had been cut off.
+- The next ``hammer run`` recorded the turn as interrupted, with the reason
+  "the engine stopped while this turn was running", and did not run it
+  again.
+- ``hammer agent retry`` then ran the same input as a third turn, which
+  resumed the agent's session.
+- The service refused that turn's prompt, and refused it again when it was
+  retried in a fresh session. hammer recorded each as failed with the
+  service's own words and left the agent blocked.
+- The turn in the fresh session had started, and the agent had read the
+  brief that lists its earlier turns, before the service refused it.
+- After ``hammer agent release`` and a different input, a fifth turn resumed
+  the fresh session and completed. Asked which of its earlier turns had
+  completed, the agent read their records and answered correctly.
+
+So on Codex an interrupted campaign carries on in the same session, and a
+fresh session starts and can use the records. A fresh session's first turn
+has not completed on a real tool.
+
 The suite runs the engine's other behavior against a stand-in tool that is a
 real child process: failure, silence, a tool that cannot start, a time limit,
 an engine that is killed, an engine stopped at each point between its writes,
@@ -160,8 +185,10 @@ has not been observed, and no record of the kind is known for Codex,
 Antigravity or Grok, so on those the turn count alone decides.
 
 Not observed: the engine with Claude Code, Antigravity or Grok; a turn that
-changes files; a turn that needs a permission the tool's defaults deny;
-session renewal on a real tool; the engine on Linux or macOS, where ending a
+changes files; a turn that needs a permission the tool's defaults deny; the
+first turn of a fresh session completing on a real tool; an engine stopped
+with Ctrl+C during a live turn, which the suite checks against the stand-in
+tool; the engine on Linux or macOS, where ending a
 tool's process tree and the file locks are written and have never run; and
 starting a tool suspended on a machine whose security software watches for
 it.
@@ -172,8 +199,11 @@ Roles
 Which tool and model a turn asks for comes from the agent's role. The suite
 shows, against the stand-in tool, that a turn asks for its role's model, that
 a changed model is asked for from the next turn in the same session, that a
-role moved to another tool starts a fresh session, and that a role with no
-tool or model refuses the turn. Not observed: any of this on a real tool, and
+role moved to another tool starts a fresh session whose turns complete on
+that tool, and that a role with no tool or model refuses the turn. One part
+was observed on a real tool: Codex 0.180.0 turns of an agent with the
+coordinator role asked for the model that role resolves to. Not observed:
+the rest of this on a real tool, and
 whether each real tool accepts a different model when it resumes a session.
 A tool that reports a model other than the one requested blocks the agent
 with both named, on the tools that report one.
@@ -183,36 +213,88 @@ The browser view
 
 ``hammer view`` was driven in Chrome 159 on Windows 11 with Python 3.12.10,
 against a campaign of three agents whose turns the suite's stand-in tool
-ran while an engine watched. Every step below did what it should, the page
-reported no script or content-policy error, and no request left
-``127.0.0.1``:
+ran while an engine watched: two agents on the stand-in's Copilot format and
+one on its Codex format. The page was driven by a script that pressed its
+controls and read what it showed. Each of the 73 checks below did what it
+should, the page reported no script or content-policy error, and no request
+left ``127.0.0.1``:
 
-- The page listed the agents, selected the running one, and removed the
-  token from the address; a reload kept working.
-- A note was added, input was queued, a running turn was stopped and its
-  agent shown blocked with the reason, one agent was released from the strip
-  at the top, another was retried and ran a new turn, and an earlier turn's
-  output was read.
-- Every control was reached with the Tab key. The page was read in light and
-  dark and at a width of 700 pixels.
-- The Roles and models panel saved a model for every campaign and for one
-  campaign, kept the file's comments, reported a refused value without
-  writing, discarded changes, added a pair set, showed why a role moved to a
-  tool with no model cannot run, and kept what was typed during a save.
+- **First sight.** The page listed the agents, selected the running one and
+  removed the token from the address. The engine's state carried no clock,
+  and the output pane was not a live region until asked. The running
+  agent's card showed how long the turn had run, how long it may run, when
+  it last printed, and both renewal counters.
+- **Drafts.** Text typed for one agent was not in the box of another and
+  came back when its agent was selected again. The label and the send
+  button named the selected agent.
+- **Sending.** With the answer delayed, the send button was off, a second
+  press queued nothing, and text typed meanwhile was kept when what had been
+  sent was cleared.
+- **Reading.** A shortened input was read whole. "Open all" and "Close all"
+  opened and closed every turn. A note appeared in the ledger at once and
+  the list kept its scroll position.
+- **Output.** With scrolling off, five new lines were counted and the count
+  cleared on going to the newest line. A turn of 3,400 lines was shown as
+  its newest 3,000 with a notice naming the output file. An older turn's
+  output carried a notice, and a button returned to the newest turn. A turn
+  on the Copilot format showed the model it asked for as reported; a turn on
+  the Codex format said the tool had not reported one.
+- **Steering.** "Show what happened" selected the blocked agent, opened the
+  turn it was blocked on, put the keyboard on that turn and showed its
+  output. A retry, a stop and a release each sent the number of the turn it
+  was about. After each, the keyboard was on hammer's answer or on a control
+  and never lost.
+- **Roles and models.** An empty field said what it falls back on, and a
+  model's line followed the tool just chosen. A role that could not run
+  after saving said so. A role moved to another tool warned of the fresh
+  session. Choosing the other file kept the keyboard on the choice. A save
+  sent what the panel had shown. A value changed in the file meanwhile was
+  not overwritten: the panel said so, showed the file as it was and kept
+  what had been typed. A field changed back during a save stayed changed.
+  Closing with a change unsaved was refused, and closing returned the
+  keyboard to the button that opens the panel.
+- **Size and color.** "Larger text" enlarged the page. In windows the size a
+  1500 by 950 window has at 200% and at 400% zoom the page did not scroll
+  sideways, and a field and the save button of the panel could each be
+  brought into view. Captures in the dark theme, with Chrome's forced-colors
+  emulation and at a width of 700 pixels were read by eye.
+
+The contrast of the page's colors was computed from their values. Text,
+status marks, control borders and focus outlines are each at least 4 to 1
+against what is behind them in the light and the dark theme.
+
+A second script made nine more checks on the same page, and each passed: a
+reload kept working, every control was reached with the Tab key, the
+keyboard started inside the panel when it opened, a value hammer refuses was
+reported and nothing was written, discarding emptied the field, and a new
+pair set was added and saved with the file's comments kept.
 
 The suite checks what the view refuses: a request without the token, with
 another host or from another origin, a browser's request for leave to send
 another site's request, a path in a request, and a malformed or oversized
 change. It also starts ``hammer view`` as a command and reads a campaign
-through the address it prints.
+through the address it prints. The suite cannot show what a browser does
+with the page, which is why the checks above were made in one.
 
-Not observed: the view following a real tool's turn, so how promptly each
-tool writes its records during a turn is unknown; any browser other than
-Chrome; a screen reader; and a machine whose policy forbids a program to
-listen on ``127.0.0.1`` or a browser to open that address. The readable
-lines for tool calls follow records found in session logs that Copilot,
-Claude Code and Codex wrote on the development machine, not their headless
-output.
+The view has followed one real turn. While a Codex 0.180.0 agent on
+``gpt-6.3-astra`` reviewed this repository through ``hammer run``, a view
+started in another terminal showed the agent's messages, each command it ran
+and each command's result within seconds of their happening, and marked a
+command that exited with status 1 as an error. Codex therefore writes its
+records as the turn proceeds, and its command records read as the lines
+hammer builds from them. Codex puts no time in a record, so its lines carry
+none.
+
+Not observed: the view following a turn of Copilot, Claude Code, Antigravity
+or Grok, so how promptly those tools write their records during a turn is
+unknown; any browser other than Chrome; a screen reader, whether Narrator,
+NVDA or another, so what the page announces follows from its markup and has
+not been heard; a Windows contrast theme on a real desktop and zoom set in a
+real browser window, both of which were emulated; and a machine whose
+policy forbids a program to listen on ``127.0.0.1`` or a browser to open
+that address. The readable lines for Copilot and Claude Code tool calls
+follow records found in session logs those tools wrote on the development
+machine, not their headless output.
 
 Skill directories
 -----------------

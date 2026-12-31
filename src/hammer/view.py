@@ -22,6 +22,7 @@ import sys
 import threading
 import urllib.parse
 import webbrowser
+from datetime import datetime, timezone
 from importlib import resources
 
 from . import engine, providers, records, store
@@ -64,33 +65,50 @@ def _excerpt(text):
     return text if len(text) <= EXCERPT_CHARACTERS else text[:EXCERPT_CHARACTERS].rstrip() + " ..."
 
 
+def _when(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds")
+
+
 def state(campaign):
     """Return the campaign as the page's first column and header show it."""
     agents = []
     for agent in store.agents(campaign):
+        name = agent["name"]
         try:
             profile = store.assignment(campaign, agent)
             tool, model, problem = profile.provider, profile.model, None
         except store.StoreError as exc:
             tool, model, problem = None, None, str(exc)
+        running = agent["running"] if isinstance(agent["running"], dict) else None
+        last_output = None
+        if running:
+            try:
+                last_output = _when((store.turn_directory(campaign, name, running.get("turn") or 0) / "output.jsonl").stat().st_mtime)
+            except OSError:
+                pass
+        ledger = store.ledger(campaign, name)
         agents.append(
             {
-                "name": agent["name"],
+                "name": name,
                 "status": store.status(campaign, agent),
                 "assigned": store.assigned(agent),
                 "provider": tool,
                 "model": model,
-                "profile_problem": problem,
+                "problem": problem,
                 "turns": agent["turns"],
-                "queued": len(store.inbox(campaign, agent["name"])),
+                "queued": len(store.inbox(campaign, name)),
                 "blocked": agent["blocked"],
-                "running": agent["running"],
+                "running": running,
+                # When the running turn's tool last wrote anything: a long silence is the sign of a stall.
+                "last_output": last_output,
                 "has_session": bool(agent.get("session")),
                 "sessions": len(agent.get("sessions") or []),
                 "session_turns": agent.get("session_turns", 0),
                 "session_compactions": agent.get("session_compactions", 0),
-                "renewal_due": engine.due_for_renewal(campaign, agent),
-                "stop_requested": bool(agent["running"]) and store.stop_requested(campaign, agent["name"], agent["running"].get("turn")),
+                "renewal_due": engine.due_for_renewal(campaign, agent, tool),
+                "stop_requested": bool(running) and store.stop_requested(campaign, name, running.get("turn")),
+                # Changes whenever a note is added, so the page knows to read the ledger again.
+                "ledger_bytes": ledger.stat().st_size if ledger.exists() else 0,
             }
         )
     return {
@@ -107,39 +125,63 @@ def state(campaign):
     }
 
 
-def _turn(campaign, name, number, whole):
+def _ending(campaign, record, number):
+    """Return (result, outcome, reason) of one turn as its files say.
+
+    Only the turn the agent's record names as running is running. A turn
+    with no result otherwise, or with one that cannot be read, says so and
+    is never shown as still running.
+    """
+    path = store.turn_directory(campaign, record["name"], number) / "result.json"
+    if path.exists():
+        try:
+            result = engine.read_result(campaign, record["name"], number)
+            if isinstance(result.get("outcome"), str):
+                return result, result["outcome"], result.get("reason")
+            return None, "unreadable", f"{path} names no outcome"
+        except store.StoreError as exc:
+            return None, "unreadable", str(exc)
+    running = record["running"] if isinstance(record["running"], dict) else {}
+    if running.get("turn") == number:
+        return None, "running", None
+    return None, "unrecorded", f"this turn has no result on record in {path.parent}, and it is not running"
+
+
+def _turn(campaign, record, number, whole):
     """Return one turn as the page shows it: excerpts for the list, everything when opened."""
+    name = record["name"]
     directory = store.turn_directory(campaign, name, number)
-    inputs = sorted((directory / "input").glob("*.md")) if (directory / "input").is_dir() else []
-    given = "\n\n".join(path.read_text(encoding="utf-8", errors="replace").rstrip() for path in inputs)
-    try:
-        result = engine.read_result(campaign, name, number)
-    except store.StoreError:
-        result = None
+    given = "\n\n".join(path.read_text(encoding="utf-8", errors="replace").rstrip() for path in store.turn_inputs(campaign, name, number))
+    result, outcome, reason = _ending(campaign, record, number)
+    result = result or {}
     try:
         command = store.read_state(directory / "command.json", engine.COMMAND_FORMAT)
     except store.StoreError:
         command = {}
     asked = command.get("requested") if isinstance(command.get("requested"), dict) else {}
-    reply = (result or {}).get("reply") or ""
+    reply = result.get("reply") or ""
     return {
         "number": number,
-        "outcome": result["outcome"] if result else "running",
-        "reason": (result or {}).get("reason"),
-        "started": (result or {}).get("started"),
-        "finished": (result or {}).get("finished"),
+        "outcome": outcome,
+        "reason": reason,
+        "started": result.get("started"),
+        "finished": result.get("finished"),
         "provider": asked.get("provider"),
-        "model": (result or {}).get("model") or asked.get("model"),
-        "session": (result or {}).get("session") or asked.get("session"),
+        # What was asked for and what the tool said it used are kept apart:
+        # some tools report no model, and a failed start reports no session.
+        "model_requested": asked.get("model"),
+        "model_reported": result.get("model"),
+        "session_requested": asked.get("session"),
+        "session_reported": result.get("session"),
         "resumed": asked.get("resume"),
         "renewed_because": command.get("renewed_because"),
-        "containment": (result or {}).get("containment"),
+        "containment": result.get("containment"),
         "has_output": (directory / "output.jsonl").exists(),
         "directory": str(directory),
         "input": given if whole else _excerpt(given),
         "reply": reply if whole else _excerpt(reply),
-        "input_characters": len(given),
-        "reply_characters": len(reply),
+        "input_truncated": not whole and len(given) > EXCERPT_CHARACTERS,
+        "reply_truncated": not whole and len(reply) > EXCERPT_CHARACTERS,
     }
 
 
@@ -148,54 +190,87 @@ def agent(campaign, name):
     record = store.read_agent(campaign, name)
     box = store.agent_directory(campaign, name) / "inbox"
     ledger = store.ledger(campaign, name)
-    turns = [_turn(campaign, name, number, whole=False) for number in store.turn_numbers(campaign, name)]
+    turns = [_turn(campaign, record, number, whole=False) for number in store.turn_numbers(campaign, name)]
     if record["running"] and turns and turns[-1]["outcome"] == "running":
         turns[-1]["started"] = record["running"].get("started")
+    queued = []
+    for number in store.inbox(campaign, name):
+        try:
+            text = (box / f"{store.ordinal(number)}.md").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # The engine took it into a turn between the listing and this read.
+        queued.append({"number": number, "text": _excerpt(text), "truncated": len(text) > EXCERPT_CHARACTERS})
     return {
         "name": name,
         "turns": turns,
-        "queued": [
-            {"number": number, "text": _excerpt((box / f"{store.ordinal(number)}.md").read_text(encoding="utf-8", errors="replace"))}
-            for number in store.inbox(campaign, name)
-        ],
+        "queued": queued,
         "ledger": ledger.read_text(encoding="utf-8", errors="replace") if ledger.exists() else "",
     }
 
 
 def turn(campaign, name, number):
     """Return one turn with its whole input and reply."""
-    store.read_agent(campaign, name)
+    record = store.read_agent(campaign, name)
     if number not in store.turn_numbers(campaign, name):
         raise store.StoreError(f"agent {name} has no turn {number}")
-    return _turn(campaign, name, number, whole=True)
+    return _turn(campaign, record, number, whole=True)
+
+
+def queued(campaign, name, number):
+    """Return the whole text of one queued input."""
+    store.read_agent(campaign, name)
+    if number not in store.inbox(campaign, name):
+        raise store.StoreError(f"input {store.ordinal(number)} is no longer queued for {name}; it was taken into a turn")
+    try:
+        text = (store.agent_directory(campaign, name) / "inbox" / f"{store.ordinal(number)}.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        raise store.StoreError(f"input {store.ordinal(number)} is no longer queued for {name}; it was taken into a turn") from None
+    return {"number": number, "text": text}
 
 
 def output(campaign, name, number, offset):
-    """Return the readable events of a turn's output from a byte offset on, and where to ask next."""
-    found = turn(campaign, name, number)
+    """Return the readable events of a turn's output from a byte offset on, where to ask next and whether more is waiting.
+
+    This is asked for again and again while a turn runs, so it reads the
+    turn's small records and the new part of its output, and nothing else.
+    """
+    record = store.read_agent(campaign, name)
     directory = store.turn_directory(campaign, name, number)
-    events, after = records.read(found["provider"], directory / "output.jsonl", offset) if found["provider"] else ([], offset)
-    return {"events": events, "offset": after, "outcome": found["outcome"], "reason": found["reason"]}
+    if not directory.is_dir():
+        raise store.StoreError(f"agent {name} has no turn {number}")
+    try:
+        asked = store.read_state(directory / "command.json", engine.COMMAND_FORMAT).get("requested")
+    except store.StoreError:
+        asked = None
+    provider = asked.get("provider") if isinstance(asked, dict) else None
+    _result, outcome, reason = _ending(campaign, record, number)
+    events, after, more = records.read(provider, directory / "output.jsonl", offset, final=outcome != "running") if provider else ([], offset, False)
+    return {"events": events, "offset": after, "more": more, "outcome": outcome, "reason": reason}
 
 
-def act(campaign, action, name, text=""):
-    """Do what a button asks by calling what the matching command calls; return what to tell the operator."""
+def act(campaign, action, name, text="", turn=None):
+    """Do what a button asks by calling what the matching command calls; return what to tell the operator.
+
+    ``turn`` is the turn the operator was looking at when they pressed the
+    button. A stop, a retry or a release is refused when the agent has moved
+    on to another turn since.
+    """
     if action == "send":
         return f"Queued input {store.ordinal(store.queue(campaign, name, text))} for {name}. It is delivered when the agent's next turn starts."
     if action == "note":
         store.note(campaign, name, text)
         return f"Recorded in the ledger of {name}."
     if action in ("retry", "retry-fresh"):
-        store.retry(campaign, name, new_session=action == "retry-fresh")
+        store.retry(campaign, name, new_session=action == "retry-fresh", turn=turn)
         return f"{name} will receive its unfinished input again in a new turn{' of a fresh session' if action == 'retry-fresh' else ''}."
     if action == "release":
-        store.release(campaign, name)
+        store.release(campaign, name, turn=turn)
         return f"{name} is no longer blocked; its unfinished input was not queued again."
     if action == "renew":
         store.renew(campaign, name)
         return f"{name} will start its next turn in a fresh session built from its records."
     if action == "stop":
-        return f"Asked the engine to stop turn {store.request_stop(campaign, name)} of {name}."
+        return f"Asked the engine to stop turn {store.request_stop(campaign, name, turn)} of {name}."
     raise store.StoreError(f"unknown action {action!r}; the actions are: {', '.join(ACTIONS)}")
 
 
@@ -238,7 +313,8 @@ def settings(campaign):
         "files": {scope: str(path) for scope, path in files.items()},
         "campaign": campaign.name,
         "keys": list(store.PROFILE_KEYS),
-        "tools": [{"key": item.key, "name": item.name} for item in providers.PROVIDERS],
+        # A tool no successful turn has been seen on says so wherever it is offered.
+        "tools": [{"key": item.key, "name": item.name, "unverified": item.unverified or None} for item in providers.PROVIDERS],
         "default_tool": {**{scope: found.default_provider for scope, found in written.items()}, "in_use": merged.default_provider},
         "models": [
             {"tool": item.key, **{scope: found.models.get(item.key) for scope, found in written.items()}, "in_use": merged.models.get(item.key)}
@@ -249,14 +325,19 @@ def settings(campaign):
     }
 
 
-def configure(campaign, scope, changes):
-    """Write the panel's changes to one configuration file; a setting given as an empty string is removed."""
+def configure(campaign, scope, changes, seen=None):
+    """Write the panel's changes to one configuration file; a setting given as an empty string is removed.
+
+    ``seen`` gives, for each changed setting, the value the panel showed
+    before the change, empty for one that was not set. A setting that has
+    another value by now was changed by someone else and nothing is saved.
+    """
     if scope not in SCOPES:
         raise store.StoreError(f"unknown place {scope!r}; a change is saved for {' or '.join(SCOPES)}")
     if not changes:
         raise store.StoreError("there is nothing to save")
     path = dict(zip(SCOPES, store.configuration_files(campaign.home, campaign)))[scope]
-    store.set_values(path, {key: (value or None) for key, value in changes.items()})
+    store.set_values(path, {key: (value or None) for key, value in changes.items()}, None if seen is None else {key: (value or None) for key, value in seen.items()})
     count = len(changes)
     return f"Saved {count} setting{'' if count == 1 else 's'} in {path}. Each agent uses them from its next turn."
 
@@ -415,6 +496,8 @@ class Viewer:
             answer = turn(self.campaign, query.get("name", ""), number("turn"))
         elif parsed.path == "/api/output":
             answer = output(self.campaign, query.get("name", ""), number("turn"), number("offset"))
+        elif parsed.path == "/api/queued":
+            answer = queued(self.campaign, query.get("name", ""), number("number"))
         elif parsed.path == "/api/settings":
             answer = settings(self.campaign)
         else:
@@ -446,12 +529,14 @@ class Viewer:
         if not isinstance(asked, dict):
             raise Refused(400, "a change is a JSON object")
         if path == "/api/settings":
-            changes = asked.get("changes")
-            if not isinstance(asked.get("scope"), str) or not isinstance(changes, dict) or not all(isinstance(value, str) for value in changes.values()):
+            changes, seen = asked.get("changes"), asked.get("seen")
+            texts = lambda values: isinstance(values, dict) and all(isinstance(value, str) for value in values.values())  # noqa: E731
+            if not isinstance(asked.get("scope"), str) or not texts(changes) or not (seen is None or texts(seen)):
                 raise Refused(400, "a change to the settings names where to save it and gives each setting as text")
-            message = configure(self.campaign, asked["scope"], changes)
+            message = configure(self.campaign, asked["scope"], changes, seen)
         else:
-            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text")):
-                raise Refused(400, "a change names an action and an agent, and may carry text")
-            message = act(self.campaign, asked.get("action", ""), asked.get("agent", ""), asked.get("text", ""))
+            turn_seen = asked.get("turn")
+            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text")) or not (turn_seen is None or (type(turn_seen) is int and turn_seen > 0)):
+                raise Refused(400, "a change names an action and an agent, and may carry text and the number of the turn it is about")
+            message = act(self.campaign, asked.get("action", ""), asked.get("agent", ""), asked.get("text", ""), turn_seen)
         return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}

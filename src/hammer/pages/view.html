@@ -6,66 +6,75 @@
 <title>hammer view</title>
 <style nonce="__NONCE__">
   :root {
-    --ink: #1a2030; --soft: #505a6c; --line: #c9cfdb; --bg: #f2f4f8; --card: #ffffff; --bar: #1a2030; --bar-ink: #ffffff;
+    --ink: #1a2030; --soft: #505a6c; --line: #c9cfdb; --edge: #6b7588; --bg: #f2f4f8; --card: #ffffff; --bar: #1a2030; --bar-ink: #ffffff; --bar-focus: #ffd27a;
     --accent: #1b55b0; --accent-ink: #ffffff; --focus: #b3470a;
     --ok: #0a5a27; --ok-bg: #e1f4e6; --wait: #173f8a; --wait-bg: #e3edfc; --bad: #931818; --bad-bg: #fde6e6; --rest: #414a5c; --rest-bg: #e9ecf2;
-    --alert-bg: #fff4d6; --alert-line: #d9b95c; --log-bg: #10131a; --log-ink: #e3e6ec; --log-soft: #99a2b3; --log-tool: #93c7ff; --log-ok: #86d894; --log-bad: #ff9c9c; --log-note: #e7c876;
+    --alert-bg: #fff4d6; --alert-line: #8a6d1a; --log-bg: #10131a; --log-ink: #e3e6ec; --log-soft: #99a2b3; --log-tool: #93c7ff; --log-ok: #86d894; --log-bad: #ff9c9c; --log-note: #e7c876;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --ink: #e8ebf1; --soft: #aab2c2; --line: #3a4252; --bg: #151922; --card: #1f2531; --bar: #0d1017; --bar-ink: #ffffff;
+      --ink: #e8ebf1; --soft: #aab2c2; --line: #3a4252; --edge: #8791a5; --bg: #151922; --card: #1f2531; --bar: #0d1017; --bar-ink: #ffffff;
       --accent: #8ab8ff; --accent-ink: #0d1017; --focus: #ffb347;
       --ok: #8fe0a0; --ok-bg: #173522; --wait: #a9c8ff; --wait-bg: #1a2c4d; --bad: #ffabab; --bad-bg: #4a1c1c; --rest: #c9d0dd; --rest-bg: #2b3342;
-      --alert-bg: #3b3116; --alert-line: #8a7230;
+      --alert-bg: #3b3116; --alert-line: #c9a94a;
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html { font-size: 100%; }
+  html.large { font-size: 125%; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.45 "Segoe UI", system-ui, Arial, sans-serif; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  header :focus-visible { outline-color: var(--bar-focus); }
   header { background: var(--bar); color: var(--bar-ink); padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; align-items: baseline; }
   header h1 { font-size: 1.15rem; margin: 0; font-weight: 600; }
   header .meta { color: #c7cedb; font-size: .9rem; overflow-wrap: anywhere; }
   header .engine { margin-left: auto; font-size: .9rem; }
   header .engine.on { color: #9fe6ab; } header .engine.off { color: #ffd27a; }
-  #attention { background: var(--alert-bg); border-bottom: 1px solid var(--alert-line); padding: .5rem 1rem; display: flex; flex-direction: column; gap: .45rem; }
+  #attention { background: var(--alert-bg); border-bottom: 2px solid var(--alert-line); padding: .5rem 1rem; display: flex; flex-direction: column; gap: .45rem; }
   #attention:empty { display: none; }
   #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   #attention .text { flex: 1 1 22rem; overflow-wrap: anywhere; }
-  #problem { background: var(--bad-bg); color: var(--bad); padding: .5rem 1rem; font-weight: 600; }
+  #problem { background: var(--bad-bg); color: var(--bad); padding: .5rem 1rem; font-weight: 600; overflow-wrap: anywhere; }
   #problem:empty { display: none; }
   main { display: grid; grid-template-columns: minmax(13rem, 17rem) minmax(20rem, 1fr) minmax(22rem, 1.1fr); gap: 0; height: calc(100vh - var(--top, 6rem)); min-height: 28rem; }
-  @media (max-width: 70rem) { main { grid-template-columns: 1fr; height: auto; } section { max-height: 34rem; } }
-  section { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  @media (max-width: 70rem) { main { grid-template-columns: 1fr; height: auto; } section { max-height: 40rem; } }
+  section { border-right: 1px solid var(--edge); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   section:last-child { border-right: 0; }
-  h2 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--soft); margin: 0; padding: .75rem 1rem .45rem; font-weight: 700; }
+  h2 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--soft); margin: 0; padding: .75rem 1rem .45rem; font-weight: 700; overflow-wrap: anywhere; }
   .scroll { overflow: auto; flex: 1; min-height: 0; padding: 0 .75rem .75rem; }
-  .hint { color: var(--soft); font-size: .88rem; padding: .5rem 1rem .75rem; margin: 0; }
-  button { font: 600 .9rem "Segoe UI", system-ui, Arial, sans-serif; border-radius: .4rem; padding: .4rem .75rem; border: 1px solid var(--soft); background: var(--card); color: var(--ink); cursor: pointer; }
+  .hint { color: var(--soft); font-size: .88rem; padding: .5rem 1rem .75rem; margin: 0; overflow-wrap: anywhere; }
+  button { font: 600 .9rem "Segoe UI", system-ui, Arial, sans-serif; border-radius: .4rem; padding: .4rem .75rem; border: 1px solid var(--edge); background: var(--card); color: var(--ink); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   button.danger { color: var(--bad); border-color: var(--bad); }
   button:disabled { color: var(--soft); border-color: var(--line); background: var(--bg); cursor: not-allowed; }
   button.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; font-weight: 400; }
-  .agent { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: .45rem; padding: .55rem .7rem; margin-bottom: .4rem; font-weight: 400; }
-  .agent[aria-pressed="true"] { border: 2px solid var(--accent); padding: calc(.55rem - 1px) calc(.7rem - 1px); }
+  .agent { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--edge); border-radius: .45rem; padding: .55rem .7rem; margin-bottom: .4rem; font-weight: 400; }
+  .agent[aria-pressed="true"] { border: 3px solid var(--accent); padding: calc(.55rem - 2px) calc(.7rem - 2px); }
   .agent .first { display: flex; justify-content: space-between; gap: .5rem; align-items: center; font-weight: 600; font-size: 1rem; overflow-wrap: anywhere; }
-  .agent .second { display: block; color: var(--soft); font-size: .85rem; margin-top: .2rem; }
+  .agent .second, .agent .third { display: block; color: var(--soft); font-size: .85rem; margin-top: .2rem; overflow-wrap: anywhere; }
+  .agent .third { color: var(--bad); font-weight: 600; }
+  .agent .third:empty { display: none; }
   .pill { font-size: .8rem; font-weight: 700; border-radius: 1rem; padding: .05rem .6rem; border: 1px solid currentColor; white-space: nowrap; }
-  .running, .completed { color: var(--ok); background: var(--ok-bg); }
-  .queued { color: var(--wait); background: var(--wait-bg); }
-  .blocked, .failed, .timed-out, .interrupted, .refused { color: var(--bad); background: var(--bad-bg); }
-  .idle { color: var(--rest); background: var(--rest-bg); }
-  details.turn { background: var(--card); border: 1px solid var(--line); border-radius: .45rem; margin-bottom: .55rem; }
-  details.turn[open] { border-color: var(--soft); }
-  details.turn summary { cursor: pointer; padding: .5rem .7rem; display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; font-weight: 600; }
+  .pill.running, .pill.completed { color: var(--ok); background: var(--ok-bg); }
+  .pill.queued { color: var(--wait); background: var(--wait-bg); }
+  .pill.blocked, .pill.failed, .pill.timed-out, .pill.interrupted, .pill.refused, .pill.unrecorded, .pill.unreadable { color: var(--bad); background: var(--bad-bg); }
+  .pill.idle { color: var(--rest); background: var(--rest-bg); }
+  details.turn { background: var(--card); border: 1px solid var(--edge); border-radius: .45rem; margin-bottom: .55rem; }
+  details.turn summary { cursor: pointer; padding: .5rem .7rem; display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; font-weight: 600; list-style: none; }
+  details.turn summary::-webkit-details-marker { display: none; }
+  details.turn summary::before { content: "\25B8"; width: 1rem; color: var(--soft); }
+  details.turn[open] > summary::before { content: "\25BE"; }
   details.turn summary .when { margin-left: auto; font-weight: 400; color: var(--soft); font-size: .85rem; }
   .body { padding: .2rem .7rem .7rem; border-top: 1px solid var(--line); }
-  .label { color: var(--soft); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; margin: .6rem 0 .15rem; }
+  .label { color: var(--soft); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; margin: .6rem 0 .15rem; }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
   .facts { color: var(--soft); font-size: .85rem; margin: .5rem 0 0; overflow-wrap: anywhere; }
   .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   .outhead { display: flex; flex-wrap: wrap; gap: .3rem 1rem; align-items: center; padding-right: 1rem; }
   .outhead label { font-size: .88rem; color: var(--soft); }
+  .strip { margin: 0 .75rem .4rem; padding: .35rem .6rem; border: 1px solid var(--alert-line); background: var(--alert-bg); border-radius: .4rem; display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; font-size: .9rem; }
+  #below { margin: .4rem .75rem 0; }
   #log { background: var(--log-bg); color: var(--log-ink); border-radius: .45rem; margin: 0 .75rem; padding: .6rem .75rem; font: .88rem/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; overflow: auto; flex: 1; min-height: 9rem; }
   #log .line { display: grid; grid-template-columns: 5.2rem 3.6rem 1fr; gap: .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   #log .line.untimed { grid-template-columns: 3.6rem 1fr; }
@@ -74,38 +83,55 @@
   #log .error .kind, #log .failed .kind { color: var(--log-bad); } #log .note .kind, #log .other .kind { color: var(--log-note); }
   #log .other, #log .note { color: var(--log-soft); }
   #log.plain .other { display: none; }
+  /* What hammer itself says about the output is always shown, whatever is filtered. */
+  #log .line.info { display: block; color: var(--log-note); }
+  @media (max-width: 40rem) {
+    #log .line, #log .line.untimed { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
+    #log .words { flex: 1 0 100%; }
+  }
   #steer { padding: 0 .75rem .75rem; display: flex; flex-direction: column; gap: .5rem; }
-  #steer label { font-size: .88rem; color: var(--soft); }
-  textarea { width: 100%; min-height: 4.6rem; border: 1px solid var(--soft); border-radius: .4rem; padding: .5rem .6rem; font: 1rem/1.4 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); resize: vertical; }
+  #steer label { font-size: .88rem; color: var(--soft); overflow-wrap: anywhere; }
+  #steer .hint { padding: 0; }
+  textarea { width: 100%; min-height: 4.6rem; border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .6rem; font: 1rem/1.4 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); resize: vertical; }
   #said { min-height: 1.4rem; font-size: .9rem; margin: 0; overflow-wrap: anywhere; }
   #said.bad { color: var(--bad); font-weight: 600; }
-  code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .9em; background: var(--rest-bg); padding: 0 .3em; border-radius: .2em; }
+  code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .9em; background: var(--rest-bg); padding: 0 .3em; border-radius: .2em; overflow-wrap: anywhere; }
   .gone { padding: 2rem 1rem; max-width: 40rem; }
   header button { background: transparent; color: var(--bar-ink); border-color: #c7cedb; }
-  dialog { width: min(64rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--soft); border-radius: .6rem; background: var(--bg); color: var(--ink); }
+  header button[aria-pressed="true"] { background: var(--bar-ink); color: var(--bar); }
+  /* The whole dialog scrolls, so a short window or a large zoom never leaves the fields without room. */
+  dialog { width: min(64rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; overflow: auto; border: 2px solid var(--edge); border-radius: .6rem; background: var(--bg); color: var(--ink); }
   dialog::backdrop { background: rgba(8, 10, 16, .6); }
-  .sheet { display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
-  .sheet > .top, .sheet > .foot { padding: .8rem 1rem; background: var(--card); }
+  .sheet > .top, .sheet > .foot { padding: .7rem 1rem; background: var(--card); }
   .sheet > .top { border-bottom: 1px solid var(--line); }
-  .sheet > .foot { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
-  .sheet > .middle { overflow: auto; padding: .25rem 1rem 1rem; }
-  .sheet h2 { font-size: 1.15rem; text-transform: none; letter-spacing: 0; color: var(--ink); padding: 0; margin: 0 0 .3rem; }
+  .sheet > .foot { border-top: 1px solid var(--edge); display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+  @media (min-height: 36rem) and (min-width: 40rem) { .sheet > .foot { position: sticky; bottom: 0; } }
+  .sheet > .middle { padding: .25rem 1rem 1rem; }
+  .sheet h2 { font-size: 1.15rem; text-transform: none; letter-spacing: 0; color: var(--ink); padding: 0; margin: 0; }
   .sheet h3 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--soft); margin: 1.1rem 0 .4rem; }
   .sheet p { margin: .2rem 0; }
   .sheet .soft { color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
-  fieldset { border: 1px solid var(--line); border-radius: .45rem; background: var(--card); margin: 0 0 .55rem; padding: .5rem .75rem .65rem; min-width: 0; }
-  fieldset.changed { border-color: var(--accent); border-width: 2px; padding: calc(.5rem - 1px) calc(.75rem - 1px) calc(.65rem - 1px); }
+  fieldset { border: 1px solid var(--edge); border-radius: .45rem; background: var(--card); margin: 0 0 .55rem; padding: .5rem .75rem .65rem; min-width: 0; }
+  fieldset.changed { border-color: var(--accent); border-width: 3px; padding: calc(.5rem - 2px) calc(.75rem - 2px) calc(.65rem - 2px); }
   legend { font-weight: 600; padding: 0 .35rem; }
-  .fields { display: flex; flex-wrap: wrap; gap: .5rem .9rem; }
+  .fields { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: flex-start; }
   .field { display: flex; flex-direction: column; gap: .15rem; flex: 1 1 13rem; min-width: 0; font-size: .88rem; color: var(--soft); }
-  .field.short { flex: 0 1 16rem; }
-  .field input, .field select { font: 1rem/1.3 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--soft); border-radius: .4rem; padding: .35rem .5rem; width: 100%; min-height: 2.2rem; }
-  .field input::placeholder { color: var(--soft); opacity: 1; font-style: italic; }
+  .field.short { flex: 0 1 17rem; }
+  .field input, .field select { font: 1rem/1.3 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--edge); border-radius: .4rem; padding: .35rem .5rem; width: 100%; min-height: 2.2rem; }
+  .field .falls { min-height: 1.2rem; overflow-wrap: anywhere; }
   .use { margin: .45rem 0 0; font-size: .92rem; overflow-wrap: anywhere; }
   .use.bad { color: var(--bad); font-weight: 600; }
+  .use.after { border-left: 3px solid var(--accent); padding-left: .5rem; }
+  .use.after:empty { display: none; }
   .choice { display: flex; gap: .5rem; align-items: baseline; margin: .25rem 0; overflow-wrap: anywhere; }
   #settings-said { flex: 1 1 16rem; margin: 0; min-height: 1.4rem; overflow-wrap: anywhere; }
   #settings-said.bad { color: var(--bad); font-weight: 600; }
+  @media (forced-colors: active) {
+    .agent[aria-pressed="true"], fieldset.changed { border-color: Highlight; }
+    button.primary { border: 2px solid ButtonText; }
+    button:disabled { color: GrayText; border-color: GrayText; }
+    #log { border: 1px solid CanvasText; }
+  }
 </style>
 </head>
 <body>
@@ -114,6 +140,8 @@
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
   <span class="engine" id="engine" role="status"></span>
+  <span class="meta" id="updated"></span>
+  <button id="larger" aria-pressed="false">Larger text</button>
   <button id="open-settings" aria-haspopup="dialog">Roles and models</button>
 </header>
 <div id="problem" role="alert"></div>
@@ -125,32 +153,42 @@
     <p class="hint">Select an agent to read its turns. This page asks hammer on this machine for changes and loads nothing from the network.</p>
   </section>
   <section aria-labelledby="turns-title">
-    <h2 id="turns-title">Turns</h2>
-    <div class="scroll" id="turns" tabindex="0"></div>
+    <div class="outhead">
+      <h2 id="turns-title">Turns</h2>
+      <button class="link" id="open-all">Open all</button>
+      <button class="link" id="close-all">Close all</button>
+    </div>
+    <div class="scroll" id="turns" tabindex="0" role="group" aria-labelledby="turns-title"></div>
   </section>
   <section aria-labelledby="output-title">
     <div class="outhead">
       <h2 id="output-title">Output</h2>
-      <label><input type="checkbox" id="follow" checked> Follow the newest line</label>
+      <label><input type="checkbox" id="follow" checked> Scroll to each new line</label>
       <label><input type="checkbox" id="every"> Show every record</label>
+      <label><input type="checkbox" id="announce"> Have a screen reader announce new lines</label>
     </div>
-    <div id="log" class="plain" role="log" aria-labelledby="output-title" tabindex="0"></div>
+    <div class="strip" id="older" hidden>
+      <span id="older-text"></span>
+      <button id="newest">Return to the newest turn</button>
+    </div>
+    <div id="log" class="plain" role="log" aria-live="off" aria-labelledby="output-title" tabindex="0"></div>
+    <div id="below" hidden><button id="go-below"></button></div>
     <h2 id="steer-title">Steer</h2>
     <div id="steer" role="group" aria-labelledby="steer-title">
-      <label for="words">Text for the agent's next turn, or a decision and its reason for the ledger</label>
+      <label for="words" id="words-label">Select an agent to write to it</label>
       <textarea id="words"></textarea>
       <div class="row">
         <button class="primary" id="send" data-action="send">Send as input for the next turn</button>
         <button id="note" data-action="note">Add as a note to the ledger</button>
       </div>
       <div class="row">
-        <button class="danger" id="stop" data-action="stop">Stop this turn</button>
+        <button class="danger" id="stop" data-action="stop">Stop the running turn</button>
         <button id="renew" data-action="renew">Renew session at the next turn</button>
         <button id="retry" data-action="retry">Retry</button>
         <button id="retry-fresh" data-action="retry-fresh">Retry in a fresh session</button>
-        <button id="release" data-action="release">Release</button>
+        <button id="release" data-action="release">Release without retrying</button>
       </div>
-      <p id="said" role="status" aria-live="polite"></p>
+      <p id="said" role="status" tabindex="-1"></p>
       <p class="hint" id="same"></p>
     </div>
   </section>
@@ -159,9 +197,17 @@
   <div class="sheet">
     <div class="top">
       <h2 id="settings-title">Roles and models</h2>
-      <p>Each agent has a role, and hammer asks the agent's tool for the model set for that role. A field left empty falls back on what its grey text names. hammer never picks a tool or a model itself: a role with neither cannot run.</p>
     </div>
-    <div class="middle" id="settings-body"></div>
+    <div class="middle">
+      <p class="soft">Each agent has a role, and hammer asks the agent's tool for the model set for that role. An empty field falls back on what the line under it names. hammer never picks a tool or a model itself: a role with neither cannot run.</p>
+      <h3 id="places-title">Where changes are saved</h3>
+      <div role="radiogroup" aria-labelledby="places-title">
+        <label class="choice"><input type="radio" name="scope" value="home" checked><span>For every campaign on this machine <span class="soft" id="place-home"></span></span></label>
+        <label class="choice"><input type="radio" name="scope" value="campaign"><span><span id="place-campaign-words">Only for this campaign, over what is set for every campaign</span> <span class="soft" id="place-campaign"></span></span></label>
+      </div>
+      <p class="soft" id="scope-note"></p>
+      <div id="settings-form"></div>
+    </div>
     <div class="foot">
       <button class="primary" id="settings-save" disabled>Save changes</button>
       <button id="settings-discard" disabled>Discard changes</button>
@@ -175,6 +221,8 @@
 "use strict";
 (function () {
   const POLL_MILLISECONDS = 1500;
+  // The most lines of one turn's output kept on the page. The rest stay in the turn's output file.
+  const MAX_LINES = 3000;
   const $ = (id) => document.getElementById(id);
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -182,6 +230,7 @@
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
   };
+  const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
   // The token arrives in the address's fragment, which is never sent to a
   // server. It is kept for this tab and taken out of the address bar.
@@ -195,12 +244,16 @@
     return;
   }
 
-  let campaign = null;      // the latest /api/state
-  let selected = null;      // the agent whose turns are shown
-  let listed = "";          // what the turn list was drawn from, to redraw only on change
-  let turns = [];           // the selected agent's turns
-  const opened = new Map(); // agent/turn -> whether its details are open
-  const shown = { agent: null, turn: null, offset: 0, pinned: false, busy: false };
+  let campaign = null;       // the latest /api/state
+  let selected = null;       // the agent whose turns are shown
+  let listed = "";           // what the turn list was drawn from, to ask again only on change
+  let turns = [];            // the selected agent's turns
+  const opened = new Map();  // agent/turn -> whether its details are open
+  const drawn = new Map();   // key -> { node, signature } for each item in the turn list
+  const drafts = new Map();  // agent -> text typed for it and not sent
+  const pending = new Set(); // agents with a change on its way to hammer
+  const problems = { state: "", turns: "", output: "" };
+  const shown = { agent: null, turn: null, offset: 0, pinned: false, busy: false, lines: 0, plain: 0, dropped: 0, unseen: 0, explained: false };
 
   async function ask(path, change) {
     const options = { headers: { "X-Hammer-Token": token }, cache: "no-store" };
@@ -228,52 +281,95 @@
   };
   const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
   const agentNamed = (name) => campaign && campaign.agents.find((agent) => agent.name === name);
+  const cardOf = (name) => Array.from(document.querySelectorAll("#agents button.agent")).find((button) => button.dataset.name === name);
+  const newestTurn = () => (turns.length ? turns[turns.length - 1] : null);
+
+  function measure() {
+    document.documentElement.style.setProperty("--top", ($("top").offsetHeight + $("attention").offsetHeight + $("problem").offsetHeight) + "px");
+  }
+
+  // Each kind of request keeps its own problem, and each is cleared only by
+  // its own success, so a lasting problem is shown once and stays put.
+  function problem(source, error) {
+    problems[source] = error ? error.message : "";
+    const messages = [];
+    Object.keys(problems).forEach((key) => { if (problems[key] && !messages.includes(problems[key])) messages.push(problems[key]); });
+    const text = messages.map((message) => "hammer view: " + message).join(" · ");
+    if ($("problem").textContent !== text) { $("problem").textContent = text; measure(); }
+  }
+
+  function say(text, bad) {
+    $("said").className = bad ? "bad" : "";
+    $("said").textContent = text || "";
+  }
 
   function drawHeader() {
     document.title = "hammer · " + campaign.campaign;
-    $("title").textContent = "hammer · " + campaign.campaign;
-    $("workspace").textContent = "workspace " + campaign.workspace;
+    setText($("title"), "hammer · " + campaign.campaign);
+    setText($("workspace"), "workspace " + campaign.workspace);
     const tally = {};
     campaign.agents.forEach((agent) => { tally[agent.status] = (tally[agent.status] || 0) + 1; });
-    $("counts").textContent = [plural(campaign.agents.length, "agent")].concat(Object.keys(tally).sort().map((status) => tally[status] + " " + status)).join(" · ");
+    setText($("counts"), [plural(campaign.agents.length, "agent")].concat(Object.keys(tally).sort().map((status) => tally[status] + " " + status)).join(" · "));
     const engine = campaign.engine;
-    const on = engine && engine.running;
+    const on = !!(engine && engine.running);
     $("engine").className = "engine " + (on ? "on" : "off");
-    $("engine").textContent = (on ? "Engine running, process " + engine.pid : "No engine is running: queued input waits until you start one with hammer run " + campaign.campaign + " --watch") + " · updated " + clock(campaign.time);
-    document.documentElement.style.setProperty("--top", ($("top").offsetHeight + $("attention").offsetHeight + $("problem").offsetHeight) + "px");
+    // Only a change of state is written here, so it is announced once. The clock is kept apart.
+    setText($("engine"), on ? "Engine running, process " + engine.pid : "No engine is running: queued input waits until you start one with hammer run " + campaign.campaign + " --watch");
+    $("updated").textContent = "updated " + clock(campaign.time);
+    measure();
   }
 
   function drawAttention() {
     const region = $("attention");
-    const wanted = JSON.stringify(campaign.agents.filter((agent) => agent.blocked).map((agent) => [agent.name, agent.blocked]));
+    const blocked = campaign.agents.filter((agent) => agent.blocked);
+    const wanted = JSON.stringify(blocked.map((agent) => [agent.name, agent.blocked]));
     if (region.dataset.drawn === wanted) return;
     region.dataset.drawn = wanted;
+    const active = document.activeElement;
+    const held = active && region.contains(active) ? [active.dataset.agent, active.dataset.action] : null;
     region.replaceChildren();
-    campaign.agents.filter((agent) => agent.blocked).forEach((agent) => {
+    blocked.forEach((agent) => {
       const item = make("div", "item");
       const text = make("span", "text");
       text.append(make("strong", "", "Blocked: " + agent.name), document.createTextNode(", turn " + agent.blocked.turn + " " + agent.blocked.outcome + ": " + (agent.blocked.reason || "no reason recorded")));
       item.append(text);
-      [["retry", "Retry"], ["retry-fresh", "Retry in a fresh session"], ["release", "Release"]].forEach(([action, label]) => {
+      const add = (action, label, press) => {
         const button = make("button", "", label);
-        button.setAttribute("aria-label", label + " " + agent.name);
-        button.addEventListener("click", () => act(action, agent.name));
+        button.dataset.agent = agent.name;
+        button.dataset.action = action;
+        button.setAttribute("aria-label", label + ", " + agent.name);
+        button.addEventListener("click", () => press(button));
         item.append(button);
-      });
+      };
+      add("show", "Show what happened", () => reveal(agent.name, agent.blocked.turn));
+      add("retry", "Retry turn " + agent.blocked.turn, (button) => act("retry", agent.name, button));
+      add("retry-fresh", "Retry in a fresh session", (button) => act("retry-fresh", agent.name, button));
+      add("release", "Release without retrying", (button) => act("release", agent.name, button));
       region.append(item);
     });
+    if (held) {
+      const again = Array.from(region.querySelectorAll("button")).find((button) => button.dataset.agent === held[0] && button.dataset.action === held[1]);
+      const next = again || cardOf(held[0]);
+      if (next) next.focus();
+    }
+    measure();
   }
 
   function describe(agent) {
     const parts = [];
-    if (agent.status === "running" && agent.running) parts.push("turn " + agent.running.turn + " for " + span(agent.running.started, campaign.time));
-    else if (agent.blocked) parts.push("turn " + agent.blocked.turn + " " + agent.blocked.outcome);
+    const limits = campaign.limits;
+    if (agent.status === "running" && agent.running) {
+      const allowed = limits.turn_time_limit_seconds ? " of " + Math.round(limits.turn_time_limit_seconds / 60) + " min allowed" : "";
+      parts.push("turn " + agent.running.turn + " running " + span(agent.running.started, campaign.time) + allowed);
+      parts.push(agent.last_output ? "last output " + span(agent.last_output, campaign.time) + " ago" : "no output yet");
+    } else if (agent.blocked) parts.push("turn " + agent.blocked.turn + " " + agent.blocked.outcome);
     else parts.push(plural(agent.turns, "turn"));
     if (agent.queued) parts.push(plural(agent.queued, "input") + " queued");
     if (agent.stop_requested) parts.push("stop requested");
-    parts.push(agent.assigned + ": " + (agent.provider ? agent.provider + ", " + agent.model : "cannot be used"));
-    if (agent.has_session) parts.push("session " + agent.sessions + ": " + agent.session_turns + " of " + campaign.limits.renew_after_turns + " turns before renewal");
-    if (agent.renewal_due) parts.push("fresh session next turn");
+    if (agent.name !== selected && drafts.get(agent.name)) parts.push("text typed here and not sent");
+    parts.push(agent.assigned + (agent.provider ? ": " + agent.provider + ", " + agent.model : ""));
+    if (agent.has_session) parts.push("session " + agent.sessions + ": " + agent.session_turns + " of " + limits.renew_after_turns + " turns and " + agent.session_compactions + " of " + limits.renew_after_compactions + " compactions before renewal");
+    if (agent.renewal_due) parts.push("fresh session next turn, because " + agent.renewal_due);
     return parts.join(" · ");
   }
 
@@ -282,6 +378,8 @@
     if (!campaign.agents.length) { list.replaceChildren(make("p", "hint", "This campaign has no agents. Add one with hammer agent add " + campaign.campaign + " NAME --role coordinator.")); return; }
     const known = new Map(Array.from(list.querySelectorAll("button.agent")).map((button) => [button.dataset.name, button]));
     if (known.size !== campaign.agents.length || campaign.agents.some((agent) => !known.has(agent.name))) {
+      const active = document.activeElement;
+      const held = active && list.contains(active) ? active.dataset.name : null;
       list.replaceChildren();
       known.clear();
       campaign.agents.forEach((agent) => {
@@ -289,96 +387,172 @@
         button.dataset.name = agent.name;
         const first = make("span", "first");
         first.append(make("span", "name", agent.name), make("span", "pill"));
-        button.append(first, make("span", "second"));
+        button.append(first, make("span", "second"), make("span", "third"));
         button.addEventListener("click", () => select(agent.name, true));
         list.append(button);
         known.set(agent.name, button);
       });
+      if (held && known.has(held)) known.get(held).focus();
     }
     campaign.agents.forEach((agent) => {
       const button = known.get(agent.name);
       const pill = button.querySelector(".pill");
       pill.className = "pill " + agent.status;
-      pill.textContent = agent.status;
-      button.querySelector(".second").textContent = describe(agent);
+      setText(pill, agent.status);
+      setText(button.querySelector(".second"), describe(agent));
+      setText(button.querySelector(".third"), agent.problem ? "Cannot run: " + agent.problem : "");
       button.setAttribute("aria-pressed", String(agent.name === selected));
     });
   }
 
+  // What is typed for one agent stays with that agent.
+  function choose(name) {
+    if (selected === name) return false;
+    if (selected !== null) {
+      if ($("words").value) drafts.set(selected, $("words").value); else drafts.delete(selected);
+    }
+    selected = name;
+    listed = "";
+    shown.pinned = false;
+    shown.agent = null;
+    $("words").value = (name !== null && drafts.get(name)) || "";
+    return true;
+  }
+
   function select(name, byHand) {
-    if (selected !== name) { selected = name; listed = ""; shown.pinned = false; shown.agent = null; }
-    if (byHand) $("said").textContent = "";
+    if (choose(name) && byHand) say("");
     drawAgents();
     drawSteer();
-    refreshTurns();
+    return refreshTurns();
   }
 
   function drawSteer() {
     const agent = agentNamed(selected);
-    $("steer-title").textContent = agent ? "Steer " + agent.name : "Steer";
+    const busy = !!agent && pending.has(agent.name);
+    const running = agent && agent.status === "running" && agent.running ? agent.running.turn : null;
+    const blocked = agent && agent.blocked ? agent.blocked.turn : null;
+    setText($("steer-title"), agent ? "Steer " + agent.name : "Steer");
+    setText($("words-label"), agent ? "Text for " + agent.name + ": input for its next turn, or a decision and its reason for its ledger" : "Select an agent to write to it");
+    $("words").disabled = !agent;
+    const labels = {
+      send: agent ? "Send to " + agent.name + " as input for its next turn" : "Send as input for the next turn",
+      note: agent ? "Add to the ledger of " + agent.name : "Add as a note to the ledger",
+      stop: running ? "Stop turn " + running + " of " + agent.name : "Stop the running turn",
+      renew: "Renew session at the next turn",
+      retry: blocked ? "Retry turn " + blocked : "Retry",
+      "retry-fresh": blocked ? "Retry turn " + blocked + " in a fresh session" : "Retry in a fresh session",
+      release: "Release without retrying",
+    };
     const allowed = {
       send: !!agent, note: !!agent,
-      stop: !!agent && agent.status === "running" && !agent.stop_requested,
+      stop: !!running && !agent.stop_requested,
       renew: !!agent && agent.has_session && !agent.renewal_due,
-      retry: !!agent && !!agent.blocked, "retry-fresh": !!agent && !!agent.blocked, release: !!agent && !!agent.blocked,
+      retry: !!blocked, "retry-fresh": !!blocked, release: !!blocked,
     };
-    Object.keys(allowed).forEach((action) => { $(action).disabled = !allowed[action]; });
-    $("same").replaceChildren();
-    if (!agent) return;
-    const waits = agent.status === "running" ? "Input sent now waits in the inbox and is delivered when turn " + agent.running.turn + " ends. " : agent.blocked ? "Input sent now waits until the agent is retried or released. " : (campaign.engine && campaign.engine.running ? "" : "Input sent now waits until an engine runs. ");
-    $("same").append(document.createTextNode(waits + "Each button does what the matching command does, for example "), make("code", "", "hammer agent send " + campaign.campaign + " " + agent.name + " \"...\""), document.createTextNode(". Stop applies to a running turn; Retry and Release apply to a blocked agent."));
+    Object.keys(allowed).forEach((action) => {
+      setText($(action), labels[action]);
+      $(action).disabled = !allowed[action] || busy;
+    });
+    const hint = $("same");
+    if (!agent) { hint.replaceChildren(); hint.dataset.drawn = ""; return; }
+    const waits = running ? "Input sent now waits in the inbox and is delivered when turn " + running + " ends. " : blocked ? "Input sent now waits until the agent is retried or released. " : (campaign.engine && campaign.engine.running ? "" : "Input sent now waits until an engine runs. ");
+    const ends = blocked
+      ? " Retry gives the agent the input of turn " + blocked + " again in a new turn. Release without retrying unblocks the agent and does not deliver that input again; input queued since stays queued and is delivered next."
+      : " Stop applies to a running turn; Retry and Release apply to a blocked agent.";
+    const wanted = [agent.name, waits, ends].join("|");
+    if (hint.dataset.drawn === wanted) return;
+    hint.dataset.drawn = wanted;
+    hint.replaceChildren(document.createTextNode(waits + "Each button does what the matching command does, for example "), make("code", "", "hammer agent send " + campaign.campaign + " " + agent.name + " \"...\""), document.createTextNode("." + ends));
   }
 
-  async function act(action, name) {
-    const said = $("said");
-    const text = action === "send" || action === "note" ? $("words").value : "";
-    try {
-      const answer = await ask("/api/action", { action: action, agent: name, text: text });
-      said.className = "";
-      said.textContent = answer.message;
-      if (action === "send" || action === "note") $("words").value = "";
-    } catch (error) {
-      said.className = "bad";
-      said.textContent = error.message;
+  // Ask hammer for a change. The turn the operator was looking at goes with
+  // a stop, a retry or a release, so hammer can refuse one that has become
+  // stale. ``origin`` is the button that was pressed.
+  async function act(action, name, origin) {
+    const agent = agentNamed(name);
+    if (!agent || pending.has(name)) return;
+    const writes = action === "send" || action === "note";
+    const text = writes ? (name === selected ? $("words").value : drafts.get(name) || "") : "";
+    const change = { action: action, agent: name, text: text };
+    if (action === "stop" && agent.running) change.turn = agent.running.turn;
+    if ((action === "retry" || action === "retry-fresh" || action === "release") && agent.blocked) change.turn = agent.blocked.turn;
+    pending.add(name);
+    drawSteer();
+    let done = false, message;
+    try { message = (await ask("/api/action", change)).message; done = true; }
+    catch (error) { message = error.message; }
+    pending.delete(name);
+    if (done && writes) {
+      // Only what was sent is cleared. Text typed while the request was on its way stays.
+      const left = (now) => (now === text ? "" : now.startsWith(text) ? now.slice(text.length).replace(/^\s+/, "") : now);
+      if (name === selected) $("words").value = left($("words").value);
+      else if (drafts.has(name)) drafts.set(name, left(drafts.get(name)));
     }
+    say(message, !done);
+    if (done && action === "note") listed = "";
     await refresh();
+    // The button that was pressed may be gone or switched off by now: put the keyboard somewhere useful.
+    const active = document.activeElement;
+    if (origin && (!active || active === document.body || active === origin)) {
+      if (origin.isConnected && !origin.disabled) origin.focus();
+      else if (origin.id) $("said").focus();
+      else (cardOf(name) || $("said")).focus();
+    }
   }
   document.querySelectorAll("#steer button[data-action]").forEach((button) => {
-    button.addEventListener("click", () => { if (selected) act(button.dataset.action, selected); });
+    button.addEventListener("click", () => { if (selected) act(button.dataset.action, selected, button); });
   });
 
-  function drawTurn(turn) {
-    const key = selected + "/" + turn.number;
+  function longText(body, label, text, truncated, whole) {
+    body.append(make("p", "label", label));
+    const shownText = make("p", "text", text || "(none)");
+    body.append(shownText);
+    if (!truncated) return;
+    const more = make("button", "link", "Show all of it");
+    more.addEventListener("click", async () => {
+      try { shownText.textContent = (await whole()) || "(none)"; more.remove(); shownText.tabIndex = -1; shownText.focus(); }
+      catch (error) { more.textContent = error.message + " Try again."; }
+    });
+    body.append(more);
+  }
+
+  function turnNode(turn) {
+    const agent = selected;
+    const key = agent + "/" + turn.number;
     const details = make("details", "turn");
-    details.dataset.turn = turn.number;
-    details.open = opened.has(key) ? opened.get(key) : turn.number === turns[turns.length - 1].number;
+    const newest = newestTurn();
+    details.open = opened.has(key) ? opened.get(key) : turn.number === newest.number;
     details.addEventListener("toggle", () => opened.set(key, details.open));
     const summary = make("summary");
     const when = turn.outcome === "running" ? "started " + clock(turn.started) : [clock(turn.started), turn.finished && turn.started ? span(turn.started, turn.finished) : ""].filter(Boolean).join(" · ");
     summary.append(make("span", "", "Turn " + turn.number), make("span", "pill " + turn.outcome, turn.outcome), make("span", "when", when));
     const body = make("div", "body");
-    const part = (label, text, total, field) => {
-      body.append(make("p", "label", label));
-      const shownText = make("p", "text", text || "(none)");
-      body.append(shownText);
-      if (total > (text || "").length) {
-        const more = make("button", "link", "Show all " + total + " characters");
-        more.addEventListener("click", async () => {
-          try { shownText.textContent = (await ask("/api/turn?name=" + encodeURIComponent(selected) + "&turn=" + turn.number))[field] || "(none)"; more.remove(); }
-          catch (error) { more.textContent = error.message; }
-        });
-        body.append(more);
-      }
-    };
-    part("Input", turn.input, turn.input_characters, "input");
-    if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running. Its output is in the pane on the right."));
-    else part("Reply", turn.reply, turn.reply_characters, "reply");
-    if (turn.reason) { body.append(make("p", "label", "Why the agent is blocked"), make("p", "text", turn.reason)); }
-    const facts = [turn.provider ? turn.provider + ", model " + (turn.model || "not reported") : "", turn.session ? "session " + turn.session + (turn.renewed_because ? " (fresh: " + turn.renewed_because + ")" : turn.resumed ? " (continued)" : " (new)") : "", "records in " + turn.directory].filter(Boolean).join(" · ");
-    body.append(make("p", "facts", facts));
+    const whole = (field) => async () => (await ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number))[field];
+    longText(body, "Input", turn.input, turn.input_truncated, whole("input"));
+    if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running. Its output is in the Output pane."));
+    else longText(body, "Reply", turn.reply, turn.reply_truncated, whole("reply"));
+    if (turn.reason) {
+      const label = turn.outcome === "unrecorded" || turn.outcome === "unreadable" ? "What is wrong with this turn's record" : turn.outcome === "completed" ? "Note" : "Why the turn ended this way";
+      body.append(make("p", "label", label), make("p", "text", turn.reason));
+    }
+    // What hammer asked for and what the tool said it used are told apart.
+    // A running turn has reported nothing yet, which is not the same as reporting nothing.
+    const facts = [], running = turn.outcome === "running";
+    if (turn.provider) facts.push("tool " + turn.provider);
+    if (turn.model_requested || turn.model_reported) {
+      if (!turn.model_reported) facts.push("asked for model " + turn.model_requested + (running ? "" : "; the tool did not report which model it used"));
+      else if (!turn.model_requested) facts.push("the tool reported model " + turn.model_reported);
+      else if (turn.model_reported === turn.model_requested) facts.push("model " + turn.model_requested + ", asked for and reported by the tool");
+      else facts.push("asked for model " + turn.model_requested + "; the tool reported " + turn.model_reported);
+    }
+    if (turn.session_reported) facts.push("session " + turn.session_reported + (turn.renewed_because ? " (fresh, because " + turn.renewed_because + ")" : turn.resumed ? " (continued)" : " (new)"));
+    else if (turn.session_requested) facts.push("asked to " + (turn.resumed ? "continue" : "start") + " session " + turn.session_requested + (running ? "" : "; the tool reported no session"));
+    else if (!running) facts.push("the tool reported no session");
+    facts.push("records in " + turn.directory);
+    body.append(make("p", "facts", facts.join(" · ")));
     if (turn.has_output) {
       const look = make("button", "", "Show this turn's output");
-      look.addEventListener("click", () => { shown.pinned = turn.number !== turns[turns.length - 1].number; showOutput(selected, turn.number); $("log").focus(); });
+      look.addEventListener("click", () => { shown.pinned = turn.number !== newestTurn().number; showOutput(agent, turn.number); $("log").focus(); });
       const row = make("div", "row");
       row.append(look);
       body.append(row);
@@ -387,52 +561,142 @@
     return details;
   }
 
+  function queuedNode(item) {
+    const agent = selected;
+    const waiting = make("details", "turn");
+    const summary = make("summary");
+    summary.append(make("span", "", "Input " + String(item.number).padStart(3, "0")), make("span", "pill queued", "queued"));
+    const body = make("div", "body");
+    longText(body, "Waits for the agent's next turn", item.text, item.truncated, async () => (await ask("/api/queued?name=" + encodeURIComponent(agent) + "&number=" + item.number)).text);
+    waiting.append(summary, body);
+    return waiting;
+  }
+
+  function ledgerNode(text) {
+    const ledger = make("details", "turn");
+    const key = selected + "/ledger";
+    ledger.open = opened.get(key) === true;
+    ledger.addEventListener("toggle", () => opened.set(key, ledger.open));
+    ledger.append(make("summary", "", "Ledger: decisions and reasons given to every fresh session"));
+    const body = make("div", "body");
+    body.append(make("p", "text", text));
+    ledger.append(body);
+    return ledger;
+  }
+
+  // The list is brought up to date item by item. An item that did not change
+  // keeps its node, so what is open, what has the keyboard and where the
+  // list is scrolled all stay as they were.
   async function refreshTurns() {
     const agent = agentNamed(selected);
-    if (!agent) { $("turns").replaceChildren(); $("turns-title").textContent = "Turns"; return; }
-    const wanted = [agent.name, agent.turns, agent.status, agent.queued, agent.blocked && agent.blocked.turn].join("|");
+    const box = $("turns");
+    if (!agent) { box.replaceChildren(); drawn.clear(); box.dataset.agent = ""; turns = []; setText($("turns-title"), "Turns"); return; }
+    const wanted = [agent.name, agent.turns, agent.status, agent.queued, agent.blocked && agent.blocked.turn, agent.running && agent.running.turn, agent.ledger_bytes].join("|");
     if (wanted === listed) return;
     let view;
-    try { view = await ask("/api/agent?name=" + encodeURIComponent(agent.name)); } catch (error) { problem(error); return; }
+    try { view = await ask("/api/agent?name=" + encodeURIComponent(agent.name)); problem("turns", null); }
+    catch (error) { problem("turns", error); return; }
     if (agent.name !== selected) return;
     listed = wanted;
     turns = view.turns;
-    const box = $("turns");
+    if (box.dataset.agent !== agent.name) { box.replaceChildren(); drawn.clear(); box.dataset.agent = agent.name; }
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || !box.childElementCount;
-    $("turns-title").textContent = agent.name + " · " + plural(turns.length, "turn") + ", oldest first";
-    box.replaceChildren();
-    if (!turns.length) box.append(make("p", "hint", "No turn has run yet."));
-    turns.forEach((turn) => box.append(drawTurn(turn)));
-    view.queued.forEach((item) => {
-      const waiting = make("details", "turn");
-      const summary = make("summary");
-      summary.append(make("span", "", "Input " + String(item.number).padStart(3, "0")), make("span", "pill queued", "queued"));
-      const body = make("div", "body");
-      body.append(make("p", "text", item.text));
-      waiting.append(summary, body);
-      box.append(waiting);
+    setText($("turns-title"), agent.name + " · " + plural(turns.length, "turn") + ", oldest first");
+    const items = [];
+    if (!turns.length) items.push({ key: "none", signature: "none", build: () => make("p", "hint", "No turn has run yet.") });
+    turns.forEach((turn) => items.push({ key: "turn/" + turn.number, signature: JSON.stringify(turn), build: () => turnNode(turn) }));
+    view.queued.forEach((item) => items.push({ key: "queued/" + item.number, signature: JSON.stringify(item), build: () => queuedNode(item) }));
+    if (view.ledger) items.push({ key: "ledger", signature: view.ledger, build: () => ledgerNode(view.ledger) });
+    const keys = new Set(items.map((item) => item.key));
+    Array.from(drawn.keys()).forEach((key) => {
+      if (keys.has(key)) return;
+      const gone = drawn.get(key).node;
+      if (gone.contains(document.activeElement)) box.focus();
+      gone.remove();
+      drawn.delete(key);
     });
-    if (view.ledger) {
-      const ledger = make("details", "turn");
-      ledger.append(make("summary", "", "Ledger: decisions and reasons given to every fresh session"));
-      const body = make("div", "body");
-      body.append(make("p", "text", view.ledger));
-      ledger.append(body);
-      box.append(ledger);
-    }
-    if (atEnd) box.scrollTop = box.scrollHeight;
-    if (!shown.pinned && turns.length) {
-      const newest = turns[turns.length - 1];
-      if (shown.agent !== agent.name || shown.turn !== newest.number) showOutput(agent.name, newest.number);
-    } else if (!turns.length) showOutput(agent.name, null);
+    let added = false;
+    items.forEach((item, index) => {
+      let entry = drawn.get(item.key);
+      if (!entry || entry.signature !== item.signature) {
+        const node = item.build();
+        if (entry) {
+          const held = entry.node.contains(document.activeElement);
+          entry.node.replaceWith(node);
+          if (held) (node.querySelector("summary") || box).focus();
+        } else added = true;
+        entry = { node: node, signature: item.signature };
+        drawn.set(item.key, entry);
+      }
+      if (box.children[index] !== entry.node) box.insertBefore(entry.node, box.children[index] || null);
+    });
+    if (atEnd && added) box.scrollTop = box.scrollHeight;
+    const newest = newestTurn();
+    if (!newest) showOutput(agent.name, null);
+    else if (!shown.pinned && (shown.agent !== agent.name || shown.turn !== newest.number)) showOutput(agent.name, newest.number);
+    drawOutputHead();
+  }
+
+  // Open the turn an agent is blocked on, with its output beside it.
+  async function reveal(name, number) {
+    await select(name, true);
+    if (selected !== name) return;
+    if (!drawn.has("turn/" + number)) { listed = ""; await refreshTurns(); }
+    const entry = drawn.get("turn/" + number);
+    if (!entry) return;
+    entry.node.open = true;
+    entry.node.scrollIntoView({ block: "nearest" });
+    entry.node.querySelector("summary").focus();
+    const newest = newestTurn();
+    shown.pinned = !!newest && newest.number !== number;
+    if (shown.agent !== name || shown.turn !== number) showOutput(name, number);
+    drawOutputHead();
+  }
+
+  function drawOutputHead() {
+    const newest = newestTurn();
+    const old = shown.agent === selected && shown.turn !== null && !!newest && shown.turn !== newest.number;
+    $("older").hidden = !old;
+    if (old) setText($("older-text"), "This is the output of turn " + shown.turn + ", not of the newest turn. Turn " + newest.number + " is " + newest.outcome + ".");
+    $("below").hidden = !shown.unseen;
+    if (shown.unseen) setText($("go-below"), plural(shown.unseen, "new line") + " below. Go to the newest line");
   }
 
   function showOutput(name, number) {
-    shown.agent = name; shown.turn = number; shown.offset = 0;
+    Object.assign(shown, { agent: name, turn: number, offset: 0, lines: 0, plain: 0, dropped: 0, unseen: 0, explained: false });
     $("log").replaceChildren();
-    $("output-title").textContent = number === null ? "Output" : "Output · " + name + " turn " + number;
-    if (number === null) $("log").append(make("div", "line other", "No turn has run yet."));
+    setText($("output-title"), number === null ? "Output" : "Output · " + name + " turn " + number);
+    drawOutputHead();
+    if (number === null) $("log").append(make("div", "line info", "No turn has run yet."));
     else refreshOutput();
+  }
+
+  function appendEvents(events) {
+    const log = $("log");
+    events.forEach((event) => {
+      const time = clock(event.time);
+      const line = make("div", "line " + event.kind + (time ? "" : " untimed"));
+      if (time) line.append(make("span", "time", time));
+      line.append(make("span", "kind", event.kind), make("span", "words", event.text));
+      log.append(line);
+      shown.lines += 1;
+      if (event.kind !== "other") shown.plain += 1;
+    });
+    const excess = shown.lines - MAX_LINES;
+    if (excess > 0) {
+      for (let count = 0; count < excess; count += 1) log.querySelector(".line:not(.info)").remove();
+      shown.lines -= excess;
+      shown.dropped += excess;
+      let cap = log.querySelector(".cap");
+      if (!cap) { cap = make("div", "line info cap"); log.prepend(cap); }
+      const turn = turns.find((candidate) => candidate.number === shown.turn);
+      cap.textContent = "The oldest " + plural(shown.dropped, "line") + " of this turn are not on this page, which keeps the newest " + MAX_LINES + ". Every record is in the turn's output file" + (turn ? ", " + turn.directory + "/output.jsonl" : "") + ".";
+    }
+    if (!events.length) return;
+    const waiting = log.querySelector(".wait");
+    if (waiting && shown.plain) waiting.remove();
+    if ($("follow").checked) log.scrollTop = log.scrollHeight;
+    else shown.unseen += $("every").checked ? events.length : events.filter((event) => event.kind !== "other").length;
   }
 
   async function refreshOutput() {
@@ -440,40 +704,45 @@
     shown.busy = true;
     const agent = shown.agent, number = shown.turn;
     try {
-      const answer = await ask("/api/output?name=" + encodeURIComponent(agent) + "&turn=" + number + "&offset=" + shown.offset);
-      if (agent !== shown.agent || number !== shown.turn) return;
-      const log = $("log");
-      answer.events.forEach((event) => {
-        const time = clock(event.time);
-        const line = make("div", "line " + event.kind + (time ? "" : " untimed"));
-        if (time) line.append(make("span", "time", time));
-        line.append(make("span", "kind", event.kind), make("span", "words", event.text));
-        log.append(line);
-      });
-      shown.offset = answer.offset;
-      const turn = turns.find((candidate) => candidate.number === number);
-      $("output-title").textContent = "Output · " + agent + " turn " + number + " (" + answer.outcome + ")";
-      if (turn && turn.outcome !== answer.outcome) listed = "";
-      if (!log.childElementCount && answer.outcome !== "running") log.append(make("div", "line other", answer.reason || "This turn printed nothing."));
-      if (answer.events.length && $("follow").checked) log.scrollTop = log.scrollHeight;
-    } catch (error) { problem(error); }
+      // A turn that has printed a great deal is read in parts until the page has caught up.
+      for (let part = 0; part < 200; part += 1) {
+        const answer = await ask("/api/output?name=" + encodeURIComponent(agent) + "&turn=" + number + "&offset=" + shown.offset);
+        if (agent !== shown.agent || number !== shown.turn) return;
+        appendEvents(answer.events);
+        shown.offset = answer.offset;
+        setText($("output-title"), "Output · " + agent + " turn " + number + " (" + answer.outcome + ")");
+        const turn = turns.find((candidate) => candidate.number === number);
+        if (turn && turn.outcome !== answer.outcome) listed = "";
+        if (answer.more) continue;
+        // An empty pane says why it is empty, so a quiet turn is not taken for a page that stopped.
+        const waiting = $("log").querySelector(".wait");
+        if (answer.outcome === "running" && !shown.plain) {
+          const words = "Turn " + number + " is running and has printed " + (shown.lines ? "nothing hammer puts into words yet. Tick Show every record to see its " + plural(shown.lines, "record") + "." : "nothing yet.");
+          if (waiting) setText(waiting, words); else $("log").append(make("div", "line info wait", words));
+        } else if (waiting) waiting.remove();
+        if (answer.outcome !== "running" && !shown.explained && !shown.plain) {
+          shown.explained = true;
+          $("log").append(make("div", "line info", shown.lines ? "This turn's output has " + plural(shown.lines, "record") + " and none that hammer puts into words. Tick Show every record to see them." + (answer.reason ? " " + answer.reason : "") : answer.reason || "This turn printed nothing."));
+        }
+        break;
+      }
+      problem("output", null);
+      drawOutputHead();
+    } catch (error) { problem("output", error); }
     finally { shown.busy = false; }
   }
-
-  function problem(error) { $("problem").textContent = error ? "hammer view: " + error.message : ""; }
 
   async function refresh() {
     try {
       campaign = await ask("/api/state");
-      problem(null);
+      problem("state", null);
     } catch (error) {
-      problem(error instanceof TypeError ? new Error("hammer view is not answering. It may have been stopped; start it again and open the new address.") : error);
+      problem("state", error instanceof TypeError ? new Error("hammer view is not answering. It may have been stopped; start it again and open the new address.") : error);
       return;
     }
     if (!agentNamed(selected)) {
       const first = campaign.agents.find((agent) => agent.status === "running") || campaign.agents.find((agent) => agent.blocked) || campaign.agents[0];
-      selected = first ? first.name : null;
-      listed = "";
+      choose(first ? first.name : null);
     }
     drawAttention();
     drawHeader();
@@ -485,9 +754,56 @@
 
   // Roles and models: what each role's turns ask for, read from and saved to
   // the same configuration files the hammer config command uses.
-  const settings = { data: null, scope: "home", fields: [], added: [], busy: false };
+  const settings = { data: null, scope: "home", fields: [], added: [], roles: [], busy: false };
   const settingsSaid = (text, bad) => { $("settings-said").className = bad ? "bad" : ""; $("settings-said").textContent = text || ""; };
   const changedFields = () => settings.fields.filter((field) => field.control.value.trim() !== field.was);
+
+  // A setting as one of the two files holds it.
+  function savedValue(place, key) {
+    const data = settings.data;
+    if (key === "defaults.provider") return data.default_tool[place] || "";
+    if (key.startsWith("models.")) {
+      const model = data.models.find((candidate) => "models." + candidate.tool === key);
+      return (model && model[place]) || "";
+    }
+    const dot = key.lastIndexOf(".");
+    const role = data.roles.find((candidate) => candidate.table === key.slice(0, dot));
+    return (role && role[place] && role[place][key.slice(dot + 1)]) || "";
+  }
+  // The same, with what is typed and not yet saved in place of what the file being changed holds.
+  function pendingValue(place, key) {
+    if (place === settings.scope) {
+      const field = settings.fields.find((candidate) => candidate.key === key);
+      if (field) return field.control.value.trim();
+    }
+    return savedValue(place, key);
+  }
+  // What hammer would use once this is saved: the campaign's own value, else the one for every campaign.
+  const merged = (key) => pendingValue("campaign", key) || pendingValue("home", key);
+  function effective(table) {
+    const tool = merged(table + ".provider") || merged("defaults.provider");
+    return { tool: tool, model: merged(table + ".model") || (tool ? merged("models." + tool) : ""), effort: merged(table + ".effort") };
+  }
+
+  // What an empty field falls back on, worked out again whenever anything is typed.
+  function fallback(key) {
+    const home = settings.scope === "campaign" ? pendingValue("home", key) : "";
+    if (home) return "Empty here: uses " + home + ", which is set for every campaign.";
+    if (key === "defaults.provider") return "Empty: every role must name its own tool.";
+    if (key.startsWith("models.")) return "Empty: a role that uses " + key.slice(7) + " must name its own model.";
+    const dot = key.lastIndexOf("."), table = key.slice(0, dot), name = key.slice(dot + 1);
+    if (name === "provider") {
+      const tool = merged("defaults.provider");
+      return tool ? "Empty: uses the default tool, " + tool + "." : "Empty: uses the default tool, and none is set.";
+    }
+    if (name === "model") {
+      const tool = effective(table).tool;
+      if (!tool) return "Empty: uses the model set for the role's tool, and the role has no tool.";
+      const model = merged("models." + tool);
+      return model ? "Empty: uses the model for " + tool + ", " + model + "." : "Empty: uses the model for " + tool + ", and none is set.";
+    }
+    return "Empty: the tool's own effort.";
+  }
 
   function markChanges() {
     const changed = changedFields();
@@ -495,72 +811,79 @@
     $("settings-discard").disabled = !changed.length || settings.busy;
     settings.fields.forEach((field) => field.box.classList.remove("changed"));
     changed.forEach((field) => field.box.classList.add("changed"));
+    settings.fields.forEach((field) => setText(field.hint, field.control.value.trim() ? "" : fallback(field.key)));
+    settings.roles.forEach((role) => {
+      const now = role.data.in_use, next = effective(role.data.table);
+      const runs = !!(next.tool && next.model);
+      const same = now ? runs && now.provider === next.tool && now.model === next.model && (now.effort || "") === next.effort : !runs;
+      let text = "";
+      if (!same && runs) {
+        text = "After saving: " + next.tool + ", model " + next.model + (next.effort ? ", effort " + next.effort : "") + ".";
+        if (now && now.provider !== next.tool && role.data.agents.length) text += " Its agents start a fresh session at their next turn, because one tool cannot continue a session another tool made.";
+      } else if (!same) {
+        text = "After saving this role cannot run: " + (next.tool ? "no model is set for it or for " + next.tool : "no tool is set for it and there is no default tool") + ".";
+      }
+      role.after.className = "use after" + (!same && !runs ? " bad" : "");
+      setText(role.after, text);
+    });
     // The place to save cannot change while there is something unsaved.
-    document.querySelectorAll('#settings input[name="scope"]').forEach((radio) => { radio.disabled = !!changed.length && !radio.checked; });
-    $("scope-note").textContent = changed.length ? "Save or discard your " + plural(changed.length, "change") + " to choose the other file." : "";
+    document.querySelectorAll('#settings input[name="scope"]').forEach((radio) => { radio.disabled = (!!changed.length || settings.busy) && !radio.checked; });
+    setText($("scope-note"), changed.length ? "Save or discard your " + plural(changed.length, "change") + " to choose the other file." : "");
   }
 
-  function field(box, labelText, key, written, fallback, options) {
+  let hints = 0;
+  function field(box, labelText, key, options) {
     const label = make("label", "field" + (options ? " short" : ""));
     label.append(make("span", "", labelText));
     let control;
     if (options) {
       control = make("select");
-      control.append(new Option(fallback, ""));
-      options.forEach((tool) => control.append(new Option(tool.name + " (" + tool.key + ")", tool.key)));
+      control.append(new Option("Not set here", ""));
+      // A tool no successful turn has been seen on says so wherever it is offered.
+      options.forEach((tool) => control.append(new Option(tool.name + " (" + tool.key + ")" + (tool.unverified ? ", not verified: " + tool.unverified : ""), tool.key)));
     } else {
       control = make("input");
       control.type = "text";
       control.autocomplete = "off";
       control.spellcheck = false;
-      control.placeholder = fallback;
       if (key.endsWith(".model") || key.startsWith("models.")) control.setAttribute("list", "known-models");
     }
-    control.value = written || "";
+    const written = savedValue(settings.scope, key);
+    control.value = written;
+    control.dataset.key = key;
     control.setAttribute("aria-label", labelText + " for " + box.dataset.title);
+    const hint = make("span", "falls");
+    hints += 1;
+    hint.id = "falls-" + hints;
+    control.setAttribute("aria-describedby", hint.id);
     control.addEventListener("input", markChanges);
     control.addEventListener("change", markChanges);
-    label.append(control);
-    settings.fields.push({ key: key, control: control, was: written || "", box: box });
+    label.append(control, hint);
+    settings.fields.push({ key: key, control: control, was: written, box: box, hint: hint });
     return label;
   }
 
-  function drawSettings() {
-    const data = settings.data, scope = settings.scope, other = scope === "campaign" ? "home" : null;
-    const body = $("settings-body");
+  function drawForm() {
+    const data = settings.data, scope = settings.scope;
+    const body = $("settings-form");
+    // What was typed and not saved stays in its field across a redraw, and so does the keyboard.
     const typed = new Map(settings.fields.filter((item) => item.control.value.trim() !== item.was).map((item) => [item.key, item.control.value]));
+    const held = body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     settings.fields = [];
+    settings.roles = [];
     body.replaceChildren();
-    const fromHome = (value) => value + " (set for every campaign)";
-
-    body.append(make("h3", "", "Where changes are saved"));
-    const places = make("div", "");
-    places.setAttribute("role", "radiogroup");
-    places.setAttribute("aria-label", "Where changes are saved");
-    [["home", "For every campaign on this machine", data.files.home], ["campaign", "Only for campaign " + data.campaign + ", over what is set for every campaign", data.files.campaign]].forEach(([value, text, path]) => {
-      const row = make("label", "choice");
-      const radio = make("input");
-      radio.type = "radio"; radio.name = "scope"; radio.value = value; radio.checked = scope === value;
-      radio.addEventListener("change", () => { settings.scope = value; drawSettings(); });
-      const words = make("span");
-      words.append(document.createTextNode(text + " "), make("span", "soft", path));
-      row.append(radio, words);
-      places.append(row);
-    });
-    body.append(places, make("p", "soft", ""));
-    body.lastChild.id = "scope-note";
+    setText($("place-home"), data.files.home);
+    setText($("place-campaign"), data.files.campaign);
+    setText($("place-campaign-words"), "Only for campaign " + data.campaign + ", over what is set for every campaign");
+    document.querySelectorAll('#settings input[name="scope"]').forEach((radio) => { radio.checked = radio.value === scope; });
 
     body.append(make("h3", "", "Defaults"));
     const defaults = make("fieldset");
     defaults.dataset.title = "the defaults";
     defaults.append(make("legend", "", "When a role names no tool or model"));
     const row = make("div", "fields");
-    const homeTool = other && data.default_tool.home;
-    row.append(field(defaults, "Default tool", "defaults.provider", data.default_tool[scope], homeTool ? fromHome(homeTool) : "Not set", data.tools));
-    data.models.forEach((model) => {
-      const below = other && model.home;
-      row.append(field(defaults, "Model for " + model.tool, "models." + model.tool, model[scope], below ? fromHome(below) : "Not set"));
-    });
+    row.append(field(defaults, "Default tool", "defaults.provider", data.tools));
+    data.models.forEach((model) => row.append(field(defaults, "Model for " + model.tool, "models." + model.tool)));
     defaults.append(row);
     body.append(defaults);
 
@@ -568,24 +891,18 @@
       const box = make("fieldset");
       box.dataset.title = role.title + (role.set ? " of pair set " + role.set : "");
       box.append(make("legend", "", role.title));
-      const below = other ? (role.home || {}) : {};
-      // What an empty field falls back on, so the grey text names a real value.
-      const tool = (role.campaign && role.campaign.provider) || (role.home && role.home.provider) || data.default_tool.in_use;
-      const toolModel = tool && (data.models.find((model) => model.tool === tool) || {}).in_use;
       const fields = make("div", "fields");
-      fields.append(
-        field(box, "Tool", role.table + ".provider", (role[scope] || {}).provider, below.provider ? fromHome(below.provider) : (data.default_tool.in_use ? "Default tool: " + data.default_tool.in_use : "Default tool, which is not set"), data.tools),
-        field(box, "Model", role.table + ".model", (role[scope] || {}).model, below.model ? fromHome(below.model) : (toolModel ? "Model for " + tool + ": " + toolModel : "The tool's model, which is not set")),
-        field(box, "Effort", role.table + ".effort", (role[scope] || {}).effort, below.effort ? fromHome(below.effort) : "The tool's own")
-      );
+      fields.append(field(box, "Tool", role.table + ".provider", data.tools), field(box, "Model", role.table + ".model"), field(box, "Effort", role.table + ".effort"));
       box.append(fields);
       const use = make("p", "use" + (role.problem ? " bad" : ""));
-      if (role.in_use) use.append(make("strong", "", "In use: "), document.createTextNode(role.in_use.provider + ", model " + role.in_use.model + (role.in_use.effort ? ", effort " + role.in_use.effort : "")));
-      else use.append(make("strong", "", "Cannot run: "), document.createTextNode(role.problem));
-      box.append(use);
+      if (role.in_use) use.append(make("strong", "", "In use now: "), document.createTextNode(role.in_use.provider + ", model " + role.in_use.model + (role.in_use.effort ? ", effort " + role.in_use.effort : "")));
+      else use.append(make("strong", "", "Cannot run now: "), document.createTextNode(role.problem));
+      const after = make("p", "use after");
+      box.append(use, after);
       const own = scope === "home" ? data.keys.filter((key) => (role.campaign || {})[key]).map((key) => (key === "provider" ? "tool" : key) + " " + role.campaign[key]) : [];
       if (own.length) box.append(make("p", "soft", "Campaign " + data.campaign + " sets its own " + own.join(", ") + ", which is used there instead. Choose \"Only for campaign " + data.campaign + "\" above to change that."));
       box.append(make("p", "soft", role.agents.length ? "Agents with this role: " + role.agents.join(", ") : "No agent has this role yet."));
+      settings.roles.push({ data: role, after: after });
       return box;
     };
 
@@ -617,8 +934,8 @@
       if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) { settingsSaid("A pair set's name is lower-case words joined by single hyphens.", true); nameBox.focus(); return; }
       if (sets.includes(name)) { settingsSaid("There is already a pair set named " + name + ".", true); return; }
       settings.added.push(name);
-      settingsSaid("Added pair set " + name + " below. It is saved once one of its fields is filled.");
-      drawSettings();
+      settingsSaid("Added pair set " + name + ". It is saved once one of its fields is filled.");
+      drawForm();
       const first = settings.fields.find((item) => item.key.startsWith("pairs." + name + "."));
       if (first) first.control.focus();
     });
@@ -627,53 +944,75 @@
     body.append(adding);
     if (data.profile_agents.length) body.append(make("p", "soft", "These agents take their tool and model from a named profile in the file, not from a role: " + data.profile_agents.join(", ") + "."));
 
-    // What was typed and not saved stays in its field across a redraw.
     settings.fields.forEach((item) => { if (typed.has(item.key)) item.control.value = typed.get(item.key); });
     const models = new Set();
     data.models.forEach((model) => { ["home", "campaign"].forEach((place) => { if (model[place]) models.add(model[place]); }); });
     data.roles.forEach((role) => { ["home", "campaign"].forEach((place) => { if (role[place] && role[place].model) models.add(role[place].model); }); });
     $("known-models").replaceChildren(...Array.from(models).sort().map((model) => new Option(model, model)));
     markChanges();
-  }
-
-  // Draw the panel from the files as they are now. What is typed and not
-  // saved stays in its field, so nothing typed during a save is lost.
-  async function loadSettings() {
-    try {
-      settings.data = await ask("/api/settings");
-      drawSettings();
-      return true;
-    } catch (error) {
-      $("settings-body").replaceChildren(make("p", "use bad", error.message));
-      settings.fields = [];
-      $("settings-save").disabled = true;
-      $("settings-discard").disabled = true;
-      return false;
+    if (held) {
+      const again = settings.fields.find((item) => item.key === held);
+      if (again) again.control.focus();
     }
   }
 
+  // Read the files as they are now and draw the panel from them. If they
+  // cannot be read, a form that is already there stays, with what is typed.
+  async function loadSettings() {
+    let data;
+    try { data = await ask("/api/settings"); }
+    catch (error) {
+      if (!settings.data) {
+        $("settings-form").replaceChildren(make("p", "use bad", error.message));
+        $("settings-save").disabled = true;
+        $("settings-discard").disabled = true;
+      }
+      return error.message;
+    }
+    settings.data = data;
+    drawForm();
+    return null;
+  }
+
+  document.querySelectorAll('#settings input[name="scope"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked || !settings.data) return;
+      settings.scope = radio.value;
+      settings.fields = [];
+      drawForm();
+    });
+  });
   $("open-settings").addEventListener("click", async () => {
     settingsSaid("");
-    settings.added = [];
-    settings.fields = [];
+    Object.assign(settings, { data: null, added: [], fields: [], roles: [] });
+    $("settings-form").replaceChildren(make("p", "soft", "Reading the configuration."));
     $("settings").showModal();
     await loadSettings();
   });
   $("settings-save").addEventListener("click", async () => {
     if (settings.busy) return;
-    const changes = {};
-    changedFields().forEach((item) => { changes[item.key] = item.control.value.trim(); });
+    const changes = {}, seen = {};
+    changedFields().forEach((item) => { changes[item.key] = item.control.value.trim(); seen[item.key] = item.was; });
     settings.busy = true;
     markChanges();
     settingsSaid("Saving.");
     try {
-      const answer = await ask("/api/settings", { scope: settings.scope, changes: changes });
-      if (await loadSettings()) settingsSaid(answer.message);
+      // What the panel showed goes along, so a setting someone else changed meanwhile is not overwritten.
+      const answer = await ask("/api/settings", { scope: settings.scope, changes: changes, seen: seen });
+      // What was sent is what the file holds now. Anything typed since then is a new change.
+      settings.fields.forEach((item) => { if (item.key in changes) item.was = changes[item.key]; });
+      const failed = await loadSettings();
+      settingsSaid(failed ? answer.message + " The panel could not be read again (" + failed + "), so it shows what you saved; close and open it to read the files." : answer.message, !!failed);
       refresh();
-    } catch (error) { settingsSaid(error.message, true); }
-    finally { settings.busy = false; if (settings.fields.length) markChanges(); }
+    } catch (error) {
+      await loadSettings();
+      settingsSaid(error.message, true);
+    } finally {
+      settings.busy = false;
+      if (settings.data) markChanges();
+    }
   });
-  $("settings-discard").addEventListener("click", () => { settings.fields = []; settings.added = []; drawSettings(); settingsSaid("Your changes were discarded. Nothing was saved."); });
+  $("settings-discard").addEventListener("click", () => { settings.fields = []; settings.added = []; drawForm(); settingsSaid("Your changes were discarded. Nothing was saved."); });
   const closeSettings = () => {
     if (changedFields().length) { settingsSaid("You have changes that are not saved. Save or discard them before closing.", true); return false; }
     $("settings").close();
@@ -685,8 +1024,32 @@
   $("settings").addEventListener("cancel", (event) => { event.preventDefault(); closeSettings(); });
 
   $("every").addEventListener("change", () => $("log").classList.toggle("plain", !$("every").checked));
-  $("follow").addEventListener("change", () => { if ($("follow").checked) { shown.pinned = false; listed = ""; $("log").scrollTop = $("log").scrollHeight; } });
-  window.addEventListener("resize", () => { if (campaign) drawHeader(); });
+  $("announce").addEventListener("change", () => $("log").setAttribute("aria-live", $("announce").checked ? "polite" : "off"));
+  const toNewestLine = () => { $("log").scrollTop = $("log").scrollHeight; shown.unseen = 0; drawOutputHead(); };
+  $("follow").addEventListener("change", () => { if ($("follow").checked) toNewestLine(); });
+  $("go-below").addEventListener("click", () => { toNewestLine(); $("log").focus(); });
+  $("log").addEventListener("scroll", () => {
+    const log = $("log");
+    if (shown.unseen && log.scrollHeight - log.scrollTop - log.clientHeight < 8) { shown.unseen = 0; drawOutputHead(); }
+  });
+  $("newest").addEventListener("click", () => {
+    const newest = newestTurn();
+    shown.pinned = false;
+    if (newest && selected) showOutput(selected, newest.number);
+    $("log").focus();
+  });
+  const openAll = (open) => $("turns").querySelectorAll("details.turn").forEach((details) => { details.open = open; });
+  $("open-all").addEventListener("click", () => openAll(true));
+  $("close-all").addEventListener("click", () => openAll(false));
+  const larger = (on) => {
+    document.documentElement.classList.toggle("large", on);
+    $("larger").setAttribute("aria-pressed", String(on));
+    try { localStorage.setItem("hammer-larger-text", on ? "yes" : "no"); } catch (error) { /* The choice then lasts for this page only. */ }
+    if (campaign) measure();
+  };
+  $("larger").addEventListener("click", () => larger($("larger").getAttribute("aria-pressed") !== "true"));
+  try { if (localStorage.getItem("hammer-larger-text") === "yes") larger(true); } catch (error) { /* Storage is refused: the usual size is used. */ }
+  window.addEventListener("resize", () => { if (campaign) measure(); });
 
   (async function loop() {
     await refresh();

@@ -1,6 +1,7 @@
 """A stand-in AI tool: a real child process that behaves as its brief directs.
 
-It prints the same JSON lines as a headless Copilot turn. A line in the brief
+It prints the same JSON lines as a headless Copilot turn or, when started with
+``--format codex``, as a headless Codex turn. A line in the brief
 of the form ``stand-in: <directive>`` makes it fail, print nothing, hang,
 pause, wait until other turns have started, report compactions, report
 another model, report another session or report no session. A line of the
@@ -18,8 +19,35 @@ import uuid
 from pathlib import Path
 
 
-def emit(record):
-    print(json.dumps(record), flush=True)
+def emit(*records):
+    for record in records:
+        print(json.dumps(record), flush=True)
+
+
+# The records each tool prints for the same events of a turn.
+FORMATS = {
+    "copilot": {
+        "start": lambda session: [{"type": "session.start", "data": {"sessionId": session, "copilotVersion": "stand-in"}}],
+        "call": lambda command: [
+            {"type": "tool.execution_start", "data": {"toolName": "shell", "arguments": {"command": command}}},
+            {"type": "tool.execution_complete", "data": {"success": True, "result": {"content": "done"}}},
+        ],
+        "fail": lambda session, message: [{"type": "session.error", "data": {"message": message}}, {"type": "result", "sessionId": session, "exitCode": 1}],
+        "reply": lambda reply, model: [{"type": "assistant.message", "data": {"content": reply, "model": model}}],
+        "end": lambda session: [{"type": "result", "exitCode": 0, **({"sessionId": session} if session else {})}],
+    },
+    # Codex names its session itself and never names the model that answered.
+    "codex": {
+        "start": lambda session: [{"type": "thread.started", "thread_id": session}],
+        "call": lambda command: [
+            {"type": "item.started", "item": {"type": "command_execution", "command": command, "status": "in_progress"}},
+            {"type": "item.completed", "item": {"type": "command_execution", "command": command, "aggregated_output": "done\n", "exit_code": 0}},
+        ],
+        "fail": lambda session, message: [{"type": "turn.failed", "error": {"message": message}}],
+        "reply": lambda reply, model: [{"type": "item.completed", "item": {"type": "agent_message", "text": reply}}],
+        "end": lambda session: [{"type": "turn.completed"}],
+    },
+}
 
 
 def note(state, agent, session, event):
@@ -50,9 +78,11 @@ def main():
     parser.add_argument("--session")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--model")
+    parser.add_argument("--format", choices=sorted(FORMATS), default="copilot")
     parser.add_argument("prompt")
     args = parser.parse_args()
     state = Path(args.state)
+    records = FORMATS[args.format]
 
     brief = Path(re.fullmatch(r"Read the file (.+) and follow the instructions in it\.", args.prompt).group(1)).read_text(encoding="utf-8")
     # A fresh session's brief also quotes earlier turns; only this turn's input directs the stand-in.
@@ -83,13 +113,12 @@ def main():
     if "silent" in directives:
         return 0
     if "no-session" not in directives:
-        emit({"type": "session.start", "data": {"sessionId": session, "copilotVersion": "stand-in"}})
+        emit(*records["start"](session))
     for _ in range(int(directives.get("compact") or 0)):
         emit({"type": "session.compaction_complete", "data": {}})
     for line in current:
         if line.startswith("run:"):
-            emit({"type": "tool.execution_start", "data": {"toolName": "shell", "arguments": {"command": line.removeprefix("run:").strip()}}})
-            emit({"type": "tool.execution_complete", "data": {"success": True, "result": {"content": "done"}}})
+            emit(*records["call"](line.removeprefix("run:").strip()))
     if "hang" in directives:
         helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         # Written whole, then renamed: a test reads it as soon as it exists.
@@ -99,17 +128,13 @@ def main():
     if "pause" in directives:
         time.sleep(float(directives["pause"]))
     if "fail" in directives:
-        emit({"type": "session.error", "data": {"message": "the stand-in was told to fail"}})
-        emit({"type": "result", "sessionId": session, "exitCode": 1})
+        emit(*records["fail"](session, "the stand-in was told to fail"))
         return 1
 
     reply = f"turn {turns}: {' | '.join(inputs)}"
-    emit({"type": "assistant.message", "data": {"content": reply, "model": directives.get("model") or args.model}})
+    emit(*records["reply"](reply, directives.get("model") or args.model))
     note(state, agent, session, "end")
-    result = {"type": "result", "exitCode": 0}
-    if "no-session" not in directives:
-        result["sessionId"] = session
-    emit(result)
+    emit(*records["end"](None if "no-session" in directives else session))
     return 0
 
 

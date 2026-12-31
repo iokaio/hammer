@@ -77,8 +77,8 @@ class ServerCase(ViewCase):
         self.assertEqual(status, 200, answer)
         return answer
 
-    def action(self, action, agent="alpha", text=""):
-        return self.request("/api/action", {"action": action, "agent": agent, "text": text})
+    def action(self, action, agent="alpha", text="", turn=None):
+        return self.request("/api/action", {"action": action, "agent": agent, "text": text, **({} if turn is None else {"turn": turn})})
 
 
 class PageTests(ServerCase):
@@ -103,6 +103,22 @@ class PageTests(ServerCase):
         self.assertEqual(len(re.findall(r"<script\b", page)), 1)
         self.assertEqual(len(re.findall(r"<style\b", page)), 1)
         self.assertNotRegex(page, r"\sstyle=|\son[a-z]+=|innerHTML|document\.write|eval\(")
+
+    def test_the_page_sends_what_the_operator_was_looking_at_with_each_change(self):
+        # What a browser does with the page is checked by hand and recorded in docs/compatibility.rst.
+        # This keeps the parts of the page the server's refusals depend on from being dropped unnoticed.
+        page = view.page()
+        for needed in (
+            "change.turn = agent.running.turn",
+            "change.turn = agent.blocked.turn",
+            "seen: seen",
+            'role="log" aria-live="off"',
+            "Release without retrying",
+            "/api/queued?name=",
+        ):
+            with self.subTest(needed=needed):
+                self.assertIn(needed, page)
+        self.assertNotIn('id="engine" role="status">updated', page)
 
     def test_the_address_carries_the_token_where_a_browser_never_sends_it(self):
         self.assertEqual(self.viewer.url, f"{self.base}/#{self.viewer.token}")
@@ -226,7 +242,7 @@ class StateTests(ServerCase):
         (self.home / "config.toml").write_text("", encoding="utf-8")
         alpha = self.get("/api/state")["agents"][0]
         self.assertEqual((alpha["provider"], alpha["model"]), (None, None))
-        self.assertIn("no profile named main", alpha["profile_problem"])
+        self.assertIn("no profile named main", alpha["problem"])
 
     def test_an_agents_turns_come_with_their_input_reply_and_what_is_queued(self):
         long = "say: " + "detail " * 300
@@ -239,18 +255,93 @@ class StateTests(ServerCase):
 
         first, second = answer["turns"]
         self.assertEqual((first["number"], first["outcome"], first["input"], first["reply"]), (1, "completed", "say: one", "turn 1: say: one"))
-        self.assertEqual((first["provider"], first["model"], first["resumed"], second["resumed"]), ("copilot", "model-a", False, True))
-        self.assertEqual(first["session"], second["session"])
+        self.assertEqual((first["provider"], first["model_requested"], first["resumed"], second["resumed"]), ("copilot", "model-a", False, True))
+        self.assertEqual(first["session_reported"], second["session_reported"])
+        self.assertEqual(second["session_requested"], first["session_reported"])
         self.assertTrue(second["input"].endswith(" ..."))
         self.assertLess(len(second["input"]), 700)
-        self.assertEqual(second["input_characters"], len(long.rstrip()))
-        self.assertEqual(answer["queued"], [{"number": 3, "text": "say: waiting\n"}])
+        self.assertEqual((first["input_truncated"], second["input_truncated"], second["reply_truncated"]), (False, True, True))
+        self.assertEqual(answer["queued"], [{"number": 3, "text": "say: waiting\n", "truncated": False}])
         self.assertIn("Chose A because B.", answer["ledger"])
 
         whole = self.get("/api/turn?name=alpha&turn=2")
-        self.assertEqual(whole["input"], long.rstrip())
+        self.assertEqual((whole["input"], whole["input_truncated"]), (long.rstrip(), False))
         self.assertEqual(self.request("/api/turn?name=alpha&turn=9")[0], 400)
         self.assertEqual(self.request("/api/agent?name=nobody")[0], 400)
+
+    def test_a_text_just_over_the_excerpt_says_it_was_shortened_and_can_be_read_whole(self):
+        just_over = "say: " + "x" * (view.EXCERPT_CHARACTERS - 4)
+        self.assertEqual(len(just_over), view.EXCERPT_CHARACTERS + 1)
+        self.send_and_run("say: short")
+        self.send_and_run(just_over)
+        store.queue(self.campaign, "alpha", just_over)
+        store.queue(self.campaign, "alpha", "say: brief")
+
+        answer = self.get("/api/agent?name=alpha")
+
+        first, second = answer["turns"]
+        self.assertEqual((first["input_truncated"], first["reply_truncated"]), (False, False))
+        self.assertEqual((second["input_truncated"], second["reply_truncated"]), (True, True))
+        self.assertEqual([(item["number"], item["truncated"]) for item in answer["queued"]], [(3, True), (4, False)])
+        self.assertEqual(self.get("/api/turn?name=alpha&turn=2")["input"], just_over)
+        self.assertEqual(self.get("/api/queued?name=alpha&number=3"), {"number": 3, "text": just_over + "\n"})
+        status, _kind, answer = self.request("/api/queued?name=alpha&number=9")
+        self.assertEqual((status, answer["error"]), (400, "input 009 is no longer queued for alpha; it was taken into a turn"))
+        self.assertEqual(self.request("/api/queued?name=alpha&number=x")[0], 400)
+        self.assertEqual(self.request("/api/queued?name=alpha&number=3", token=False)[0], 403)
+
+    def test_a_turns_inputs_are_shown_in_the_order_they_were_given_past_input_999(self):
+        self.send_and_run("say: one")
+        given = store.turn_directory(self.campaign, "alpha", 1) / "input"
+        for number in (1000, 999):
+            (given / f"{store.ordinal(number)}.md").write_text(f"input {number}\n", encoding="utf-8")
+
+        self.assertEqual([path.name for path in store.turn_inputs(self.campaign, "alpha", 1)], ["001.md", "999.md", "1000.md"])
+        self.assertEqual(self.get("/api/turn?name=alpha&turn=1")["input"], "say: one\n\ninput 999\n\ninput 1000")
+
+    def test_an_input_taken_into_a_turn_while_the_page_asks_is_left_out_not_an_error(self):
+        store.queue(self.campaign, "alpha", "say: one")
+        with mock.patch.object(store, "inbox", return_value=[1, 2]):
+            answer = self.get("/api/agent?name=alpha")
+        self.assertEqual([item["number"] for item in answer["queued"]], [1])
+
+    def test_a_turn_is_shown_as_running_only_while_the_agent_is_on_it(self):
+        self.send_and_run("say: one")
+        self.send_and_run("say: two")
+        first, second = (store.turn_directory(self.campaign, "alpha", number) / "result.json" for number in (1, 2))
+        first.unlink()
+        second.write_text("{not json", encoding="utf-8")
+
+        shown = self.get("/api/agent?name=alpha")["turns"]
+
+        self.assertEqual([turn["outcome"] for turn in shown], ["unrecorded", "unreadable"])
+        self.assertIn("has no result on record", shown[0]["reason"])
+        self.assertIn("result.json", shown[1]["reason"])
+        output = self.get("/api/output?name=alpha&turn=1&offset=0")
+        self.assertEqual((output["outcome"], output["more"]), ("unrecorded", False))
+        self.assertEqual([event["text"] for event in output["events"] if event["kind"] == "says"], ["turn 1: say: one"])
+
+    def test_the_state_carries_what_the_agent_card_needs_to_supervise_a_turn(self):
+        store.add_agent(self.campaign, "beta", "main")
+        self.send_and_run("stand-in: compact 2\nsay: one")
+        before = self.get("/api/state")["agents"][0]
+        self.assertEqual((before["session_compactions"], before["last_output"], before["ledger_bytes"], before["assigned"]), (2, None, 0, "profile main"))
+        store.note(self.campaign, "alpha", "Chose A because B.")
+        self.assertGreater(self.get("/api/state")["agents"][0]["ledger_bytes"], 0)
+
+        store.queue(self.campaign, "alpha", "stand-in: hang")
+        running = threading.Thread(target=self.run_engine)
+        running.start()
+        try:
+            self.assertTrue(wait_until((self.state / "hanging.json").exists), "the turn never started")
+            alpha = self.get("/api/state")["agents"][0]
+            self.assertEqual((alpha["status"], alpha["running"]["turn"], alpha["stop_requested"]), ("running", 2, False))
+            self.assertRegex(alpha["last_output"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
+            self.assertEqual(self.get("/api/agent?name=alpha")["turns"][-1]["outcome"], "running")
+        finally:
+            store.request_stop(self.campaign, "alpha")
+            running.join(timeout=30)
+        self.assertFalse(running.is_alive(), "the engine did not end")
 
     def test_a_turns_output_is_read_from_where_the_page_left_off(self):
         self.send_and_run("say: one")
@@ -270,12 +361,12 @@ class StateTests(ServerCase):
         shown = self.get("/api/output?name=alpha&turn=1&offset=0")
 
         kinds = [event["kind"] for event in shown["events"] if event["kind"] != "note"]
-        self.assertEqual(kinds, ["tool", "says", "done"])
+        self.assertEqual(kinds, ["tool", "other", "says", "done"])
         self.assertIn("git status --short", next(event["text"] for event in shown["events"] if event["kind"] == "tool"))
 
 
 class ActionTests(ServerCase):
-    def test_each_button_does_what_its_command_does(self):
+    def test_each_action_the_page_asks_for_does_what_its_command_does(self):
         status, _kind, answer = self.action("send", text="stand-in: fail\nsay: one")
         self.assertEqual((status, answer["message"]), (200, "Queued input 001 for alpha. It is delivered when the agent's next turn starts."))
         self.assertEqual(self.action("note", text="Chose A because B.")[0], 200)
@@ -295,7 +386,7 @@ class ActionTests(ServerCase):
         self.assertEqual(self.action("renew")[0], 200)
         self.assertEqual(self.get("/api/state")["agents"][0]["renewal_due"], "a fresh session was asked for")
 
-    def test_what_a_command_would_refuse_a_button_refuses_in_the_same_words(self):
+    def test_what_a_command_would_refuse_the_same_action_refuses_in_the_same_words(self):
         for action, text, message in (
             ("send", "  ", "the input is empty"),
             ("note", "", "the note is empty"),
@@ -337,6 +428,81 @@ class ActionTests(ServerCase):
         self.assertEqual(self.action("retry")[0], 200)
         self.assertEqual(store.inbox(self.campaign, "alpha"), [1])
 
+    def test_a_retry_or_release_meant_for_a_turn_the_agent_has_left_changes_nothing(self):
+        self.send_and_run("stand-in: fail\nsay: one")
+        for action in ("retry", "retry-fresh", "release"):
+            with self.subTest(action=action):
+                status, _kind, answer = self.action(action, turn=2)
+                self.assertEqual((status, answer["error"]), (400, "agent alpha is now blocked on turn 1, not turn 2; nothing was changed"))
+        for turn in (0, -1, "1", 1.5, True):
+            with self.subTest(turn=turn):
+                status, _kind, answer = self.action("release", turn=turn)
+                self.assertEqual(status, 400)
+                self.assertIn("the number of the turn it is about", answer["error"])
+        agent = store.read_agent(self.campaign, "alpha")
+        self.assertEqual((agent["status"], agent["blocked"]["turn"], store.inbox(self.campaign, "alpha")), ("blocked", 1, []))
+        self.assertEqual(self.action("retry", turn=1)[0], 200)
+        self.assertEqual(store.inbox(self.campaign, "alpha"), [1])
+
+    def test_a_stop_meant_for_a_turn_that_has_ended_does_not_stop_the_turn_running_now(self):
+        self.send_and_run("say: one")
+        store.queue(self.campaign, "alpha", "stand-in: hang")
+        running = threading.Thread(target=self.run_engine)
+        running.start()
+        try:
+            self.assertTrue(wait_until((self.state / "hanging.json").exists), "the turn never started")
+            status, _kind, answer = self.action("stop", turn=1)
+            self.assertEqual((status, answer["error"]), (400, "turn 1 of alpha has ended and turn 2 is running now; nothing was stopped"))
+            self.assertFalse(store.stop_request(self.campaign, "alpha").exists())
+            with self.assertRaisesRegex(store.StoreError, "nothing was stopped"):
+                store.request_stop(self.campaign, "alpha", 1)
+            status, _kind, answer = self.action("stop", turn=2)
+            self.assertEqual((status, answer["message"]), (200, "Asked the engine to stop turn 2 of alpha."))
+        finally:
+            store.request_stop(self.campaign, "alpha") if store.read_agent(self.campaign, "alpha")["status"] == "running" else None
+            running.join(timeout=30)
+        self.assertFalse(running.is_alive(), "the engine did not end")
+        self.assertEqual(store.read_agent(self.campaign, "alpha")["blocked"]["turn"], 2)
+
+    def test_a_stop_asked_for_before_the_tool_starts_ends_the_turn_without_starting_it(self):
+        store.queue(self.campaign, "alpha", "say: one")
+        asked = []
+
+        def probe(key):
+            # The agent is already marked running while its tool is asked about itself.
+            asked.append(store.request_stop(self.campaign, "alpha"))
+            return stand_in.probe(key)
+
+        engine.Engine(self.campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
+
+        self.assertEqual(asked, [1])
+        result = engine.read_result(self.campaign, "alpha", 1)
+        self.assertEqual((result["outcome"], result["reason"]), ("interrupted", "the operator stopped this turn before its tool was started"))
+        self.assertFalse((store.turn_directory(self.campaign, "alpha", 1) / "command.json").exists())
+        self.assertFalse((self.state / "events").exists(), "the tool was started")
+        self.assertFalse(store.stop_request(self.campaign, "alpha").exists())
+        self.assertEqual(store.read_agent(self.campaign, "alpha")["status"], "blocked")
+
+    def test_a_stop_request_that_cannot_be_removed_does_not_fail_the_turn_that_follows(self):
+        self.send_and_run("say: one")
+        request = store.stop_request(self.campaign, "alpha")
+        store.write_state(request, store.STOP_FORMAT, {"turn": 1, "requested": store.now()})
+        unlink = Path.unlink
+
+        def held_open(path, *arguments, **options):
+            if path.name == request.name:
+                raise PermissionError(13, "another program has the file open", str(path))
+            return unlink(path, *arguments, **options)
+
+        with mock.patch.object(Path, "unlink", held_open), mock.patch.object(store, "_REPLACE_PAUSE_SECONDS", 0):
+            self.assertFalse(store.clear_stop(self.campaign, "alpha"))
+            self.assertEqual(self.send_and_run("say: two"), [])
+
+        self.assertEqual(engine.read_result(self.campaign, "alpha", 2)["outcome"], "completed")
+        self.assertTrue(request.exists())
+        self.assertTrue(store.clear_stop(self.campaign, "alpha"))
+        self.assertFalse(request.exists())
+
     def test_a_stop_request_left_for_a_turn_that_is_over_does_not_stop_the_next(self):
         self.send_and_run("say: one")
         store.write_state(store.stop_request(self.campaign, "alpha"), store.STOP_FORMAT, {"turn": 1, "requested": store.now()})
@@ -352,7 +518,7 @@ class RecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "output.jsonl"
             path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
-            return [(event["kind"], event["text"]) for event in records.read(provider, path)[0]]
+            return [(event["kind"], event["text"]) for event in records.read(provider, path, final=True)[0]]
 
     def test_a_recorded_turn_of_each_tool_reads_as_what_was_said_and_how_it_ended(self):
         expected = {
@@ -363,7 +529,7 @@ class RecordTests(unittest.TestCase):
         }
         for name, (provider, wanted) in expected.items():
             with self.subTest(fixture=name):
-                events, offset = records.read(provider, FIXTURES / name)
+                events, offset, _more = records.read(provider, FIXTURES / name)
                 self.assertEqual([(event["kind"], event["text"]) for event in events if event["kind"] not in ("note", "other")], wanted)
                 self.assertEqual(offset, (FIXTURES / name).stat().st_size)
         failed = records.read("codex", FIXTURES / "codex-0.180.0-failed-turn.jsonl")[0]
@@ -398,6 +564,7 @@ class RecordTests(unittest.TestCase):
             [(event["kind"], event["text"]) for event in found],
             [
                 ("tool", "view src/orders/totals.py"),
+                ("other", "tool.execution_complete"),
                 ("tool", "powershell python -m unittest"),
                 ("error", "the tool call failed: Permission denied and more"),
                 ("says", "[subagent] found it"),
@@ -408,7 +575,7 @@ class RecordTests(unittest.TestCase):
             ],
         )
         self.assertEqual(found[0]["time"], "2026-12-31T18:08:35.533Z")
-        self.assertIsNone(found[1]["time"])
+        self.assertIsNone(found[2]["time"])
 
     def test_codex_commands_show_what_ran_and_how_it_ended(self):
         self.assertEqual(
@@ -427,6 +594,7 @@ class RecordTests(unittest.TestCase):
                 ("error", "exit 2 · boom"),
                 ("tool", "docs.search rounding"),
                 ("error", "the tool call failed: {'message': 'no index'}"),
+                ("other", "item.started/tool_call"),
             ],
         )
 
@@ -454,16 +622,56 @@ class RecordTests(unittest.TestCase):
             whole = '{"type": "assistant.message", "data": {"content": "first"}}\n'
             path.write_text(whole + '{"type": "assistant.message", "data": {"content": "sec', encoding="utf-8", newline="\n")
 
-            events, offset = records.read("copilot", path)
+            events, offset, _more = records.read("copilot", path)
 
             self.assertEqual(([event["text"] for event in events], offset), (["first"], len(whole.encode("utf-8"))))
             with open(path, "a", encoding="utf-8", newline="\n") as file:
                 file.write('ond"}}\nnot a record\n')
-            events, after = records.read("copilot", path, offset)
+            events, after, _more = records.read("copilot", path, offset)
             self.assertEqual([(event["kind"], event["text"]) for event in events], [("says", "second"), ("other", "a line that is not a record: not a record")])
             self.assertEqual(after, path.stat().st_size)
-            self.assertEqual(records.read("copilot", path, after), ([], after))
-        self.assertEqual(records.read("copilot", Path(directory) / "missing.jsonl"), ([], 0))
+            self.assertEqual(records.read("copilot", path, after), ([], after, False))
+        self.assertEqual(records.read("copilot", Path(directory) / "missing.jsonl"), ([], 0, False))
+
+    def test_a_record_that_is_not_what_its_type_promises_does_not_hide_the_records_after_it(self):
+        found = self.events(
+            "copilot",
+            '{"type": "tool.execution_start", "data": {"toolName": ["not", "a", "name"], "arguments": 7}}',
+            '{"type": "session.start", "data": "not an object"}',
+            '{"type": "assistant.message", "data": {"content": "still here"}}',
+        )
+        self.assertEqual(found[-1], ("says", "still here"))
+        self.assertEqual(len(found), 3)
+        with mock.patch.dict(records._RENDERERS, {"copilot": lambda record: record["missing"]}):
+            broken = self.events("copilot", '{"type": "assistant.message", "data": {"content": "x"}}', '{"type": "result", "exitCode": 0}')
+        self.assertEqual(broken, [("other", f"{kind}: a record hammer could not put into words (KeyError); it is in the output file") for kind in ("assistant.message", "result")])
+        for provider, line in (("claude", '{"type": "assistant", "message": {"content": [{"type": "text", "text": 5}]}}'), ("codex", '{"type": "item.completed", "item": {"type": "agent_message", "text": ["a"]}}'), ("antigravity", '{"event": "result", "result": {"response": 5, "status": "SUCCESS"}}')):
+            with self.subTest(provider=provider):
+                self.assertTrue(self.events(provider, line))
+
+    def test_the_last_record_of_a_finished_turn_is_read_even_without_a_line_feed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "output.jsonl"
+            whole = '{"type": "assistant.message", "data": {"content": "first"}}\n'
+            path.write_text(whole + '{"type": "result", "exitCode": 0}', encoding="utf-8", newline="\n")
+
+            running = records.read("copilot", path)
+            ended = records.read("copilot", path, final=True)
+
+            self.assertEqual(([event["text"] for event in running[0]], running[1], running[2]), (["first"], len(whole.encode("utf-8")), True))
+            self.assertEqual(([event["kind"] for event in ended[0]], ended[1], ended[2]), (["says", "done"], path.stat().st_size, False))
+
+    def test_output_longer_than_one_read_says_that_more_is_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "output.jsonl"
+            line = json.dumps({"type": "assistant.message", "data": {"content": "y" * 200}}) + "\n"
+            path.write_text(line * 40, encoding="utf-8", newline="\n")
+            with mock.patch.object(records, "CHUNK_BYTES", len(line) * 15 + 7):
+                offset, counts, more = 0, [], True
+                while more:
+                    events, offset, more = records.read("copilot", path, offset, final=True)
+                    counts.append(len(events))
+            self.assertEqual((counts, offset), ([15, 15, 10], path.stat().st_size))
 
     def test_text_is_never_dropped_only_shortened_and_no_record_is_hidden(self):
         long = "x" * (records.TEXT_LIMIT + 50)
@@ -491,8 +699,27 @@ class SettingsTests(ServerCase):
     def role(self, answer, name, set_name=None):
         return next(item for item in answer["roles"] if item["role"] == name and item["set"] == set_name)
 
-    def save(self, scope, changes):
-        return self.request("/api/settings", {"scope": scope, "changes": changes})
+    def save(self, scope, changes, seen=None):
+        return self.request("/api/settings", {"scope": scope, "changes": changes, **({} if seen is None else {"seen": seen})})
+
+    def test_a_change_based_on_what_the_panel_showed_is_refused_once_someone_else_changed_it(self):
+        store.set_values(self.path, {"roles.coordinator.model": "model-other"})
+        before = self.path.read_text(encoding="utf-8")
+
+        status, _kind, answer = self.save("home", {"roles.coordinator.model": "model-mine", "models.codex": "model-c"}, {"roles.coordinator.model": "model-big", "models.codex": ""})
+
+        self.assertEqual(status, 400)
+        self.assertEqual(answer["error"], f"roles.coordinator.model in {self.path} is now 'model-other', changed since it was read here; nothing was saved. Look at the values as they are now and make the change again")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        status, _kind, answer = self.save("home", {"roles.coordinator.model": "model-mine", "models.codex": "model-c"}, {"roles.coordinator.model": "model-other", "models.codex": ""})
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self.role(self.get("/api/settings"), "coordinator")["in_use"]["model"], "model-mine")
+        self.assertEqual(self.save("home", {"models.codex": "m"}, {"models.codex": 3})[0], 400)
+
+    def test_a_tool_no_turn_was_seen_to_finish_on_says_so_in_the_panel(self):
+        tools = {tool["key"]: tool["unverified"] for tool in self.get("/api/settings")["tools"]}
+        self.assertEqual(tools["copilot"], None)
+        self.assertEqual(tools["grok"], "no successful turn has been observed yet")
 
     def test_the_panel_is_given_each_role_as_each_file_writes_it_and_as_it_is_in_use(self):
         self.own.write_text('[roles.coordinator]\nmodel = "model-here"\n[roles.troubleshooter]\nprovider = "grok"\n', encoding="utf-8")
@@ -583,6 +810,31 @@ class CommandTests(ViewCase):
             served.communicate()
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(asked, timeout=5)
+
+    def test_the_status_command_says_whether_an_engine_runs_and_what_a_cut_off_turn_needs(self):
+        def last_line():
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(["campaign", "status", "work"]), 0)
+            return output.getvalue().splitlines()[-1]
+
+        self.assertEqual(last_line(), "No engine is running this campaign.")
+        store.queue(self.campaign, "alpha", "say: one")
+        self.assertEqual(last_line(), "No engine is running this campaign. Queued input waits until you start one: hammer run work")
+        with engine.Lock(self.campaign):
+            self.assertEqual(last_line(), f"An engine is running this campaign: process {os.getpid()}.")
+        # What a killed engine leaves: an agent marked running and no engine.
+        agent = store.read_agent(self.campaign, "alpha")
+        agent.update(status="running", running={"turn": 1, "started": store.now()})
+        store.write_agent(self.campaign, agent)
+        self.assertEqual(
+            last_line(),
+            "No engine is running this campaign. A turn shown as running was cut off when its engine stopped: "
+            "hammer run work records it as interrupted, and hammer agent retry then gives the agent its input again.",
+        )
+        lock = self.campaign.directory / "engine.lock"
+        store.write_state(lock, engine.LOCK_FORMAT, {"pid": 4242, "host": "another-machine", "started": store.now()})
+        self.assertEqual(last_line(), "The campaign's engine record names process 4242 on another-machine; whether it still runs cannot be told from this machine.")
 
     def test_stopping_a_turn_from_the_command_line_needs_a_running_turn(self):
         output, errors = io.StringIO(), io.StringIO()

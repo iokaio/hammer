@@ -133,7 +133,7 @@ def _parser():
     new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
     new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
     _add(actions, "list", "List the campaigns in the hammer home.")
-    shown = _add(actions, "status", "Show each agent's profile, status, turn count and block reason.")
+    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.")
     shown.add_argument("campaign", help="Campaign name.")
 
     agent = _add(commands, "agent", "Add an agent, queue input for it, and steer it: stop, retry, release, renew or note.")
@@ -163,6 +163,7 @@ def _parser():
     stop = _add(actions, "stop", "End the agent's running turn; the agent is then blocked until you retry or release it.")
     stop.add_argument("campaign", help="Campaign name.")
     stop.add_argument("name", help="Agent name.")
+    stop.add_argument("--turn", type=_positive_count, metavar="N", help="Stop only if this is the turn that is running, so a turn that started meanwhile is left alone.")
     note = _add(actions, "note", "Record a decision and its reason in the agent's ledger, which every fresh session is given.")
     note.add_argument("campaign", help="Campaign name.")
     note.add_argument("name", help="Agent name.")
@@ -308,6 +309,24 @@ def _print_status(campaign):
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
 
 
+def _engine_note(campaign):
+    """Say whether an engine is running the campaign and what that means for what the status shows."""
+    holder = engine.holder(campaign)
+    if holder and holder["running"]:
+        return f"An engine is running this campaign: process {holder['pid']}."
+    if holder and not holder["here"]:
+        return f"The campaign's engine record names process {holder['pid']} on {holder['host']}; whether it still runs cannot be told from this machine."
+    agents = store.agents(campaign)
+    if any(agent["status"] == "running" for agent in agents):
+        return (
+            f"No engine is running this campaign. A turn shown as running was cut off when its engine stopped: "
+            f"hammer run {campaign.name} records it as interrupted, and hammer agent retry then gives the agent its input again."
+        )
+    if any(store.inbox(campaign, agent["name"]) for agent in agents):
+        return f"No engine is running this campaign. Queued input waits until you start one: hammer run {campaign.name}"
+    return "No engine is running this campaign."
+
+
 def _chosen(found):
     return f"{found.provider}, model {found.model}{f', effort {found.effort}' if found.effort else ''}"
 
@@ -362,7 +381,9 @@ def _campaign(args):
         names = store.campaigns(home)
         print("\n".join(names) if names else f"No campaigns in {home}.")
         return 0
-    _print_status(store.open_campaign(home, args.campaign))
+    campaign = store.open_campaign(home, args.campaign)
+    _print_status(campaign)
+    print(_engine_note(campaign))
     return 0
 
 
@@ -385,7 +406,7 @@ def _agent(args):
             number = store.queue(campaign, args.name, text)
             print(f"Queued input {store.ordinal(number)} for {args.name}")
     elif args.action == "stop":
-        number = store.request_stop(campaign, args.name)
+        number = store.request_stop(campaign, args.name, args.turn)
         print(f"Asked the engine to stop turn {number} of {args.name}")
     elif args.action == "renew":
         store.renew(campaign, args.name)
@@ -426,10 +447,11 @@ def _run(args):
 def _view(args):
     campaign = store.open_campaign(store.home(), args.campaign)
     viewer = _open_view(campaign, args)
-    if not engine.holder(campaign) or not engine.holder(campaign)["running"]:
-        print(f"No engine is running this campaign. Start one in another terminal with: hammer run {campaign.name} --watch")
-    print("Press Ctrl+C to stop the view.", flush=True)
     try:
+        holder = engine.holder(campaign)
+        if not holder or not holder["running"]:
+            print(f"No engine is running this campaign. Start one in another terminal with: hammer run {campaign.name} --watch")
+        print("Press Ctrl+C to stop the view.", flush=True)
         viewer.serve()
     except KeyboardInterrupt:
         print()

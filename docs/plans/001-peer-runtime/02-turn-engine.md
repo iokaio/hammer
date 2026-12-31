@@ -217,6 +217,20 @@ recommendations were taken in a narrower form, for the reasons given:
   the turn ends. Reading it record by record waits for the commands that
   follow a running turn.
 
+A second review by the same tool and model, run the same way against the
+browser view, the roles and the engine as first committed, reported 17
+findings on use and accessibility, 2 on what the documents say about
+security, 21 defects and 7 suggestions. Each was checked against the code
+and all 40 findings were acted on. The most serious were a stop that could
+reach a turn other than the one shown, one text box shared by every agent,
+a changed value that lost the comment after it, and an agent made before
+the session's tool was recorded resuming another tool's session. Six of the
+seven suggestions were built, one of them in part: the page has a larger
+text button and leaves a single-pane layout and a high-contrast theme to
+the browser and to Windows. The seventh, checking the page with Narrator
+and NVDA, could not be done where the work was done, and
+[compatibility](../../compatibility.rst) records it as not observed.
+
 ## Uncertainties
 
 - **Ending a tool and its children.** Settled on Windows: each turn's
