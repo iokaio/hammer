@@ -21,6 +21,23 @@ Version      Status
 below 3.12   Refused with one sentence naming the required version.
 ===========  ==================================================================
 
+Operating systems
+-----------------
+
+===========  ==================================================================
+System       Status
+===========  ==================================================================
+Windows 11   Verified: everything recorded on this page was observed here.
+macOS        Experimental: hammer has never been run on a Mac. It is written
+             to work there, with ``python3``, the Mac's paths and a process
+             group in place of a Windows job, but nothing below was observed
+             on one. Unverified in particular: finding the tools, ending a
+             turn's tool with everything it started, the file locks, and the
+             page's list of folders. The guide's section "On a Mac" has the
+             commands and says what to run first.
+Linux        Unverified: the same code as on macOS, never run.
+===========  ==================================================================
+
 AI tools
 --------
 
@@ -55,17 +72,20 @@ Codex         0.180.0   Verified through hammer on 0.180.0: a new turn, and a
 Antigravity   1.6.5     New and resumed turns, and a failed turn, run directly
                         on 1.6.5 as ``agy``. Verified through hammer on
                         1.6.7, after the tool updated itself.
-Grok          none      Unverified. On 1.0.122 the turn hammer built reached
-                        the service, which refused it because the account's
-                        usage balance was exhausted; hammer read the error and
-                        the failure. No successful turn has been observed.
+Grok          1.0.122   Verified through ``hammer ask`` on 1.0.122: a new turn
+                        with a chosen session identity, and a resumed turn
+                        that kept the session and recalled the first turn.
+                        Earlier on 1.0.122 the service refused a turn because
+                        the account's usage balance was exhausted; hammer read
+                        the error and the failure.
 ============  ========  ======================================================
 
 Not verified on any tool: the options that let a turn use every tool without
 confirmation. hammer passes them only where the help text documents them, and
 no live turn has used them. The option that grants another directory has been
-used live by the engine on Copilot 1.0.125, on new and resumed turns, and on
-a new Codex 0.180.0 turn; it is unverified on the other tools.
+used live by the engine on new and resumed turns of Copilot 1.0.125, Claude
+Code 2.1.358 and Antigravity 1.6.7, and on a new Codex 0.180.0 turn. Grok
+has no such option that a headless turn accepts; see the notes below.
 
 What each tool reports
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -78,9 +98,11 @@ hammer records the session and model a tool reports, never the ones requested.
 - **Model.** Copilot names the model in each reply. Claude Code names it in
   the record that opens the turn; whether that record echoes a requested
   model that is unavailable has not been observed. Codex and Antigravity do
-  not name the model in their output, so hammer reports none. Grok's guide
-  documents a usage record per model; hammer reads the model from it only
-  when it names exactly one.
+  not name the model in their output, so hammer reports none. Grok names
+  what a turn was billed under and not a model that can be compared with
+  the one asked for: on 1.0.122 a turn asked for ``grok-4.7`` was billed as
+  ``grok-4.7-build``, a name ``--model`` itself refuses. So hammer reports
+  none for Grok either.
 - **Outcome.** Each tool ends a turn with a record that says whether it
   finished or failed. Output that lacks that record has no outcome, whatever
   the process exit status.
@@ -120,9 +142,15 @@ Notes on the other tools
   hammer does not prevent that. ``agy models`` lists models without a
   session; hammer does not use it yet.
 - **Grok** documents its headless output in a guide installed with the tool.
-  hammer's reader for a successful Grok turn follows that guide and a recorded
-  refusal, not an observed success. ``grok models`` lists models without a
-  session; hammer does not use it yet.
+  hammer's reader follows that guide, a recorded refusal and a recorded
+  successful turn of 1.0.122. Three things were learned from live turns on
+  1.0.122. Its help documents ``--add-dir``, but a headless turn given it is
+  refused before it starts ("additionalDirectories is not supported: a
+  session works only in its cwd"), so hammer passes Grok no other directory
+  and refuses a request that needs one. A turn read its brief from outside
+  its working directory without it. Grok prints what it says a few
+  characters to a record, which hammer joins into one line. ``grok models``
+  lists models without a session; hammer does not use it yet.
 
 The engine
 ----------
@@ -170,6 +198,43 @@ So on Codex an interrupted campaign carries on in the same session, and a
 fresh session starts and can use the records. A fresh session's first turn
 has not completed on a real tool.
 
+Each tool alone and the tools together
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``tools/live_check.py`` runs small real turns through the commands an
+operator types, in a hammer home of its own. It ran on Windows 11 with
+Python 3.12.10 against Codex 0.180.0 (model ``gpt-6.3-astra``), Copilot
+1.0.125 (``claude-sonnet-5.5``), Claude Code 2.1.358 (``claude-haiku-5-5``),
+Antigravity 1.6.7 (``gemini-4-carbon-low``) and Grok 1.0.122 (``grok-4.7``),
+each with its default permissions:
+
+- **Each tool alone.** In a campaign of its own, ``hammer ask`` gave one
+  agent a word to remember and then asked for it. On all five tools both
+  turns completed in one session and the second reply held the word. Copilot
+  and Claude Code reported the model that was asked for; Codex, Antigravity
+  and Grok report none.
+- **All five in one campaign.** A coordinator on Codex, a coordinator
+  reviewer on Copilot, a troubleshooter on Claude Code, a peer writer on
+  Antigravity and a peer reviewer on Grok, each tool set for its role in the
+  campaign's own ``config.toml``. Every agent was sent input and one
+  ``hammer run`` ran the turns, at most four at a time, which is the
+  campaign's default limit. That was done twice. All ten turns completed on
+  the tool their role names, and each agent's second turn recalled the word
+  from its first.
+- **One tool's reply as another tool's input.** For each tool and the next
+  in that order, the last paired with the first, a peer writer on one and a
+  peer reviewer on the other. ``hammer ask`` gave the writer a word to
+  reply with; the reply, read with ``hammer agent show --json``, was sent to
+  the reviewer, who was asked for the word in it. All five hand-offs
+  completed with the word intact: Codex to Copilot, Copilot to Claude Code,
+  Claude Code to Antigravity, Antigravity to Grok, and Grok to Codex.
+
+These turns were short and changed no file. They show that hammer starts,
+resumes and reads each tool, alone and beside the others; they do not show
+any of the four tools other than Codex doing long work through hammer. The
+script carried each reply from one agent to the next, as an operator does
+today: no agent sent another agent input by itself.
+
 The suite runs the engine's other behavior against a stand-in tool that is a
 real child process: failure, silence, a tool that cannot start, a time limit,
 an engine that is killed, an engine stopped at each point between its writes,
@@ -184,7 +249,7 @@ wrote on the development machine. Whether either appears in headless output
 has not been observed, and no record of the kind is known for Codex,
 Antigravity or Grok, so on those the turn count alone decides.
 
-Not observed: the engine with Claude Code, Antigravity or Grok; a turn that
+Not observed: a turn that
 changes files; a turn that needs a permission the tool's defaults deny; the
 first turn of a fresh session completing on a real tool; an engine stopped
 with Ctrl+C during a live turn, which the suite checks against the stand-in
@@ -215,7 +280,7 @@ The browser view
 against a campaign of three agents whose turns the suite's stand-in tool
 ran while an engine watched: two agents on the stand-in's Copilot format and
 one on its Codex format. The page was driven by a script that pressed its
-controls and read what it showed. Each of the 73 checks below did what it
+controls and read what it showed. Each of the 76 checks below did what it
 should, the page reported no script or content-policy error, and no request
 left ``127.0.0.1``:
 
@@ -268,6 +333,49 @@ reload kept working, every control was reached with the Tab key, the
 keyboard started inside the panel when it opened, a value hammer refuses was
 reported and nothing was written, discarding emptied the field, and a new
 pair set was added and saved with the file's comments kept.
+
+A third script started where a newcomer does, on the page ``hammer`` with no
+command opens, and made 50 checks, each of which passed:
+
+- **Choosing where to work.** The campaigns there were listed with their
+  directory and agents, and the directory hammer was started in was offered
+  with a name made from it. Folders were entered and left by name. A path
+  that is no directory and a name hammer would refuse were each refused in
+  words. The page pointed to the tutorial.
+- **A new campaign.** Starting one turned the page into that campaign's
+  page, and the list of folders then answered "not found". With no engine,
+  the strip said so and gave the command; the first steps were listed, each
+  marked to do, and were marked done as an engine started, an agent was
+  added and input was queued.
+- **The explanation.** It opened with the keyboard on its title, named the
+  campaign's own commands, closed with Escape and returned the keyboard to
+  the button that opened it.
+- **Adding an agent.** A bad name was explained, the five roles were offered
+  by title, the pair set field showed only for a peer role, the new agent
+  was selected and announced, and a second agent of the same name was
+  refused.
+- **Sending and taking back.** Input sent with no engine said that it waits
+  and where the command is. "Take this input back" returned its text to the
+  box and removed it from the list. With other text already typed, the text
+  taken back was added under it and nothing was lost.
+- **The first turn.** Once an engine ran, the turn completed, its reply was
+  marked by a bar, the first steps were gone, and a later blocked agent's
+  strip explained Retry and Release. At a width of 400 pixels nothing
+  scrolled sideways.
+
+A fourth script made 8 checks on the tutorial, and each passed: it opened
+without the token, asked the server for nothing but itself, ran no script,
+showed the version, each of its eight contents links reached its section,
+and nothing scrolled sideways at 1500 or at 375 pixels. Captures of it in
+the dark theme and with forced colors emulated were read by eye.
+
+``hammer`` with no command was also run from the single file: ``python
+hammer.pyz start --no-browser`` in a folder of its own, with Codex set as
+the tool. Opened in Chrome, the page offered the directory the command was
+started in; starting a campaign there turned the page into the campaign's
+page with "Engine running", and the terminal said which campaign it was
+running. The data folder was ``.hammer`` beside the file. No turn was
+started in that run.
 
 The suite checks what the view refuses: a request without the token, with
 another host or from another origin, a browser's request for leave to send

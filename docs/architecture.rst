@@ -99,6 +99,11 @@ What exists
     per campaign. The engine asks a tool about itself again whenever the
     tool did not answer or its executable file has changed.
 
+    An engine can be limited to some of the campaign's agents and told when
+    to end. ``hammer ask`` uses both: it starts turns for the one agent it
+    asks and ends when the turn that took its input has a result, so input
+    waiting for other agents is left queued.
+
     The engine ends one running turn when the operator asks, by a stop
     request written into the agent's directory, and records it as
     interrupted. A request names its turn, so one meant for a turn that has
@@ -130,8 +135,29 @@ What exists
     it, and a turn with no readable result is never shown as running.
     Every request for data or for a change must
     carry a token made when the view starts; a request must name the view as
-    its host; a change must come from the view's own page as JSON; and no
-    path is taken from a request.
+    its host; a change must come from the view's own page as JSON; and, for
+    a campaign, no path is taken from a request.
+
+    Started by ``hammer`` with no command, the view is bound to no campaign
+    at first. It then lists the campaigns of the hammer home and, for
+    choosing where a new campaign's agents work, the names of the folders
+    inside one directory given as a whole path. It names folders only and
+    reads no file. Choosing binds the view to one campaign for the rest of
+    that run, and both requests are refused from then on. A view started
+    for a campaign never has them.
+
+    A second page, the tutorial, is reading matter in one file. It runs no
+    script, asks the server for nothing and says nothing of any campaign,
+    so it is served without the token.
+
+``cli``
+    The commands. Each action of the page has a command, which a test
+    enforces. The explicit forms name the campaign and the agent and ask
+    nothing; the short forms take the campaign whose workspace is the
+    current directory and the campaign's only agent, and refuse, listing
+    the choices, when there are several. Only ``hammer`` with no command and
+    a first ``hammer ask`` ask anything, and only in a terminal. A command
+    that is refused for want of a setting names the command that sets it.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would
@@ -215,8 +241,15 @@ reports are Markdown. The engine can stop at any point and resume the campaign
 from that directory, because sessions are resumed by identity and nothing
 essential lives in memory.
 
-Campaigns are kept in a hammer home directory outside any repository, so
-adopting hammer adds no file to a project and needs no ignore rule. A pair
+Campaigns are kept in the hammer home, one folder of plain text files. By
+default it is ``.hammer`` beside the program: next to ``hammer.pyz``, at the
+top of a copy of the source folder, or beside the ``hammer`` package folder
+copied alone. The program and its data are then one folder to copy to
+another machine and one folder to remove, and nothing is written to the
+user profile. A hammer installed into Python's own package folder keeps it
+in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory. The home is
+never inside a project, so adopting hammer adds no file to one and needs no
+ignore rule there. A pair
 works in its own Git worktree; the coordinator stays in the main checkout.
 
 Pairs

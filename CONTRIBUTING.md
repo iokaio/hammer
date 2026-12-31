@@ -66,7 +66,9 @@ real tool prints.
 2. Work on a branch. Keep one change to one purpose.
 3. Add or change tests with the code. A test that needs a live AI tool does
    not belong in the suite: record that check in `docs/compatibility.rst`
-   with the tool version it ran on.
+   with the tool version it ran on. `python tools/live_check.py --model
+   TOOL=MODEL` runs small real turns on the tools you name, alone and
+   together, through hammer's own commands; it uses each tool's account.
 4. Run the whole suite on Python 3.12 and on the newest Python you have.
 5. Keep the documents true in the same change: `README.md`,
    `docs/how-to-use.md`, `docs/how-it-works.md`, `docs/architecture.rst` and
@@ -80,10 +82,31 @@ and a short statement of the result, for example
 `fix: keep a comment that follows a changed value`. Use `feat` for new
 behavior, `fix` for a correction and `docs` for a change to documents only.
 
+## The version
+
+hammer's version is `9000.42.N` and stays so. Only the last number changes:
+a release adds one to it, and the first two are never touched. `hammer
+--version` and the pages print it as `HAL 9000.42.N`. The number is in
+`src/hammer/__init__.py` and `pyproject.toml`, and each release has a
+heading with it in `CHANGELOG.md`; the suite fails when the three disagree
+or when the number leaves `9000.42`.
+
+## Other systems
+
+Everything recorded so far was observed on Windows. hammer is written to
+run on macOS and Linux as well and has never been run on either, so a
+report from one of them is welcome whether it passes or fails: the output
+of the suite, of `hammer doctor`, and of `tools/live_check.py` for a tool
+you have. Add what you observed to `docs/compatibility.rst` with the system
+and its version.
+
 ## The browser view
 
 The page is one file, `src/hammer/pages/view.html`, with its own styles and
-script. It must load nothing from anywhere else and must keep working under
+script. The tutorial beside it, `tutorial.html`, has styles and no script;
+keep it true to the page it describes, since it names the page's buttons.
+Every action the page offers needs a command that does the same, which
+`tests/test_commands.py` enforces. It must load nothing from anywhere else and must keep working under
 its content policy, which allows no inline event handler and no inline
 style. The suite checks what the server refuses; what a browser does with
 the page has to be checked in a browser. When you change the page, drive it

@@ -98,7 +98,7 @@ decides what `doctor` prints:
 | Claude Code | `claude` | `--print`, `--output-format`, `--verbose`, `--resume` | 2.1.358 |
 | Codex | `codex` | `exec --json`, the `resume` subcommand and its `--json` | 0.180.0 |
 | Antigravity | `agy` or `antigravity` | `--print`, `--output-format`, `--conversation` | 1.6.5 |
-| Grok | `grok` | `--single`, `--output-format`, `--resume` | none |
+| Grok | `grok` | `--single`, `--output-format`, `--resume` | 1.0.122 |
 
 The baseline is the oldest version on which hammer has evidence. `doctor`
 reports whether the installed version is older, and that never decides
@@ -142,7 +142,7 @@ without confirmation, and access to further directories:
 | Claude Code | `--model` | `--effort` | `--permission-mode bypassPermissions` | `--add-dir` |
 | Codex | `--model` | `--effort` | `--dangerously-bypass-approvals-and-sandbox` | `--add-dir`, on a new turn only in 0.180.0 |
 | Antigravity | `--model` | `--effort` | `--dangerously-skip-permissions` | `--add-dir` |
-| Grok | `--model` | `--reasoning-effort` | `--always-approve` | `--add-dir` |
+| Grok | `--model` | `--reasoning-effort` | `--always-approve` | none: a headless turn given `--add-dir` is refused on 1.0.122 |
 
 hammer chooses no model and holds no model list. Without a request for it, a
 turn runs with the tool's own default model and permissions.
@@ -174,7 +174,7 @@ model from what the tool reported, never from what was requested.
 | Claude Code | `session_id` on its records | `result` text, else the last top-level assistant text | Named in the opening `system` record | `result` record's `is_error` |
 | Codex | `thread.started` | The last completed `agent_message` | Not reported | `turn.completed`, or `turn.failed` and `error` |
 | Antigravity | `init`, `result` | `result` record's `response` | Not reported | `result` record's `status` |
-| Grok | `end` | The `text` records joined | `end` record's usage, when it names exactly one model | `end` without an error, or `end` with one and `error` |
+| Grok | `end` | The `text` records joined | Not reported: the `end` record names what the turn was billed under, which is not the name `--model` accepts | `end` without an error, or `end` with one and `error` |
 
 The outcome hammer reports is 0 when the tool said the turn finished, nonzero
 when it said the turn failed, and absent when it said neither, which is what
@@ -194,8 +194,9 @@ model is unavailable, so hammer takes Copilot's model only from a reply.
 An agent is given a role, and `config.toml` in the hammer home says which
 tool and model each role uses. The roles are the coordinator, the
 coordinator reviewer, the troubleshooter, and the peer writer and peer
-reviewer of a pair set. `hammer config init` writes the file with every tool
-and role listed and nothing chosen. With one tool installed it can be as
+reviewer of a pair set. `hammer config init`, or the first
+`hammer config set`, writes the file with every tool and role listed and
+explained in comments. With one tool installed it can be as
 short as this:
 
 ```toml
@@ -273,8 +274,18 @@ increments that are not built.
 
 ### Where a campaign lives
 
-Everything is under the hammer home, `~/.hammer` unless `HAMMER_HOME` names
-another directory. Nothing is written into the project.
+Everything is under the hammer home, one folder of plain text files. By
+default it is `.hammer` in the folder the program was copied to: beside
+`hammer.pyz`, at the top of a copy of the source folder, or beside the
+`hammer` package folder copied alone. The data therefore moves when the
+folder is copied to another machine and goes when the folder is removed,
+and nothing lands in the user profile. Only a hammer installed with `pip`
+into Python's own package folder keeps it in `~/.hammer`. `HAMMER_HOME`
+names another directory, and `hammer doctor` prints the one in use. Nothing
+is written into the project.
+
+The configuration is TOML, state and results are JSON, input, briefs and
+the ledger are Markdown, and a turn's output is the tool's own JSON lines.
 
 ```text
 <home>/config.toml                 each tool's model, and profiles
@@ -415,8 +426,10 @@ Three limits are worth knowing:
 `hammer view CAMPAIGN` opens a page in your browser that shows every agent,
 every turn it has taken and the output of the turn that is running, and has
 a button for every intervention. `hammer run CAMPAIGN --view` does the same
-from the engine's own terminal. In both you steer hammer and hammer steers
-the agents: nothing types into an agent's tool or attaches to its session.
+from the engine's own terminal, and `hammer` with no command opens the page
+on a choice of campaigns and then runs the one you choose. In all three you
+steer hammer and hammer steers the agents: nothing types into an agent's
+tool or attaches to its session.
 
 The pictures of the page in this section are captures of the real page in
 Chrome 159. They show a demonstration campaign whose turns were run by the
@@ -426,18 +439,59 @@ say so.
 
 ![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open. On the right is the running turn's output, and under it a text box and buttons that name impl-a and the turn they act on](diagrams/16-browser-view.png)
 
+### Where a newcomer starts
+
+`hammer` with no command, or `hammer start`, is meant for someone who has
+never used hammer. In a terminal it asks once which of the installed tools
+and which model to use, then opens the page on a choice: the campaigns
+there are, each with its directory and agents, and a directory to start a
+new one in. The directory hammer was started in is filled in. Folders are
+listed by name and chosen one at a time, or a path is typed; the directory
+can be one repository or a folder that holds several.
+
+![The page hammer opens on. Under "Your campaigns" is the campaign billing with its directory and its one agent, and a button to open it. Under "A new campaign" is the directory hammer was started in, buttons to go up, to the home folder or to a drive, the three folders inside it, a name for the campaign and a button to start a campaign in that directory](diagrams/22-choose-campaign.png)
+
+Choosing binds that run of hammer to the campaign: the engine starts in the
+same process and the page becomes the campaign's page. To open another
+campaign, run `hammer` again.
+
+While no agent of a campaign has had a turn, the page lists what to do
+first and marks what is already done: an engine is running, an agent
+exists, input is queued. Each step that needs you has a link to where it is
+done.
+
+![A new campaign's page with no engine running. A strip at the top says that no engine is running and gives the command that starts one, with a button to copy it. Under it, "Getting started" lists three steps, each marked to do. The Agents column says there are no agents yet and shows the form that adds one: a name and a role](diagrams/23-getting-started.png)
+
+**Tutorial**, in the header and on the first page, opens a page of reading
+matter in a tab of its own, to keep beside the hammer page. It walks through
+a first project in seven steps, each naming where on the page it is done,
+and then covers working with several agents, writing inputs, what an agent
+remembers, what a turn may do, the terminal and where everything is kept. It
+runs no script and asks the server for nothing, so it needs no token.
+
+![The tutorial page. Under the heading "hammer tutorial" are a short introduction, a list of its eight sections, the section "Before you start" with the two commands that choose a tool and a model, and the first step of "Your first project": choose where to work](diagrams/25-tutorial.png)
+
+"How this works", in the header, opens a short explanation of the page: how
+to get an agent working, what to do when a turn does not complete, the
+words the page uses, and what the page is. It ends with the version, as
+`hammer --version` prints it.
+
+![The "How this works" panel: the four steps that get an agent working, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
+
 ### What the page shows
 
-- **The strip at the top** holds what waits for you: each blocked agent with
-  the reason, and buttons to show what happened, retry the turn, retry it in
-  a fresh session, or release the agent without retrying.
-- **Agents** lists each agent with its state, its role and the tool and
-  model its next turn will ask for. For a running turn it shows how long the
+- **The strip at the top** holds what needs you. When no engine is running
+  it says so first, because nothing on the page starts a turn without one,
+  and gives the command with a button to copy it. Each blocked agent
+  follows with the reason, and buttons to show what happened, retry the
+  turn, retry it in a fresh session, or release the agent without retrying.
+  A line under them says what Retry and Release do.
+- **Agents** lists each agent with its state, the tool and model its next
+  turn will ask for, and its role. For a running turn it shows how long the
   turn has run, how long it may run and when its tool last printed anything,
-  so a turn that has stalled is visible. It shows how many turns and
-  compactions the session has had against the limits that bring a fresh
-  session, the reason when the next turn will start one, and the reason when
-  the agent's role cannot run.
+  so a turn that has stalled is visible. It shows the reason when the next
+  turn will start a fresh session, and the reason when the agent's role
+  cannot run. "Add an agent", under the list, takes a name and a role.
 - **Turns** shows every turn of the selected agent, oldest first, with its
   input, its reply, its outcome and where its records are. This is the
   scrollable history. It comes from the turn records, so it goes back to the
@@ -446,20 +500,23 @@ say so.
   model the tool reported, and tells a session the tool confirmed from one
   hammer only asked for. A long input or reply is shortened, with "Show all
   of it" beside it. "Open all" opens every turn, so the browser's own search
-  finds a word anywhere in the history. Inputs that are queued and the
-  agent's ledger follow the turns.
-- **Output** follows the running turn line by line: what the agent said,
+  finds a word anywhere in the history. The reply is marked by a bar at its
+  side, because it is what the turn was for. Inputs that are queued follow
+  the turns, each with "Take this input back", and then the agent's ledger.
+- **Tool output** follows the running turn line by line: what the agent said,
   which tool it called and what failed. "Show this turn's output" on an
   earlier turn shows that turn instead, under a notice that says which turn
   it is, with a button that returns to the newest. With "Scroll to each new
   line" unticked the pane stays where you are reading and counts the lines
-  that arrive below. "Show every record" adds the records hammer has no
+  that arrive below. "Show raw tool records too" adds the records hammer has no
   words for, each as one line naming its type, so nothing is hidden. An
   empty pane says why it is empty.
-- **Steer** queues input for the agent's next turn, adds a note to its
-  ledger, stops its running turn, renews its session, and retries or
-  releases it when it is blocked. Each button names the agent, and the turn
-  where it acts on one.
+- **Steer** queues input for the agent's next turn, saves a note for its
+  future sessions in its ledger, stops its running turn, starts a fresh
+  session at the next turn, and retries or releases it when it is blocked.
+  Each button names the agent, and the turn where it acts on one. Under the
+  buttons a sentence says how many turns and compactions the session has
+  had against the limits that bring a fresh one.
 
 ### A blocked agent
 
@@ -487,6 +544,9 @@ You then choose one of three:
 - **A send happens once.** The send and note buttons are off until hammer
   answers, and only the text that was sent is cleared: what you type in the
   meantime stays.
+- **Input you sent by mistake comes back.** Until a turn takes it, "Take
+  this input back" removes a queued input and returns its text to the box,
+  to change and send again or to delete.
 - **A stop, a retry or a release is for the turn you were looking at.** The
   page sends that turn's number. If the agent has moved on to another turn
   by the time the request arrives, hammer changes nothing and says which
@@ -531,16 +591,18 @@ newest 3,000 lines of a turn and says where the rest are.
 ![How the operator's commands, the browser view and the proposed spy consoles and static report reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
 
 A button does what the matching command does and nothing more. The server
-calls the same functions `hammer agent send`, `note`, `stop`, `retry`,
-`release`, `renew` and `hammer config set` call, so the engine sees a file
-change exactly as if you had typed the command. Input sent to an agent that
+calls the same functions `hammer agent add`, `send`, `withdraw`, `note`,
+`stop`, `retry`, `release`, `renew` and `hammer config set` call, so the
+engine sees a file change exactly as if you had typed the command. The
+reverse holds too: every action of the page has a command, and a test fails
+if the page gains one that the command line lacks. Input sent to an agent that
 is running waits in its inbox until the turn ends.
 
 The engine never knows whether a view is running, and closing the browser
 or stopping `hammer view` changes nothing for a turn. The view keeps no
 state of its own. Agents still reach the runtime only through files, and no
 agent talks to a server. `hammer view` can run with no engine; the page then
-says that queued input waits until one is started.
+says so at the top, with the command that starts one.
 
 ### What protects it
 
@@ -557,8 +619,15 @@ says that queued input waits until one is started.
   domain name that points at your machine.
 - **The page cannot be shown inside a frame**, and its content policy allows
   no script or style but its own.
-- **No file path is ever taken from a request.** A request names an agent
-  and a turn number, and the server builds the path.
+- **For a campaign, no file path is ever taken from a request.** A request
+  names an agent and a turn number, and the server builds the path.
+- **The choice of a campaign takes a directory, and only before a campaign
+  is chosen.** Started by `hammer` with no command, the page can ask for the
+  names of the folders inside a directory and can start a campaign in one.
+  It is given folder names only: no file is named or read. A campaign it
+  starts never lets turns use every tool without confirmation. Once a
+  campaign is chosen, both requests are refused for the rest of that run. A
+  page opened by `hammer view` or `hammer run --view` never has them.
 
 **The address hammer prints is a key.** Whoever has the whole address while
 the view runs, and can run a program on this machine, can read the campaign
@@ -635,20 +704,35 @@ fields without room:
 
 ### The terminal
 
+- `hammer ask "..."` gives an agent input, runs the turn, prints what the
+  tool says and does while it works, and then the reply. It takes the
+  campaign from the directory you are in and the agent when the campaign
+  has one. When another engine is already running the campaign, it queues
+  the input and waits for that engine's turn.
+- `hammer agent show CAMPAIGN AGENT` prints a turn: its input, how it ended
+  and the reply. `--output` adds what the tool said and did, `--list` lists
+  every turn and the queued input, `--ledger` prints the notes, and `--json`
+  prints what the page reads.
 - `hammer run CAMPAIGN --watch` prints one line when a turn starts and one
-  when it ends, with the reason when it did not complete. Ctrl+C ends every
-  running turn and records each as interrupted.
+  when it ends, with the reason when it did not complete, and the first
+  lines of each reply. Ctrl+C ends every running turn and records each as
+  interrupted.
 - `hammer campaign status CAMPAIGN` prints each agent's state, role, turn
   count and block reason, and whether an engine is running. When none is
   and a turn is still marked running, it says that the turn was cut off and
   which command settles it.
-- `hammer agent send`, `note`, `stop`, `retry`, `release` and `renew` are
-  the interventions. Each changes a file, and the engine acts on the change
-  at its next pass. They work from any terminal while the engine runs.
+- `hammer agent send`, `withdraw`, `note`, `stop`, `retry`, `release` and
+  `renew` are the interventions. Each changes a file, and the engine acts on
+  the change at its next pass. They work from any terminal while the engine
+  runs. `hammer send`, `hammer retry` and the other short forms do the same
+  for the campaign of the directory you are in.
+- A command that succeeds names the next one, and a command that is refused
+  for want of a setting names the command that sets it.
 
 You can scroll back through what `hammer run` printed with the terminal's
-own scrollback, and that is all a terminal can offer: hammer prints one line
-per event, so the scrollback never holds an agent's work. In Windows
+own scrollback, which holds the events and the start of each reply and
+never an agent's whole work; `hammer agent show` reads that from the
+records. In Windows
 Terminal that history is 9,001 lines by default, is gone when the window
 closes, and has every agent interleaved.
 
@@ -702,13 +786,14 @@ page write any.
   command.
 - **How promptly Copilot, Claude Code, Antigravity and Grok write their
   records during a turn.** A tool that holds its output until the end would
-  make the Output pane show nothing until then. Codex 0.180.0 writes as it
+  make the Tool output pane show nothing until then. Codex 0.180.0 writes as it
   goes: the view followed a real Codex turn, showing each command and its
-  result within seconds.
+  result within seconds. Turns of the other four have run through the
+  engine, but nobody watched the page while they did.
 - **How readable the other tools' tool-call records are.** The lines for
   Copilot and Claude Code tool calls follow records seen in those tools' own
-  logs, not their headless output. A record hammer does not recognize is
-  still shown, by its type.
+  logs, not their headless output. Grok's follow one recorded headless
+  turn. A record hammer does not recognize is still shown, by its type.
 - **A screen reader.** The page has not been tried with Narrator, NVDA or
   any other. What it announces follows from its markup and is not observed.
 - **A Windows contrast theme on a real desktop, and real browser zoom.**
@@ -820,15 +905,20 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 254 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 289 tests on Python 3.12.10 and on Python 3.13.12 |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |
 | A Claude Code turn runs and resumes | Live on 2.1.358 through `launch`, the same check |
 | A Codex turn runs and resumes | Live on 0.180.0 through `launch`, the same check |
 | An Antigravity turn runs and resumes | Live on 1.6.7 through `launch`; run directly on 1.6.5 |
+| A Grok turn runs and resumes | Live on 1.0.122 through `hammer ask`: the second turn kept the session and recalled the first. Grok refuses a headless turn given another directory, so hammer passes none, and the turn read its brief all the same |
 | A failed turn is read as failed | Recorded Codex and Grok failures are replayed in the suite. The Antigravity case is modeled on a failure seen on 1.6.5. The Claude Code case is written by hand: no failed Claude Code turn was observed |
-| The engine runs and resumes real tools | `hammer run` completed two turns in one session on Copilot 1.0.125 and on Codex 0.180.0, and the second turn recalled the first |
+| The engine runs and resumes each of the five tools | `tools/live_check.py`, which types hammer's own commands: for Codex 0.180.0, Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122, `hammer ask` ran two turns in one session and the second recalled a word from the first |
+| Agents on different tools work in one campaign | The same script: one campaign with an agent on each of the five tools, each tool set for its role in the campaign's own configuration, given input and run by one engine, at most four turns at a time, twice. Every turn completed on the tool its role names, and each second turn recalled its agent's first |
+| One tool's reply can be another tool's input | The same script: for each tool and the next, a writer on the first and a reviewer on the second. The writer's reply, read from hammer's record of the turn, was sent to the reviewer, who answered from it. All five hand-offs completed |
+| `hammer ask` runs a turn and prints the reply | The live checks above, and `AskTests` in `tests/test_commands.py`: only the reply on standard output, an engine that is already running waited for, an engine that stops, an input taken back, a blocked agent, other agents left alone, and the outcome taken from the turn that took the input |
+| `hammer` alone opens the page from the single file | `python hammer.pyz start --no-browser` from a folder of its own: the page offered the directory it was started in, started a campaign there, and the same process ran its engine; the data folder was beside the file |
 | The engine names every failure | A stand-in tool run as a real child process fails, prints nothing, hangs, cannot start, reports another model, reports another session and reports no session; each leaves the agent blocked with the reason (`tests/test_engine.py`) |
 | A tool that hangs, or whose engine is killed, is ended with everything it started | `FailureTests` in `tests/test_engine.py`, on Windows, with the job and with the job refused |
 | An engine that stops at any point loses no block, session or input | `RecoveryTests` in `tests/test_engine.py` put the files in the state each stopping point leaves |
@@ -836,15 +926,18 @@ Everything below ran on Windows 11.
 | A fresh session is given the records | `RenewalTests` in `tests/test_engine.py`, against the stand-in tool |
 | Each role's turns ask for the tool and model the file sets, and a change applies from the next turn | `tests/test_roles.py`: one tool with a model per role, a campaign's own values, a changed model in the same session, a changed tool in a fresh session, and a role with no model refused |
 | A change to the file keeps its comments, and an unsafe change writes nothing | `EditTests` in `tests/test_roles.py`, including every setting of a new file and files written in forms hammer does not edit |
-| The browser view shows a campaign and its buttons act on it | Driven in Chrome 159 against a campaign run by the stand-in tool, 82 checks, among them a reload, every control reached with the Tab key, drafts kept per agent, one send and text typed meanwhile kept, a stop, a retry and a release each carrying its turn, the whole of a shortened input, a note shown in the ledger at once with the list's scroll position kept, new lines counted while not scrolling, a turn of 3,400 lines capped at 3,000 with a notice, an older turn's output marked and left, "Show what happened" for a blocked agent, and where the keyboard goes after each; no script error and no request left this machine |
+| The browser view shows a campaign and its buttons act on it | Driven in Chrome 159 against a campaign run by the stand-in tool, 85 checks, among them a reload, every control reached with the Tab key, drafts kept per agent, one send and text typed meanwhile kept, a stop, a retry and a release each carrying its turn, the whole of a shortened input, a note shown in the ledger at once with the list's scroll position kept, new lines counted while not scrolling, a turn of 3,400 lines capped at 3,000 with a notice, an older turn's output marked and left, "Show what happened" for a blocked agent, and where the keyboard goes after each; no script error and no request left this machine |
 | The Roles and models panel reads and saves the configuration | Driven in Chrome 159: the fallback under each empty field and its change when a tool is chosen, what will be in use after saving, save for every campaign and for one campaign, a setting changed in the file meanwhile not overwritten and the typed value kept, a field changed back during a save, discard, and a close refused while a change is unsaved |
 | The page can be used at high zoom, in the dark theme and with forced colors | In Chrome 159: windows the size of a 1500 by 950 window at 200% and at 400% zoom did not scroll sideways, and a field and the save button of the panel could each be brought into view; captures in the dark theme, with forced colors emulated and at a width of 700 pixels were read. The contrast of text, status marks, control borders and focus outlines was computed from the page's colors |
+| A newcomer can start from the page alone | Driven in Chrome 159 from the page `hammer` opens on, 50 checks: the campaigns listed, folders browsed by name, a bad path and a bad name refused in words, a campaign started and the folder listing then closed, the strip that says no engine runs, the first steps marked as they are done, the explanation opened and closed by keyboard, an agent added, input sent with no engine, input taken back with the text returned and text already typed kept, a first turn and its reply, a blocked agent explained, and a width of 400 pixels |
+| The tutorial is reading matter and nothing more | In Chrome 159, 8 checks: it opens without the token, asks the server for nothing but itself, runs no script, shows the version, each contents link reaches its section, and nothing scrolls sideways at 1500 or at 375 pixels. `tests/test_view.py` checks its policy and that every link in it leads inside it |
 | The view's server reports every record and never a wrong state | `StateTests`, `ActionTests` and `RecordTests` in `tests/test_view.py`: a text one character over the excerpt, a queued input read whole, a turn with no result or an unreadable one, a stop, retry or release meant for another turn, a stop before the tool starts, a malformed record, a last record with no line feed, and output longer than one read |
 | The view follows a real tool's turn as it happens | During a Codex 0.180.0 turn run by `hammer run`, a view in another terminal showed the agent's messages, commands and results within seconds, in Chrome with no script error |
 | The view refuses what it should | `ProtectionTests` and `SettingsTests` in `tests/test_view.py`: no token, another host, another origin, a browser's request for leave, a path in a request, and a malformed or oversized change |
 | A real reviewing turn ran through the engine | A Codex 0.180.0 agent on `gpt-6.3-astra` reviewed this repository in one turn of four minutes through `hammer run`; its 24 findings were each checked against the code and acted on |
 | A second review ran through the engine and was acted on | The same tool and model reviewed the browser view, the roles and the engine in one turn of six minutes: 17 findings on use and accessibility, 2 on what the documents say about security, 21 defects and 7 suggestions. Each was checked against the code. All 40 findings were acted on; what could not be checked here, a screen reader above all, is listed under "Not verified" |
-| A campaign carries on after its engine is killed | Live on Codex 0.180.0: the engine was killed while turn 2 ran, and the tool ended with it. `hammer campaign status` said the turn was cut off, the next `hammer run` recorded it as interrupted, and `hammer agent retry` ran it again as turn 3 in the same session. [How to use hammer](how-to-use.md#6-carry-on-after-an-interruption) holds the transcript |
+| A third review ran through `hammer ask` and was acted on | The same tool and model reviewed the page-first start, the short commands and the data folder in one turn: 3 defects to fix first, 11 more and 1 to consider, with 7 suggestions. Each was checked against the code. All 15 were acted on, and 4 of the suggestions; a time limit on `hammer ask`'s waiting was left out |
+| A campaign carries on after its engine is killed | Live on Codex 0.180.0: the engine was killed while turn 2 ran, and the tool ended with it. `hammer campaign status` said the turn was cut off, the next `hammer run` recorded it as interrupted, and `hammer agent retry` ran it again as turn 3 in the same session. [How to use hammer](how-to-use.md#carry-on-after-an-interruption) holds the transcript |
 | A fresh session on a real tool is given the records | Live on Codex 0.180.0: a turn started in a fresh session and the agent read the brief that lists its earlier turns. The service then refused that turn. The next turn continued the fresh session, and the agent answered a question about its earlier turns correctly after reading their records |
 | Copilot loads skills hammer installed | `copilot skill list` on 1.0.125 showed them enabled in a project |
 | Nothing shipped depends on Orca or Node.js | `tests/test_independence.py` scans every file under `src/hammer` |
@@ -854,25 +947,31 @@ Each live check used a short prompt and the tool's default permissions.
 Not verified:
 
 - **Python 3.14.5.** It is not installed here. The suite has not run on it.
-- **A successful Grok turn.** The service refused the turn because the
-  account's usage balance was exhausted. hammer's reading of a successful Grok
-  turn follows the guide Grok installs, and `doctor` marks Grok unverified.
 - **Permissions.** No live turn used the option that runs every tool without
   confirmation, and no live turn changed a file. Live Codex turns ran
   commands that only read, which Codex allows by default. A real agent turn
   that changes files needs more: a headless Copilot turn denies any tool use
-  that no rule allows. The directory grant has been used live on Copilot and
-  on a new Codex turn only.
-- **The engine on other tools and platforms.** It has run live with Copilot
-  and Codex on Windows. Claude Code, Antigravity, Grok, Linux and macOS are
-  not observed under the engine.
+  that no rule allows. What Claude Code, Antigravity and Grok deny by
+  default in a headless turn has not been looked at.
+- **Real work on the other four tools.** Their live turns were short: recall
+  a word, repeat a word. Only Codex has done a long turn through hammer.
+- **Agents that steer each other.** In the live hand-offs a script carried
+  one agent's reply to the next, as an operator does today. No agent has
+  sent another agent input by itself.
+- **The engine on other platforms.** It has run live on Windows only. Linux
+  and macOS are not observed.
+- **The terminal questions of a first run.** `hammer` and `hammer ask` ask
+  for a tool, a model and a campaign name when run in a terminal for the
+  first time. The suite answers them through a stand-in for the keyboard;
+  nobody has typed them at a real terminal.
 - **A fresh session's first turn completing on a real tool, and compaction
   records in headless output.** On Codex a fresh session started and used
   its records, but the service refused its first turn. Only the stand-in
   tool has completed one.
 - **The browser view with a tool other than Codex, in another browser, or
   on the target machine.** It has followed one real Codex turn and
-  otherwise the stand-in tool, in Chrome on the development machine.
+  otherwise the stand-in tool, in Chrome on the development machine. The
+  page's list of folders has run on Windows only.
 - **The browser view with a screen reader, on a real Windows contrast
   theme, or at a real browser zoom.** What it announces follows from its
   markup. Forced colors and zoom were emulated in Chrome.
@@ -883,7 +982,10 @@ Not verified:
   ran on it through hammer.
 - **Skills in the other four tools.** No hammer-installed skill has been
   loaded in Claude Code, Codex, Antigravity or Grok.
-- **The target machine, Linux and macOS.**
+- **The target machine, Linux and macOS.** hammer has run on Windows only.
+  On a Mac it is experimental: written to work there and never run there.
+  [How to use hammer](how-to-use.md#on-a-mac-experimental) has the commands
+  for a Mac and says what to run first.
 
 [Compatibility](compatibility.rst) keeps the full record per tool.
 
@@ -900,18 +1002,25 @@ python tools/build_pyz.py                 # writes dist\hammer.pyz
 python dist\hammer.pyz doctor             # the single file gives the same answer
 ```
 
+To run small real turns on the tools you have, alone and together, name each
+tool with a model it accepts. This uses each tool's account:
+
+```powershell
+python tools/live_check.py --model copilot=THE-MODEL-NAME --model codex=THE-MODEL-NAME
+```
+
 To run an agent, with a scratch hammer home so that nothing touches your real
 one. Put a model name your Copilot accepts in place of `THE-MODEL-NAME`:
 
 ```powershell
 $env:HAMMER_HOME = "$env:TEMP\hammer-home"
-python -m hammer config init
 python -m hammer config set defaults.provider copilot
 python -m hammer config set models.copilot THE-MODEL-NAME
 python -m hammer campaign new demo --workspace .
 python -m hammer agent add demo alpha --role coordinator
 python -m hammer agent send demo alpha "Reply with the single word: ready"
 python -m hammer run demo
+python -m hammer agent show demo alpha                          # the turn's input, outcome and reply
 python -m hammer campaign status demo
 python -m hammer agent note demo alpha "Decided X because Y."   # kept for every fresh session
 python -m hammer agent renew demo alpha                         # the next turn starts a fresh session

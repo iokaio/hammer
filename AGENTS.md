@@ -23,6 +23,14 @@ command-line tool. Every rule below protects that.
   Never substitute a model, effort or tool silently: refuse and say why.
 - **No fixed model list.** Models come from operator configuration and from
   what a tool reports.
+- **The data stays beside the program.** hammer's home defaults to `.hammer`
+  next to `hammer.pyz` or the source folder, so that copying or removing
+  one folder moves or removes everything. Write nothing to the user profile
+  or into a workspace.
+- **Every action of the page is a command.** Whatever the browser page can
+  do, a documented command can do, so a script or an agent can drive hammer.
+- **The version is `9000.42.N` for good.** Only the last number rises.
+  `hammer --version` and the pages print `HAL 9000.42.N`.
 
 ## Layout
 
@@ -44,6 +52,8 @@ In PowerShell: `$env:PYTHONPATH = 'src'; python -m unittest discover -s tests`.
 Run it on Python 3.12 and on the newest interpreter available. A test that
 needs a live AI tool does not belong in the suite; record such a check in
 `docs/compatibility.rst` with the tool version it ran on.
+`python tools/live_check.py --model TOOL=MODEL` makes such checks on each
+tool named, alone and together.
 
 ## Bundled skills
 

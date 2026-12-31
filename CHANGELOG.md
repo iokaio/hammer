@@ -1,9 +1,60 @@
 # Changelog
 
 What changed in hammer, newest first. hammer has no released version yet;
-everything below is on the `main` branch as version 0.1.0.
+everything below is on the way to its first release, 9000.42.1. The version
+stays `9000.42.N` for good: each release adds one to the last number.
 
-## 0.1.0, unreleased
+## 9000.42.1, unreleased
+
+### Starting out
+
+- `hammer` with no command opens a page in the browser. There you open a
+  campaign or start one in any directory, chosen by folder or typed, and
+  the same command then runs that campaign's turns. In a terminal it first
+  asks which installed tool and which model to use.
+- The page carries a tutorial, which walks through a first project and how
+  to work well with several agents, and "How this works", which explains
+  the page and its words. While no agent has had a turn, the page lists
+  what to do first and marks what is done.
+- The page adds agents, takes queued input back with its text returned,
+  says at the top when no engine is running and gives the command, and
+  explains what Retry and Release do beside a blocked agent.
+- hammer keeps its data in `.hammer` beside the program, so one folder is
+  copied to move it and removed to remove it. `HAMMER_HOME` names another
+  place, and a hammer installed with `pip` still uses `~/.hammer`. **An
+  earlier copy kept its data in `~/.hammer`:** move that folder beside the
+  program, or set `HAMMER_HOME` to it.
+- `hammer --version` prints `HAL 9000.42.1`, and so do the pages.
+- On a Mac hammer is experimental: written to work there, never run there.
+  The guide has the commands.
+
+### The terminal and scripts
+
+- `hammer ask "..."` gives an agent input, runs the turn and prints the
+  reply. It takes the campaign from the directory it runs in and the agent
+  when there is one, starts no other agent's turns, and waits when another
+  engine is running the campaign.
+- `hammer send`, `show`, `status`, `withdraw`, `stop`, `retry`, `release`,
+  `renew` and `note` are short forms for the campaign of the current
+  directory. They refuse, listing the choices, when there are several.
+- `hammer agent show` prints a turn, with `--output` what the tool did,
+  with `--list` every turn and the queued input, with `--ledger` the notes.
+  `hammer agent withdraw` takes queued input back.
+- `--json` on `status` and `show` prints what the page reads. Every action
+  of the page has a command, and `hammer --help` has a section for scripts
+  with the exit statuses.
+- A command that succeeds names the next one. A command refused for want of
+  a setting names the command that sets it. `hammer run` prints the first
+  lines of each reply.
+
+### The AI tools
+
+- Turns have run through the engine on each of the five tools, alone, all
+  five in one campaign, and with one tool's reply as another's input.
+  `tools/live_check.py` repeats those checks on the tools you name.
+- Grok is no longer marked unverified. hammer passes Grok no other
+  directory, because a headless Grok turn refuses one, reports no model for
+  it, and joins what Grok says piece by piece into whole lines.
 
 ### The browser view
 

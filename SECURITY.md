@@ -24,11 +24,21 @@ hammer runs AI command-line tools on your machine with your account, and
 keeps its records as files you own. These are the boundaries it is built to
 hold, and a way through any of them is a vulnerability:
 
-- **The browser view.** `hammer view` listens on `127.0.0.1` only. Every
-  request for data or for a change must carry a token made when the view
-  starts; a request must name the view as its host; a change must come from
-  the view's own page as JSON; the page cannot be framed and runs no script
-  or style but its own; and no file path is taken from a request.
+- **The browser view.** `hammer`, `hammer view` and `hammer run --view`
+  listen on `127.0.0.1` only. Every request for data or for a change must
+  carry a token made when the view starts; a request must name the view as
+  its host; a change must come from the view's own page as JSON; the page
+  cannot be framed and runs no script or style but its own; and, for a
+  campaign, no file path is taken from a request.
+- **The choice of a campaign.** Started with no command, hammer's page can
+  list the names of the folders inside a directory and start a campaign in
+  one. It is given folder names only and no file's name or contents, it
+  never creates a campaign whose turns may use every tool without
+  confirmation, and both requests are refused once a campaign is chosen. A
+  page opened for one campaign never has them.
+- **The tutorial page.** It is served without the token because it holds
+  nothing of yours: it is the same text on every machine, runs no script
+  and asks the server for nothing.
 - **Ending a tool.** On Windows a turn's tool and everything it started are
   ended when the turn is stopped, runs past its time limit, or loses its
   engine.
@@ -43,7 +53,7 @@ it:
 
 - **Software already running as you**, and anyone who can read the hammer
   home. The records hold every prompt and every reply.
-- **The address `hammer view` prints.** It is a key for as long as the
+- **The address hammer prints for its page.** It is a key for as long as the
   command runs. Anyone who has the whole address and can run a program on
   the machine can read the campaign and steer its agents. Do not share it.
 - **What an agent does.** An AI tool acts with the permissions you give it.

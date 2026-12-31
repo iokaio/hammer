@@ -1,6 +1,6 @@
-# hammer
+# Hammer Agent Layer (HAL 9000.42.x)
 
-hammer is a Python program for running coordinated AI work on a machine where
+`hammer` is a Python program for running coordinated AI work on a machine where
 you can install nothing else. It needs Python 3.12 or later and an AI
 command-line tool that is already there, such as GitHub Copilot CLI. It uses
 only the Python standard library and depends on no other orchestration
@@ -17,6 +17,126 @@ diagrams, screen captures and the evidence behind each claim.
 **[How to use hammer](docs/how-to-use.md)** walks through a first campaign
 with real transcripts: starting it, running it, watching it, and carrying
 on after a restart, a stopped engine or a failed turn.
+
+## Start here
+
+hammer is one file, `hammer.pyz`, and it does not go into your project.
+
+**1. Build the file.** In this repository, with Python 3.12 or later:
+
+```sh
+python tools/build_pyz.py          # writes dist/hammer.pyz
+```
+
+**2. Give it a folder of its own, outside your code.** Copy
+`dist/hammer.pyz` there. hammer keeps its settings and records in a
+`.hammer` folder beside the file, so this folder is where hammer lives. The
+examples below use `C:\tools\hammer`, with a project in
+`D:\work\orders-service`:
+
+```text
+C:\tools\hammer\             hammer lives here
+    hammer.pyz
+    .hammer\                 made on first use: settings, campaigns, every turn
+
+D:\work\orders-service\      your project: nothing of hammer's is put here
+```
+
+**3. Run it, naming the file by its path.** `python` must be told where
+`hammer.pyz` is, and that depends on where your terminal is open:
+
+```powershell
+# Terminal open in the project, the usual case:
+D:\work\orders-service> python C:\tools\hammer\hammer.pyz
+
+# Terminal open in hammer's own folder: the file name alone is enough
+C:\tools\hammer> python hammer.pyz
+
+# Terminal open anywhere else: the same full path works
+C:\Users\you> python C:\tools\hammer\hammer.pyz
+```
+
+On a Mac the steps are the same; [On a Mac](#on-a-mac-experimental) below
+has the commands.
+
+It asks once which installed AI tool and model to use, then opens a page in
+your browser. On that page you choose the directory the agents work in, so
+the page works wherever the terminal was open: the terminal's directory is
+only the one offered first. The page's **Tutorial** walks through a first
+project.
+
+To save typing the path, define a short command once. In PowerShell, add
+this line to your profile (`notepad $PROFILE`):
+
+```powershell
+function hammer { python C:\tools\hammer\hammer.pyz @args }
+```
+
+After that, `hammer` alone does the same from any directory, and the rest
+of this documentation writes commands that way.
+
+**To stay in the terminal instead,** open it in the project, because the
+short commands act on the campaign of the directory you are in:
+
+```powershell
+D:\work\orders-service> python C:\tools\hammer\hammer.pyz ask "Summarise what this repository does"
+```
+
+That runs one turn and prints the reply.
+
+To move hammer and all its campaigns to another machine, copy
+`C:\tools\hammer` whole. To remove it, delete that folder: nothing is left
+behind, in your projects or your user profile.
+
+### On a Mac (experimental)
+
+**hammer has never been run on a Mac.** It is written to work there, in
+Python's standard library only, but every check so far was made on Windows.
+Treat it as experimental on macOS until someone has run it, and please
+[report](CONTRIBUTING.md) what you find. Before relying on it, run the test
+suite on the Mac, from this repository:
+
+```sh
+PYTHONPATH=src python3 -m unittest discover -s tests
+```
+
+The steps are those above, with `python3` and the Mac's paths. hammer needs
+Python 3.12 or later, and the `python3` that comes with Apple's developer
+tools is older, so check first:
+
+```sh
+python3 --version                         # must say 3.12 or later
+python3 tools/build_pyz.py                # writes dist/hammer.pyz
+mkdir -p ~/tools/hammer                   # hammer's own folder, outside your code
+cp dist/hammer.pyz ~/tools/hammer/
+```
+
+Then run it by its path, from wherever the terminal is open:
+
+```sh
+cd ~/work/orders-service                  # the project, the usual case
+python3 ~/tools/hammer/hammer.pyz
+
+cd ~/tools/hammer                         # hammer's own folder: the name alone is enough
+python3 hammer.pyz
+```
+
+To save typing the path, add this line to `~/.zshrc` and open a new
+terminal. After that, `hammer` alone works from any directory:
+
+```sh
+alias hammer='python3 ~/tools/hammer/hammer.pyz'
+```
+
+hammer's records are in `~/tools/hammer/.hammer`. Finder hides a folder
+whose name starts with a dot: press Command-Shift-period to show it, or use
+`ls -a ~/tools/hammer`. Ctrl+C stops hammer on a Mac as it does on Windows.
+
+What is unverified on a Mac is everything that depends on the system:
+finding the AI tools, ending a turn's tool and everything it started,
+the locks that keep two commands from writing at once, and the list of
+folders on the page. `python3 tools/live_check.py --model TOOL=MODEL` runs
+two small real turns on a tool you name and says whether they worked.
 
 ## What works today
 
@@ -37,29 +157,45 @@ hammer can:
 - take the tool and model of each role (coordinator, coordinator reviewer,
   troubleshooter, and sets of peer writer and peer reviewer) from a text
   file you edit, or change from the command line or the browser;
-- show a campaign in your browser, where you read every turn, follow the
-  running one, steer an agent, stop its turn and set each role's model;
+- open in your browser, where you choose a campaign or start one in any
+  directory, add agents, read every turn, follow the running one, steer an
+  agent, stop its turn and set each role's model;
+- teach itself: the page carries a tutorial that walks through a first
+  project, and an explanation of every word it uses;
+- do the same from a terminal or a script: every action of the page is a
+  command, the everyday ones need no names (`hammer ask`, `hammer show`,
+  `hammer status`), and `--json` prints what the page reads;
+- keep everything it knows as plain text in one folder beside the program;
 - install, verify and remove the skills it carries;
 - display a plan status file.
 
-A new turn and a resumed turn have run on live Copilot CLI 1.0.125, Claude
-Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.7 on Windows. No successful
-Grok turn has been observed, and hammer says so wherever it lists Grok.
-[Compatibility](docs/compatibility.rst) lists what is verified on which
-versions.
+Everything hammer does was observed on Windows 11. On a Mac it is
+experimental: written to work there and never run there.
 
-`hammer run` has completed two turns in one session on live Copilot CLI
-1.0.125 and on Codex 0.180.0. On Codex 0.180.0 a turn whose engine was
-killed was recorded as interrupted by the next engine and retried in the
-same session. A fresh session has started on Codex and read the records it
-was given, but its first turn was refused by the service; a fresh session's
-first turn has completed only on the stand-in tool of the test suite. The
-browser view has been driven in Chrome against the stand-in tool, and has
-followed one real Codex turn as it ran. It has not been tried with a screen
-reader. Agents cannot yet send each other messages, work as pairs or be
-directed by a coordinator; those are the next increments of the plan, and
-until then a role decides only which tool and model an agent's turns ask
-for.
+On each of the five tools a new turn and a resumed turn have run through
+`hammer ask`: Copilot CLI 1.0.125, Claude Code 2.1.358, Codex 0.180.0,
+Antigravity 1.6.7 and Grok 1.0.122. The five have also run in one campaign,
+each agent on a different tool under one engine, and each tool's reply has
+been handed to the next tool as its input. Those turns were short; only
+Codex has done long work through hammer.
+[Compatibility](docs/compatibility.rst) lists what is verified on which
+versions, and `python tools/live_check.py --model TOOL=MODEL` repeats the
+checks on the tools you have.
+
+On Codex 0.180.0 a turn whose engine was killed was recorded as interrupted
+by the next engine and retried in the same session. `hammer` with no
+command, run from the single file, has opened its page and started a
+campaign's engine there. A fresh session has started on Codex and read the
+records it was given, but its first turn was refused by the service; a
+fresh session's first turn has completed only on the stand-in tool of the
+test suite. The page has been driven in Chrome against the stand-in tool,
+and has followed one real Codex turn as it ran. It has not been tried with
+a screen reader.
+
+Agents cannot yet send each other messages, work as pairs or be directed by
+a coordinator; those are the next increments of the plan. Until then you
+carry the work from one agent to the next, and a role decides only which
+tool and model an agent's turns ask for.
 
 ## Put it on a locked-down machine
 
@@ -85,14 +221,17 @@ adds a `hammer` command.
 
 ## Run agents
 
-Say once which tool and model each role uses:
+[Start here](#start-here) is the short way. This is the same, one explicit
+command at a time. Say once which tool and model each role uses:
 
 ```sh
-hammer config init        # writes config.toml in the hammer home
+hammer config set defaults.provider copilot
+hammer config set models.copilot the-model-name
 ```
 
-Open the file it names and fill it in. hammer ships no model names. With one
-tool installed, the roles differ only in the model each one sets:
+The first of these writes `config.toml`, with every setting explained in
+comments. hammer ships no model names. With one tool installed, the roles
+differ only in the model each one sets:
 
 ```toml
 [defaults]
@@ -117,8 +256,8 @@ and `effort` where it sets them, else the tool under `[defaults]` and that
 tool's model under `[models]`. A peer writer and reviewer are set together
 as a pair set; `[pairs.planning.writer]` starts a second set named
 `planning`. The same values can be set with
-`hammer config set roles.coordinator.model NAME` or in the browser view,
-and both keep the file's comments. A change applies from each agent's next
+`hammer config set roles.coordinator.model NAME` or under "Roles and
+models" on the page, and both keep the file's comments. A change applies from each agent's next
 turn.
 
 Then create a campaign for a directory, add an agent, give it input and run:
@@ -128,6 +267,7 @@ hammer campaign new demo --workspace path/to/project
 hammer agent add demo lead --role coordinator
 hammer agent send demo lead --file brief.md
 hammer run demo --view
+hammer agent show demo lead
 hammer campaign status demo
 ```
 
@@ -135,17 +275,21 @@ hammer campaign status demo
 every agent and turn and has a button for each intervention.
 `hammer view demo` opens the same page from another terminal. Only your
 machine can reach the page, and only with the address hammer prints.
+`hammer agent show` prints a turn's input, how it ended and the reply.
 
-Everything a campaign knows is kept in the hammer home, `~/.hammer` unless
-`HAMMER_HOME` names another directory, and nothing is written into the
-project. A blocked agent waits for `hammer agent retry` or
-`hammer agent release`.
+Everything a campaign knows is kept in hammer's data folder: `.hammer`
+beside `hammer.pyz` or at the top of a copy of the source folder,
+`~/.hammer` when hammer was installed with `pip`, or the directory
+`HAMMER_HOME` names. `hammer doctor` prints which. It is all plain text:
+TOML for the configuration, JSON for state and results, Markdown for input
+and notes. Nothing is written into the project. A blocked agent waits for
+`hammer agent retry` or `hammer agent release`.
 
 After a restart or a stopped engine, run `hammer campaign status demo` and
 then `hammer run demo` again: queued input is still queued, a turn that was
 cut off is recorded as interrupted, and `hammer agent retry` gives its agent
 the same input again in the same session.
-[How to use hammer](docs/how-to-use.md#6-carry-on-after-an-interruption)
+[How to use hammer](docs/how-to-use.md#carry-on-after-an-interruption)
 covers each kind of interruption.
 
 An agent's session is replaced by a fresh one after 40 turns or 3
@@ -156,34 +300,60 @@ in full. `hammer agent renew` asks for one at the next turn.
 
 ## Commands
 
-`hammer --help` lists the commands and the order of a first run, and
+`hammer --help` lists the commands, the short way and the order of a first
+run, the words hammer uses, and what a script needs to know.
 `hammer COMMAND --help` and `hammer COMMAND ACTION --help` explain each one.
 
+The everyday commands take the campaign from the directory you are in and
+the agent when the campaign has one; `--campaign NAME` and the agent's name
+say otherwise:
+
 ```sh
-hammer doctor                                  # check Python, AI tools and skills
+hammer                                         # open hammer in your browser; the same as hammer start
+hammer ask TEXT [--to AGENT]                   # give input, run the turn, print the reply; or --file PATH
+hammer send TEXT [--to AGENT]                  # queue input without running it
+hammer show [AGENT] [--turn N] [--output] [--list] [--ledger] [--json]
+hammer status [NAME] [--json]                  # a campaign's agents and whether an engine runs
+hammer withdraw [AGENT] [--input N]            # take queued input back
+hammer stop [AGENT] [--turn N]
+hammer retry [AGENT] [--new-session] [--turn N]
+hammer release [AGENT] [--turn N]
+hammer renew [AGENT]
+hammer note TEXT [--to AGENT]
+hammer run [NAME] [--watch] [--view]
+hammer view [NAME]
+```
+
+The explicit commands name everything and are the ones for a script:
+
+```sh
+hammer doctor                                  # where the data is; Python, AI tools and skills
 hammer providers [--probe]                     # list AI tools; --probe runs each one
 hammer skills list                             # skills carried in this copy
 hammer skills install [NAME ...] --provider copilot [--scope project]
 hammer skills verify --provider copilot
 hammer skills uninstall [NAME ...] --provider copilot
-hammer config init                             # write a config.toml to fill in
+hammer config init                             # write a config.toml to fill in; config set does this too
 hammer config show [CAMPAIGN]                  # the tool and model each role uses
 hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.model
 hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N]
 hammer campaign list
-hammer campaign status NAME                    # each agent's status, turns and block reason; whether an engine runs
+hammer campaign status NAME [--json]           # each agent's status, turns and block reason; whether an engine runs
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
-hammer agent retry CAMPAIGN NAME [--new-session]
-hammer agent release CAMPAIGN NAME
+hammer agent show CAMPAIGN NAME [--turn N] [--output] [--list] [--ledger] [--json]
+hammer agent withdraw CAMPAIGN NAME [--input N]   # take queued input back
+hammer agent retry CAMPAIGN NAME [--new-session] [--turn N]
+hammer agent release CAMPAIGN NAME [--turn N]
 hammer agent stop CAMPAIGN NAME [--turn N]     # end the agent's running turn, or only turn N
 hammer agent renew CAMPAIGN NAME               # a fresh session at the next turn
 hammer agent note CAMPAIGN NAME TEXT           # a decision and its reason; or --file PATH
 hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input
 hammer view CAMPAIGN [--port N] [--no-browser] # the campaign in your browser
 hammer status examples/plan.json               # show a plan status file
+hammer --version                               # prints HAL 9000.42.1
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C
 ```
 
