@@ -30,10 +30,11 @@ headless turns when it documents every capability a turn requires, whatever
 its version. The baseline is the oldest version with recorded evidence; it is
 reported and never gates a run.
 
-"Through hammer" below means that ``launch.turn_command`` built the command, a
-throwaway script ran it, and ``launch.read_turn`` read the output. hammer has
-no command that runs a turn yet. Every check ran on Windows 11 with the tool's
-default model and permissions.
+"Through hammer" in this table means that ``launch.turn_command`` built the
+command, a throwaway script ran it, and ``launch.read_turn`` read the output.
+These checks were made before ``hammer run`` existed, each on Windows 11 with
+the tool's default model and permissions. What ``hammer run`` itself has done
+with a real tool is under `The engine`_.
 
 ============  ========  ======================================================
 Tool          Baseline  Observed
@@ -61,8 +62,10 @@ Grok          none      Unverified. On 1.0.122 the turn hammer built reached
 ============  ========  ======================================================
 
 Not verified on any tool: the options that let a turn use every tool without
-confirmation, and the options that grant another directory. hammer passes them
-only where the help text documents them, and no live turn has used them.
+confirmation. hammer passes them only where the help text documents them, and
+no live turn has used them. The option that grants another directory has been
+used live by the engine on Copilot 1.0.125, on new and resumed turns, and on
+a new Codex 0.180.0 turn; it is unverified on the other tools.
 
 What each tool reports
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -136,15 +139,32 @@ agent and one Codex agent, each given two inputs in two runs of the engine:
   grant, because Codex's resume subcommand documents none, and read its brief
   all the same.
 
+A third run used the engine for real work. A Codex 0.180.0 agent on
+``gpt-6.3-astra`` was given a brief asking for a review of this repository
+and completed it in one turn of four minutes, reading the code and running
+tests in a snapshot of the checkout under Codex's default permissions. Codex
+does not report the model that answered, so the model is the one requested.
+
 The suite runs the engine's other behavior against a stand-in tool that is a
-real child process: failure, silence, a time limit, an engine that is killed,
-a second engine, a model other than the one requested and a concurrency
-limit. Those checks pass on Windows 11 with Python 3.12.10 and 3.13.12.
+real child process: failure, silence, a tool that cannot start, a time limit,
+an engine that is killed, an engine stopped at each point between its writes,
+a second engine, a model or session other than the one requested, a
+concurrency limit, senders working while the engine consumes, and session
+renewal. Those checks pass on Windows 11 with Python 3.12.10 and 3.13.12.
+
+Session renewal counts the compactions a tool reports. hammer counts
+Copilot's ``session.compaction_complete`` records and Claude Code's
+``compact_boundary`` records, names taken from session logs those tools
+wrote on the development machine. Whether either appears in headless output
+has not been observed, and no record of the kind is known for Codex,
+Antigravity or Grok, so on those the turn count alone decides.
 
 Not observed: the engine with Claude Code, Antigravity or Grok; a turn that
-changes files or runs commands; a turn that needs a permission the tool's
-defaults deny; the engine on Linux or macOS, where ending a tool's process
-tree is written and has never run.
+changes files; a turn that needs a permission the tool's defaults deny;
+session renewal on a real tool; the engine on Linux or macOS, where ending a
+tool's process tree and the file locks are written and have never run; and
+starting a tool suspended on a machine whose security software watches for
+it.
 
 Skill directories
 -----------------

@@ -1,7 +1,10 @@
 import contextlib
 import io
+import json
 import os
+import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,9 +30,22 @@ class StoreCase(unittest.TestCase):
 
 class HomeTests(unittest.TestCase):
     def test_the_home_is_the_variable_when_set_and_a_directory_in_the_user_home_otherwise(self):
-        self.assertEqual(store.home({"HAMMER_HOME": "/somewhere/else"}), Path("/somewhere/else"))
+        self.assertEqual(store.home({"HAMMER_HOME": "/somewhere/else"}), Path(os.path.abspath("/somewhere/else")))
         self.assertEqual(store.home({}), Path.home() / ".hammer")
         self.assertEqual(store.home({"HAMMER_HOME": ""}), Path.home() / ".hammer")
+
+    def test_a_relative_home_is_made_absolute_because_agents_work_in_another_directory(self):
+        self.assertEqual(store.home({"HAMMER_HOME": "records"}), Path.cwd() / "records")
+        with tempfile.TemporaryDirectory() as directory:
+            before = os.getcwd()
+            os.chdir(directory)
+            try:
+                os.mkdir("records")
+                campaign = store.create_campaign("records", "work", directory)
+                self.assertTrue(campaign.directory.is_absolute())
+                self.assertTrue(store.open_campaign("records", "work").directory.is_absolute())
+            finally:
+                os.chdir(before)
 
 
 class CampaignTests(StoreCase):
@@ -66,12 +82,64 @@ class CampaignTests(StoreCase):
     def test_a_state_file_of_another_format_or_version_is_refused_and_left_unchanged(self):
         campaign = self.campaign()
         path = campaign.directory / "campaign.json"
-        for text in ('{"format": "hammer campaign", "version": 2}', '{"format": "something else", "version": 1}', "[1, 2]", "not json"):
+        valid = json.loads(path.read_text(encoding="utf-8"))
+        store.open_campaign(self.home, "work")
+        texts = [json.dumps({**valid, "version": 2}), json.dumps({**valid, "format": "something else"}), "[1, 2]", "not json"]
+        for text in texts:
             with self.subTest(text=text):
                 path.write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(store.StoreError, "left unchanged"):
                     store.open_campaign(self.home, "work")
                 self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_a_setting_of_the_wrong_kind_is_refused_by_name_and_never_converted(self):
+        campaign = self.campaign()
+        path = campaign.directory / "campaign.json"
+        valid = json.loads(path.read_text(encoding="utf-8"))
+        cases = {
+            "allow_all_tools": ["false", 1, None],
+            "concurrency": [0, -1, True, 2.0, "4"],
+            "turn_time_limit_seconds": [0, -5, "60", True, float("inf"), float("nan")],
+            "renew_after_turns": [0, "40", True],
+            "renew_after_compactions": [0, 1.5],
+        }
+        for key, values in cases.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    text = json.dumps({**valid, "settings": {**valid["settings"], key: value}})
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaisesRegex(store.StoreError, f"settings.{key} is .* but must be .*left unchanged"):
+                        store.open_campaign(self.home, "work")
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+        for key in ("allow_all_tools", "concurrency", "turn_time_limit_seconds"):
+            with self.subTest(missing=key):
+                settings = {name: value for name, value in valid["settings"].items() if name != key}
+                path.write_text(json.dumps({**valid, "settings": settings}), encoding="utf-8")
+                with self.assertRaisesRegex(store.StoreError, f"settings.{key} is missing"):
+                    store.open_campaign(self.home, "work")
+        for change, message in (({"name": "other"}, "names campaign 'other'"), ({"workspace": 5}, "workspace must be a directory path"), ({"settings": []}, "settings is missing")):
+            with self.subTest(change=change):
+                path.write_text(json.dumps({**valid, **change}), encoding="utf-8")
+                with self.assertRaisesRegex(store.StoreError, message):
+                    store.open_campaign(self.home, "work")
+
+    def test_a_campaign_made_before_sessions_were_renewed_opens_with_the_default_limits(self):
+        campaign = self.campaign()
+        path = campaign.directory / "campaign.json"
+        valid = json.loads(path.read_text(encoding="utf-8"))
+        settings = {name: value for name, value in valid["settings"].items() if not name.startswith("renew_")}
+        path.write_text(json.dumps({**valid, "settings": settings}), encoding="utf-8")
+
+        opened = store.open_campaign(self.home, "work")
+
+        self.assertEqual((opened.renew_after_turns, opened.renew_after_compactions), (40, 3))
+
+    def test_the_renewal_limits_are_kept(self):
+        store.create_campaign(self.home, "work", self.workspace, renew_after_turns=12, renew_after_compactions=1)
+        opened = store.open_campaign(self.home, "work")
+        self.assertEqual((opened.renew_after_turns, opened.renew_after_compactions), (12, 1))
+        with self.assertRaisesRegex(store.StoreError, "at least 1"):
+            store.create_campaign(self.home, "other", self.workspace, renew_after_turns=0)
 
 
 class ProfileTests(StoreCase):
@@ -204,6 +272,109 @@ class AgentTests(StoreCase):
         self.assertEqual(store.inbox(campaign, "alpha"), [])
         self.assertEqual(store.queue(campaign, "alpha", "second"), 2)
 
+    def test_senders_and_a_consumer_working_at_once_never_share_a_number_or_lose_an_input(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        numbers, taken, failures = [], [], []
+        sending = threading.Event()
+
+        def send(sender):
+            try:
+                for item in range(6):
+                    numbers.append((store.queue(campaign, "alpha", f"{sender}-{item}"), f"{sender}-{item}\n"))
+            except Exception as exc:  # A thread's failure must reach the test.
+                failures.append(exc)
+
+        def consume():
+            turn = 0
+            while not sending.is_set() or store.inbox(campaign, "alpha"):
+                turn += 1
+                with store.agent_lock(campaign, "alpha"):
+                    taken.extend(store.take_inbox(campaign, "alpha", store.turn_directory(campaign, "alpha", turn) / "input"))
+
+        senders = [threading.Thread(target=send, args=(sender,)) for sender in range(6)]
+        consumer = threading.Thread(target=consume)
+        consumer.start()
+        for thread in senders:
+            thread.start()
+        for thread in senders:
+            thread.join()
+        sending.set()
+        consumer.join()
+
+        self.assertEqual(failures, [])
+        self.assertEqual(sorted(number for number, _text in numbers), list(range(1, 37)))
+        self.assertEqual(sorted(taken), sorted(numbers))
+        self.assertEqual(store.read_agent(campaign, "alpha")["inputs"], 36)
+
+    def test_an_input_still_being_written_is_not_in_the_inbox(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        inbox = store.agent_directory(campaign, "alpha") / "inbox"
+        (inbox / "001.md.4242.tmp").write_text("half", encoding="utf-8")
+
+        self.assertEqual(store.inbox(campaign, "alpha"), [])
+        self.assertEqual(store.queue(campaign, "alpha", "whole"), 1)
+        self.assertEqual(sorted(entry.name for entry in inbox.iterdir()), ["001.md", "001.md.4242.tmp"])
+
+    def test_an_agent_made_before_inputs_were_counted_continues_from_its_records(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "first")
+        store.queue(campaign, "alpha", "second")
+        with store.agent_lock(campaign, "alpha"):
+            store.take_inbox(campaign, "alpha", store.turn_directory(campaign, "alpha", 1) / "input")
+            agent = store.read_agent(campaign, "alpha")
+            del agent["inputs"]
+            store.write_agent(campaign, agent)
+
+        self.assertEqual(store.queue(campaign, "alpha", "third"), 3)
+
+    def test_a_change_waits_for_another_process_and_gives_up_without_changing_anything(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        with mock.patch.object(store, "_GUARD_SECONDS", 0.2), store.agent_lock(campaign, "alpha"):
+            with self.assertRaisesRegex(store.StoreError, "being changed by another hammer process; nothing was changed"):
+                store.queue(campaign, "alpha", "text")
+        self.assertEqual(store.inbox(campaign, "alpha"), [])
+        self.assertEqual(store.queue(campaign, "alpha", "text"), 1)
+
+    def test_an_agent_record_that_describes_another_agent_or_no_agent_is_refused(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.add_agent(campaign, "beta", "main")
+        alpha = store.agent_directory(campaign, "alpha") / "agent.json"
+        beta = store.agent_directory(campaign, "beta") / "agent.json"
+        shutil.copyfile(alpha, beta)
+        with self.assertRaisesRegex(store.StoreError, "name is 'alpha' where the directory is beta.*left unchanged"):
+            store.read_agent(campaign, "beta")
+        with self.assertRaisesRegex(store.StoreError, "name is 'alpha' where the directory is beta"):
+            store.agents(campaign)
+        valid = json.loads(alpha.read_text(encoding="utf-8"))
+        for change, message in (
+            ({"status": "sleeping"}, "status is 'sleeping'"),
+            ({"turns": "3"}, "turns is not a count"),
+            ({"session": 7}, "session is not an identity"),
+            ({"status": "blocked"}, "status and blocked disagree"),
+            ({"blocked": {"outcome": "failed"}}, "blocked does not name a turn"),
+            ({"profile": None}, "profile is not a name"),
+        ):
+            with self.subTest(change=change):
+                beta.write_text(json.dumps({**valid, "name": "beta", **change}), encoding="utf-8")
+                with self.assertRaisesRegex(store.StoreError, message):
+                    store.read_agent(campaign, "beta")
+
+    def test_notes_are_kept_in_order_in_the_agents_ledger(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.note(campaign, "alpha", "Chose the queue because a socket needs a server.")
+        store.note(campaign, "alpha", "  Second decision.\n")
+
+        text = store.ledger(campaign, "alpha").read_text(encoding="utf-8")
+
+        self.assertLess(text.index("Chose the queue because a socket needs a server."), text.index("Second decision."))
+        self.assertEqual(text.count("## "), 2)
+
     def test_text_outside_the_console_encoding_is_stored_as_utf8(self):
         campaign = self.campaign()
         store.add_agent(campaign, "alpha", "main")
@@ -257,8 +428,10 @@ class CommandTests(StoreCase):
         cases = {
             ("campaign", "status", "missing"): "no campaign named missing",
             ("agent", "add", "work", "beta", "--profile", "nope"): "no profile named nope",
-            ("agent", "send", "work", "alpha"): "give the input as text or with --file, not both",
-            ("agent", "send", "work", "alpha", "text", "--file", "x"): "give the input as text or with --file, not both",
+            ("agent", "send", "work", "alpha"): "give the text or name it with --file, not both",
+            ("agent", "send", "work", "alpha", "text", "--file", "x"): "give the text or name it with --file, not both",
+            ("agent", "renew", "work", "alpha"): "alpha has no session to renew",
+            ("agent", "note", "work", "alpha", "  "): "the note is empty",
             ("agent", "send", "work", "alpha", "--file", str(self.workspace / "missing.md")): "cannot be read",
             ("agent", "retry", "work", "alpha"): "alpha is idle, not blocked",
             ("run", "missing"): "no campaign named missing",

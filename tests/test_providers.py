@@ -133,6 +133,16 @@ class ProbeTests(unittest.TestCase):
 
 
 class ProbeListingTests(unittest.TestCase):
+    def test_the_plain_listing_marks_a_tool_no_turn_has_been_observed_on(self):
+        found = [(item, f"/bin/{item.executable}" if item.key in ("copilot", "grok") else None) for item in providers.PROVIDERS]
+        output = io.StringIO()
+        with patch("hammer.cli.providers.discover", return_value=found), contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main(["providers"]), 0)
+        text = output.getvalue()
+        self.assertIn("Copilot: /bin/copilot\n", text)
+        self.assertIn("/bin/grok (unverified: no successful turn has been observed yet)\n", text)
+        self.assertIn("Codex: not found\n", text)
+
     def test_probe_listing_says_which_providers_can_run_turns(self):
         def fake(item):
             if item.key == "copilot":

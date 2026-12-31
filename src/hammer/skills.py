@@ -215,12 +215,23 @@ def _present(target):
     return found
 
 
+def _holds_link(target):
+    """True when anything inside a directory is a link, looked at without following it."""
+    for root, directories, names in os.walk(target):
+        if any(_is_link(Path(root) / name) for name in (*directories, *names)):
+            return True
+    return False
+
+
 def _state(target, owned_entry):
-    """Classify an existing destination: absent, link, foreign, changed or intact."""
+    """Classify an existing destination: absent, link, linked, foreign, changed or intact."""
     if _is_link(target):
         return "link"
     if not target.exists():
         return "absent"
+    if target.is_dir() and _holds_link(target):
+        # Reading or removing through a link would touch files elsewhere.
+        return "linked"
     if owned_entry is None:
         return "foreign"
     return "intact" if target.is_dir() and _present(target) == owned_entry["files"] else "changed"
@@ -233,8 +244,10 @@ def _remove(target):
         target.unlink()
 
 
+_LINKS = ("link", "linked")
 _CONFLICTS = {
     "link": "is a link to another installation; remove it yourself",
+    "linked": "contains a link to somewhere else; remove it yourself",
     "foreign": "exists and was not installed by hammer",
     "changed": "was changed after hammer installed it",
 }
@@ -248,28 +261,70 @@ def install(skills, directory, force=False):
     conflicts = [
         Outcome(name, "conflict", _CONFLICTS[state])
         for name, state in states.items()
-        if state == "link" or (state in _CONFLICTS and not force)
+        if state in _LINKS or (state in _CONFLICTS and not force)
     ]
     if conflicts:
         return conflicts
     outcomes = []
     for skill in skills:
         digests = {path: _digest(data) for path, data in skill.files.items()}
-        target = directory / skill.name
         state = states[skill.name]
         if state == "intact" and owned[skill.name]["files"] == digests:
             outcomes.append(Outcome(skill.name, "unchanged"))
             continue
-        if state != "absent":
-            _remove(target)
-        for path, data in skill.files.items():
-            file = target / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(data)
-        owned[skill.name] = {"files": digests}
-        _write_manifest(directory, owned)
+        try:
+            _put(skill, digests, directory, owned, replacing=state != "absent")
+        except OSError as exc:
+            kept = "; the copy that was there is still in place" if state != "absent" else ""
+            raise SkillError(f"{skill.name} could not be installed in {directory}: {exc}{kept}") from exc
         outcomes.append(Outcome(skill.name, "installed" if state == "absent" else "replaced"))
     return outcomes
+
+
+def _put(skill, digests, directory, owned, replacing):
+    """Install one skill so that a failure leaves the copy that was there.
+
+    The new copy is written beside the destination and checked first. Only
+    then is the old copy moved aside and the new one moved in, and the old
+    copy goes back if that or the manifest fails.
+    """
+    target = directory / skill.name
+    staged = directory / f".{skill.name}.hammer-new"
+    previous = directory / f".{skill.name}.hammer-old"
+    for leftover in (staged, previous):
+        if leftover.exists():
+            _remove(leftover)
+    try:
+        for path, data in skill.files.items():
+            file = staged / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        if _present(staged) != digests:
+            raise OSError("the files written do not match the bundle")
+    except OSError:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
+    if replacing:
+        os.replace(target, previous)
+    before = dict(owned)
+    try:
+        os.replace(staged, target)
+        owned[skill.name] = {"files": digests}
+        _write_manifest(directory, owned)
+    except OSError:
+        owned.clear()
+        owned.update(before)
+        if replacing:
+            if target.exists():
+                _remove(target)
+            os.replace(previous, target)
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
+    if replacing:
+        try:
+            _remove(previous)
+        except OSError:
+            pass  # The next installation removes what is left of it.
 
 
 def verify(directory):
@@ -299,12 +354,13 @@ def uninstall(directory, names=(), force=False):
     unknown = sorted(set(names) - set(owned))
     if unknown:
         raise SkillError(f"not installed by hammer in {directory}: {', '.join(unknown)}")
-    chosen = list(names) or sorted(owned)
+    # A name given twice is one skill to remove.
+    chosen = list(dict.fromkeys(names)) or sorted(owned)
     states = {name: _state(directory / name, owned[name]) for name in chosen}
     conflicts = [
         Outcome(name, "conflict", _CONFLICTS[state])
         for name, state in states.items()
-        if state == "link" or (state == "changed" and not force)
+        if state in _LINKS or (state == "changed" and not force)
     ]
     if conflicts:
         return conflicts

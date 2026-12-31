@@ -31,6 +31,25 @@ class InterpreterTests(unittest.TestCase):
         self.assertEqual(exit_.exception.code, 1)
         self.assertIn("needs Python 3.12", errors.getvalue())
 
+    def test_an_unsupported_interpreter_never_loads_the_program(self):
+        # In an interpreter of its own, where nothing has loaded the program yet.
+        script = (
+            "import sys\n"
+            "import hammer.entry as entry\n"
+            "assert 'hammer.cli' not in sys.modules, 'the program loaded before the check'\n"
+            "entry.python_problem = lambda: 'hammer needs Python 3.12 or later; this is Python 3.9.1'\n"
+            "try:\n"
+            "    entry.run()\n"
+            "except SystemExit as stop:\n"
+            "    assert stop.code == 1, stop.code\n"
+            "else:\n"
+            "    raise AssertionError('the entry point went on')\n"
+            "assert 'hammer.cli' not in sys.modules, 'the program loaded after a failed check'\n"
+        )
+        done = subprocess.run([sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, capture_output=True, encoding="utf-8")
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
+        self.assertEqual(done.stderr.strip(), "hammer needs Python 3.12 or later; this is Python 3.9.1")
+
     def test_modules_loaded_before_the_interpreter_check_use_no_newer_syntax(self):
         # ast.parse with an old feature version rejects syntax that interpreter
         # would not accept, which is what would hide the clear message.

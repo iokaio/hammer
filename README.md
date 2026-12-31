@@ -28,6 +28,8 @@ hammer can:
   becomes one turn of its AI tool, later turns continue the same session, and
   a turn that fails, runs too long or is interrupted leaves the agent blocked
   with the reason until you retry or release it;
+- give an agent a fresh session, built from the records of its turns and the
+  decisions you noted, after 40 turns or 3 compactions or when you ask;
 - take each tool's model from a text file you edit;
 - install, verify and remove the skills it carries;
 - display a plan status file.
@@ -39,9 +41,10 @@ Grok turn has been observed, and hammer says so wherever it lists Grok.
 versions.
 
 `hammer run` has completed two turns in one session on live Copilot CLI
-1.0.125 and on Codex 0.180.0. Agents cannot yet send each other messages,
-work as pairs, be directed by a coordinator or be given a fresh session when
-their context ages; those are the next increments of the plan.
+1.0.125 and on Codex 0.180.0. A fresh session has been given only to the
+stand-in tool of the test suite, not yet to a real tool. Agents cannot yet
+send each other messages, work as pairs or be directed by a coordinator;
+those are the next increments of the plan.
 
 ## Put it on a locked-down machine
 
@@ -100,6 +103,12 @@ Everything a campaign knows is kept in the hammer home, `~/.hammer` unless
 project. A blocked agent waits for `hammer agent retry` or
 `hammer agent release`.
 
+An agent's session is replaced by a fresh one after 40 turns or 3
+compactions, so its context does not degrade. The fresh session is given the
+agent's original instructions, every note you recorded with
+`hammer agent note`, a line for each earlier turn and the latest five turns
+in full. `hammer agent renew` asks for one at the next turn.
+
 ## Commands
 
 ```sh
@@ -112,12 +121,15 @@ hammer skills uninstall [NAME ...] --provider copilot
 hammer config init                             # write a config.toml to fill in
 hammer config show [CAMPAIGN]                  # each tool's model, and the profiles
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
+                                               #   [--renew-turns N] [--renew-compactions N]
 hammer campaign list
 hammer campaign status NAME                    # each agent's status, turns and block reason
 hammer agent add CAMPAIGN NAME --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent retry CAMPAIGN NAME [--new-session]
 hammer agent release CAMPAIGN NAME
+hammer agent renew CAMPAIGN NAME               # a fresh session at the next turn
+hammer agent note CAMPAIGN NAME TEXT           # a decision and its reason; or --file PATH
 hammer run CAMPAIGN [--watch]                  # run turns; --watch waits for more input
 hammer status examples/plan.json               # show a plan status file
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C

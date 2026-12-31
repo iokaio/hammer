@@ -5,12 +5,13 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import stand_in
 
 import hammer
-from hammer import engine, launch, process, store
+from hammer import engine, launch, process, providers, store
 
 
 def wait_until(condition, seconds=20):
@@ -46,6 +47,16 @@ class EngineCase(unittest.TestCase):
 
     def result(self, campaign, number, name="alpha"):
         return engine.read_result(campaign, name, number)
+
+    def command(self, campaign, number, name="alpha"):
+        return json.loads((store.turn_directory(campaign, name, number) / "command.json").read_text(encoding="utf-8"))
+
+    def brief(self, campaign, number, name="alpha"):
+        return (store.turn_directory(campaign, name, number) / "brief.md").read_text(encoding="utf-8")
+
+    def send_and_run(self, campaign, text, name="alpha"):
+        store.queue(campaign, name, text)
+        return self.run_engine(campaign)
 
 
 class TurnTests(EngineCase):
@@ -124,21 +135,28 @@ class TurnTests(EngineCase):
             store.queue(campaign, name, "stand-in: await-starts 2\nstand-in: pause 0.4\nsay: go")
         store.queue(campaign, "gamma", "say: go")
 
-        self.assertEqual(self.run_engine(campaign), [])
+        def report(line):
+            # More input for an agent whose turn is running must wait for it.
+            if line.startswith("alpha: turn 1 started"):
+                store.queue(campaign, "alpha", "stand-in: pause 0.2\nsay: again")
+
+        self.assertEqual(self.run_engine(campaign, report), [])
 
         events = sorted(
             (json.loads(path.read_text(encoding="utf-8")) for path in (self.state / "events").iterdir()), key=lambda event: event["time"]
         )
-        running, most = set(), 0
+        running, most = [], 0
         for event in events:
             if event["event"] == "start":
-                self.assertNotIn(event["session"], running)
-                running.add(event["session"])
+                self.assertNotIn(event["agent"], running, "an agent had two turns running at once")
+                running.append(event["agent"])
             else:
-                running.discard(event["session"])
+                running.remove(event["agent"])
             most = max(most, len(running))
         self.assertEqual(most, 2)
+        self.assertEqual([event["agent"] for event in events if event["event"] == "start"].count("alpha"), 2)
         self.assertEqual([self.result(campaign, 1, name)["outcome"] for name in ("alpha", "beta", "gamma")], ["completed"] * 3)
+        self.assertEqual(self.result(campaign, 2)["reply"], "turn 2: say: again")
 
 
 class FailureTests(EngineCase):
@@ -168,6 +186,9 @@ class FailureTests(EngineCase):
         second = store.turn_directory(campaign, "alpha", 2)
         self.assertIn("say: try", (second / "brief.md").read_text(encoding="utf-8"))
         self.assertEqual(self.result(campaign, 2)["outcome"], "failed")
+        # An ordinary retry continues the session the failed turn reported.
+        requested = self.command(campaign, 2)["requested"]
+        self.assertEqual((requested["resume"], requested["session"]), (True, self.result(campaign, 1)["session"]))
         self.assertEqual(sorted(entry.name for entry in (store.turn_directory(campaign, "alpha", 1) / "input").iterdir()), ["001.md"])
 
     def test_a_tool_that_prints_no_result_has_failed_even_when_it_exits_cleanly(self):
@@ -191,6 +212,68 @@ class FailureTests(EngineCase):
         self.assertEqual(store.status(campaign, self.agent(campaign)), "idle")
         with self.assertRaisesRegex(store.StoreError, "is idle, not blocked"):
             store.retry(campaign, "alpha")
+        self.send_and_run(campaign, "say: next")
+        self.assertNotIn("stand-in: fail", self.brief(campaign, 2))
+        self.assertEqual(self.result(campaign, 2)["reply"], "turn 2: say: next")
+
+    def test_releasing_keeps_input_queued_since_and_drops_what_a_cut_short_retry_queued(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "stand-in: fail\nsay: old")
+        self.run_engine(campaign)
+        store.queue(campaign, "alpha", "say: newer")
+        inbox = store.agent_directory(campaign, "alpha") / "inbox"
+        # What a retry leaves when it stops after queueing and before unblocking.
+        (inbox / "001.md").write_bytes((store.turn_directory(campaign, "alpha", 1) / "input" / "001.md").read_bytes())
+
+        store.release(campaign, "alpha")
+
+        self.assertEqual(store.inbox(campaign, "alpha"), [2])
+        self.run_engine(campaign)
+        self.assertEqual(self.result(campaign, 2)["reply"], "turn 2: say: newer")
+
+    def test_a_retry_cut_short_can_be_repeated_and_never_replaces_another_input(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "stand-in: fail\nsay: old")
+        self.run_engine(campaign)
+        inbox = store.agent_directory(campaign, "alpha") / "inbox"
+        (inbox / "001.md").write_text("something else\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(store.StoreError, "already holds a different input; nothing was changed"):
+            store.retry(campaign, "alpha")
+
+        self.assertEqual((inbox / "001.md").read_text(encoding="utf-8"), "something else\n")
+        self.assertEqual(self.agent(campaign)["status"], "blocked")
+        (inbox / "001.md").write_bytes((store.turn_directory(campaign, "alpha", 1) / "input" / "001.md").read_bytes())
+        store.retry(campaign, "alpha")
+        self.assertEqual((store.status(campaign, self.agent(campaign)), store.inbox(campaign, "alpha")), ("queued", [1]))
+
+    def test_a_failure_explained_only_on_standard_error_is_quoted_in_the_reason(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: first")
+        for record in self.state.glob("session-*.json"):
+            record.unlink()
+
+        self.send_and_run(campaign, "say: second")
+
+        reason = self.blocked(campaign)["reason"]
+        self.assertIn("exited with status 3 and printed no result", reason)
+        self.assertIn("to resume", reason)
+        self.assertIn(str(store.turn_directory(campaign, "alpha", 2) / "stderr.txt"), reason)
+
+    def test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "say: hi")
+        for argv, expected in (((sys.executable, "-c", "pass", "bad\0argument"), "could not be started: ValueError"), ((str(self.state / "no-such-tool"),), "could not be started")):
+            with self.subTest(argv=argv):
+                broken = lambda _probe, request, argv=argv: launch.TurnCommand(argv, request.cwd, {})
+                engine.Engine(campaign, probe=stand_in.probe, command=broken, report=lambda _line: None, poll_seconds=0.05).run()
+                self.assertEqual(self.blocked(campaign)["outcome"], "failed")
+                self.assertIn(expected, self.blocked(campaign)["reason"])
+                store.retry(campaign, "alpha")
 
     def test_a_turn_beyond_its_time_limit_is_ended_with_everything_it_started(self):
         campaign = self.campaign(time_limit_minutes=0.05)
@@ -226,6 +309,17 @@ class FailureTests(EngineCase):
 
         self.assertIn("reported no session", self.blocked(campaign)["reason"])
         self.assertIsNone(self.agent(campaign)["session"])
+
+    def test_a_reported_session_other_than_the_requested_one_blocks_the_agent_and_is_recorded(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "stand-in: other-session\nsay: hi")
+
+        self.run_engine(campaign)
+
+        requested = self.command(campaign, 1)["requested"]["session"]
+        self.assertEqual(self.blocked(campaign)["reason"], f"the tool reported session another-{requested} where {requested} was requested")
+        self.assertEqual(self.agent(campaign)["session"], f"another-{requested}")
 
     def test_a_turn_the_installed_tool_cannot_express_is_refused_before_anything_runs(self):
         campaign = self.campaign()
@@ -270,6 +364,44 @@ class FailureTests(EngineCase):
             self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} is still running")
         self.assertFalse((campaign.directory / "engine.lock").exists())
 
+    def test_stopping_the_engine_before_the_tool_starts_leaves_no_agent_marked_running(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "say: hi")
+
+        def interrupted(_key):
+            raise KeyboardInterrupt
+
+        engine.Engine(campaign, probe=interrupted, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
+
+        blocked = self.blocked(campaign)
+        self.assertEqual((blocked["turn"], blocked["outcome"]), (1, "interrupted"))
+        self.assertIn("before this turn's tool was started", blocked["reason"])
+        self.assertFalse((campaign.directory / "engine.lock").exists())
+        store.retry(campaign, "alpha")
+        self.run_engine(campaign)
+        self.assertEqual(self.result(campaign, 2)["reply"], "turn 1: say: hi")
+
+    @unittest.skipUnless(process.WINDOWS, "the job is how a tree is held on Windows")
+    def test_a_tree_that_could_not_be_put_in_a_job_is_still_ended_and_the_result_says_so(self):
+        campaign = self.campaign(time_limit_minutes=0.05)
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "stand-in: hang")
+
+        with unittest.mock.patch.object(process, "_job_for", return_value=(None, "refused for the test")):
+            self.run_engine(campaign)
+
+        self.assertEqual(self.result(campaign, 1)["outcome"], "timed-out")
+        self.assertEqual(self.result(campaign, 1)["containment"], "not held: refused for the test")
+        for pid in json.loads((self.state / "hanging.json").read_text(encoding="utf-8")):
+            self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} is still running")
+
+    def test_a_result_says_how_the_tools_processes_were_held(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: hi")
+        self.assertEqual(self.result(campaign, 1)["containment"], "job" if process.WINDOWS else "process group")
+
     def test_a_turn_left_running_by_a_killed_engine_is_interrupted_and_does_not_rerun(self):
         campaign = self.campaign()
         store.add_agent(campaign, "alpha", "main")
@@ -288,6 +420,9 @@ class FailureTests(EngineCase):
         blocked = self.blocked(campaign)
         self.assertEqual((blocked["turn"], blocked["outcome"]), (1, "interrupted"))
         self.assertEqual(self.agent(campaign)["turns"], 1)
+        # The session the tool had already reported is kept, so a retry continues it.
+        self.assertTrue(self.result(campaign, 1)["session"])
+        self.assertEqual(self.agent(campaign)["session"], self.result(campaign, 1)["session"])
         if process.WINDOWS:
             for pid in json.loads((self.state / "hanging.json").read_text(encoding="utf-8")):
                 self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} outlived its engine")
@@ -295,27 +430,314 @@ class FailureTests(EngineCase):
         self.assertEqual(store.inbox(campaign, "alpha"), [1])
 
 
+class RecoveryTests(EngineCase):
+    """An engine that stopped between recording a result and the agent's state."""
+
+    def unapplied(self, campaign, before):
+        """Put the agent back as it was while the turn ran, leaving the recorded result."""
+        agent = self.agent(campaign)
+        agent.update(before, status="running", blocked=None, running={"turn": agent["turns"], "started": store.now()})
+        store.write_agent(campaign, agent)
+
+    def test_a_recorded_failure_still_blocks_the_agent_and_keeps_its_session(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        before = {key: value for key, value in self.agent(campaign).items() if key in ("session", "sessions", "session_turns", "session_compactions")}
+        self.send_and_run(campaign, "stand-in: fail\nsay: try")
+        session = self.result(campaign, 1)["session"]
+        self.unapplied(campaign, before)
+        store.queue(campaign, "alpha", "say: must wait for the operator")
+
+        self.assertEqual(self.run_engine(campaign), ["alpha"])
+
+        agent = self.agent(campaign)
+        self.assertEqual((agent["status"], agent["blocked"]["turn"], agent["blocked"]["outcome"]), ("blocked", 1, "failed"))
+        self.assertEqual((agent["turns"], agent["session"], agent["session_turns"]), (1, session, 1))
+        self.assertEqual(store.inbox(campaign, "alpha"), [2])
+
+    def test_a_recorded_completion_keeps_the_session_it_started(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        before = {key: value for key, value in self.agent(campaign).items() if key in ("session", "sessions", "session_turns", "session_compactions")}
+        self.send_and_run(campaign, "say: first")
+        self.unapplied(campaign, before)
+
+        self.send_and_run(campaign, "say: second")
+
+        self.assertEqual(self.result(campaign, 2)["reply"], "turn 2: say: second")
+        self.assertEqual(self.result(campaign, 2)["session"], self.result(campaign, 1)["session"])
+        self.assertEqual(self.agent(campaign)["session_turns"], 2)
+
+    def test_a_result_already_applied_is_not_applied_again(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: first")
+        before = self.agent(campaign)
+
+        self.run_engine(campaign)
+        self.run_engine(campaign)
+
+        self.assertEqual(self.agent(campaign), before)
+
+    def test_a_turn_whose_files_were_begun_and_never_marked_running_is_interrupted(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "say: hi")
+        with store.agent_lock(campaign, "alpha"):
+            store.take_inbox(campaign, "alpha", store.turn_directory(campaign, "alpha", 1) / "input")
+
+        self.assertEqual(self.run_engine(campaign), ["alpha"])
+
+        self.assertEqual(self.agent(campaign)["blocked"]["outcome"], "interrupted")
+        store.retry(campaign, "alpha")
+        self.assertEqual(store.inbox(campaign, "alpha"), [1])
+
+    def test_a_record_of_another_format_stops_the_engine_and_is_left_unchanged(self):
+        for name in ("result.json", "command.json"):
+            with self.subTest(file=name):
+                campaign = store.create_campaign(self.home, name.split(".")[0], self.workspace)
+                store.add_agent(campaign, "alpha", "main")
+                self.send_and_run(campaign, "say: first")
+                path = store.turn_directory(campaign, "alpha", 1) / name
+                if name == "command.json":
+                    (path.parent / "result.json").unlink()
+                text = json.dumps({**json.loads(path.read_text(encoding="utf-8")), "version": 2})
+                path.write_text(text, encoding="utf-8")
+                agent = self.agent(campaign)
+                agent.update(status="running", running={"turn": 1, "started": store.now()})
+                store.write_agent(campaign, agent)
+
+                with self.assertRaisesRegex(store.StoreError, "left unchanged"):
+                    self.run_engine(campaign)
+
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+                self.assertFalse((campaign.directory / "engine.lock").exists())
+
+
+class ProbeTests(EngineCase):
+    def test_a_tool_is_asked_about_itself_once_while_it_answers_and_its_file_is_unchanged(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        asked = []
+
+        def probe(key):
+            asked.append(key)
+            return stand_in.probe(key)
+
+        running = engine.Engine(campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
+        for text in ("say: one", "say: two", "say: three"):
+            store.queue(campaign, "alpha", text)
+            running.run()
+
+        self.assertEqual(asked, ["copilot"])
+        self.assertEqual(self.result(campaign, 3)["reply"], "turn 3: say: three")
+
+    def test_a_tool_that_did_not_answer_is_asked_again_on_the_next_turn(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "say: hi")
+        answers = [providers.Probe(providers.provider("copilot")), stand_in.probe()]
+        running = engine.Engine(campaign, probe=lambda _key: answers.pop(0), command=launch.turn_command, report=lambda _line: None, poll_seconds=0.05)
+
+        self.assertEqual(running.run(), ["alpha"])
+        self.assertEqual(self.agent(campaign)["blocked"]["reason"], "Copilot is not installed")
+        store.retry(campaign, "alpha")
+        running._command = stand_in.command(self.state)
+        running.run()
+
+        self.assertEqual(self.result(campaign, 2)["outcome"], "completed")
+        self.assertEqual(answers, [])
+
+    def test_a_tool_whose_file_changed_is_asked_again(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        tool = self.state / "tool"
+        tool.write_text("one", encoding="utf-8")
+        asked = []
+
+        def probe(key):
+            asked.append(key)
+            found = stand_in.probe(key)
+            return providers.Probe(found.provider, str(tool), found.version_text, found.version, found.capabilities)
+
+        running = engine.Engine(campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
+        store.queue(campaign, "alpha", "say: one")
+        running.run()
+        tool.write_text("a newer version", encoding="utf-8")
+        store.queue(campaign, "alpha", "say: two")
+        running.run()
+
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(self.command(campaign, 2)["probed"], {"path": str(tool), "version": "stand-in 1.0.0"})
+
+
+class RenewalTests(EngineCase):
+    def requested(self, campaign, number):
+        return self.command(campaign, number)["requested"]
+
+    def test_after_the_turn_limit_the_next_turn_starts_a_fresh_session_given_the_records(self):
+        campaign = self.campaign(renew_after_turns=2)
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: build the importer\nKeep every decision in the ledger.")
+        self.send_and_run(campaign, "say: now the exporter")
+        store.note(campaign, "alpha", "Chose streaming because the files are larger than memory.")
+        lines = []
+        store.queue(campaign, "alpha", "say: and the report")
+
+        self.run_engine(campaign, lines.append)
+
+        self.assertIn("alpha: turn 3 started on copilot with model model-a in a fresh session: the session has run 2 turns", lines)
+        self.assertEqual(self.requested(campaign, 2)["resume"], True)
+        self.assertEqual(self.requested(campaign, 3)["resume"], False)
+        self.assertEqual(self.command(campaign, 3)["renewed_because"], "the session has run 2 turns")
+        self.assertIsNone(self.command(campaign, 2)["renewed_because"])
+        third = self.result(campaign, 3)
+        # The stand-in counts turns for each session: this one is new.
+        self.assertEqual(third["reply"], "turn 1: say: and the report")
+        self.assertNotEqual(third["session"], self.result(campaign, 1)["session"])
+        agent = self.agent(campaign)
+        self.assertEqual([entry["first_turn"] for entry in agent["sessions"]], [1, 3])
+        self.assertEqual((agent["session"], agent["session_turns"], agent["status"]), (third["session"], 1, "idle"))
+
+        brief = self.brief(campaign, 3)
+        turns = store.agent_directory(campaign, "alpha") / "turns"
+        for expected in (
+            "## You are continuing earlier work in a fresh session",
+            "### Your original instructions\n\nsay: build the importer\nKeep every decision in the ledger.",
+            "### Decisions and reasons recorded so far",
+            "Chose streaming because the files are larger than memory.",
+            f"- Turn 1 (completed), in {turns / '001'}. Input: say: build the importer Keep every decision in the ledger. Reply: turn 1: say: build the importer",
+            f"- Turn 2 (completed), in {turns / '002'}. Input: say: now the exporter Reply: turn 2: say: now the exporter",
+            "### The latest 2 turns in full",
+            "#### Turn 2 (completed)\n\nYou were given:\n\nsay: now the exporter\n\nYou replied:\n\nturn 2: say: now the exporter",
+            "## What to do in this turn\n\n## Input 003\n\nsay: and the report",
+        ):
+            self.assertIn(expected, brief)
+        self.assertNotIn("continuing earlier work", self.brief(campaign, 2))
+
+    def test_compactions_the_tool_reports_are_counted_and_bring_a_fresh_session(self):
+        campaign = self.campaign(renew_after_compactions=3)
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "stand-in: compact 2\nsay: one")
+        self.send_and_run(campaign, "stand-in: compact 1\nsay: two")
+        self.assertEqual((self.result(campaign, 1)["compactions"], self.agent(campaign)["session_compactions"]), (2, 3))
+        self.assertEqual(self.requested(campaign, 2)["resume"], True)
+
+        self.send_and_run(campaign, "say: three")
+
+        self.assertEqual(self.command(campaign, 3)["renewed_because"], "the session's context was compacted 3 times")
+        self.assertEqual(self.requested(campaign, 3)["resume"], False)
+        self.assertEqual(self.agent(campaign)["session_compactions"], 0)
+
+    def test_the_operator_can_ask_for_a_fresh_session(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        with self.assertRaisesRegex(store.StoreError, "has no session to renew"):
+            store.renew(campaign, "alpha")
+        self.send_and_run(campaign, "say: one")
+
+        store.renew(campaign, "alpha")
+        self.send_and_run(campaign, "say: two")
+        self.send_and_run(campaign, "say: three")
+
+        self.assertEqual(self.command(campaign, 2)["renewed_because"], "a fresh session was asked for")
+        self.assertEqual([self.requested(campaign, number)["resume"] for number in (1, 2, 3)], [False, False, True])
+        self.assertEqual(self.result(campaign, 3)["session"], self.result(campaign, 2)["session"])
+        self.assertFalse(self.agent(campaign)["renew"])
+
+    def test_a_retry_in_a_new_session_is_given_the_records(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: one")
+        self.send_and_run(campaign, "stand-in: fail\nsay: two")
+
+        store.retry(campaign, "alpha", new_session=True)
+        self.run_engine(campaign)
+
+        self.assertEqual(self.requested(campaign, 3)["resume"], False)
+        self.assertIn("- Turn 2 (failed)", self.brief(campaign, 3))
+        self.assertIn("### Your original instructions\n\nsay: one", self.brief(campaign, 3))
+
+    def test_a_fresh_session_that_never_began_is_tried_again_and_the_old_one_is_kept(self):
+        campaign = self.campaign(renew_after_turns=1)
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "say: one")
+        first = self.result(campaign, 1)["session"]
+
+        self.send_and_run(campaign, "stand-in: silent\nsay: two")
+
+        agent = self.agent(campaign)
+        self.assertEqual((agent["status"], agent["session"]), ("blocked", first))
+        self.assertEqual(self.requested(campaign, 2)["resume"], False)
+        store.release(campaign, "alpha")
+        self.send_and_run(campaign, "say: three")
+        self.assertEqual(self.requested(campaign, 3)["resume"], False)
+        self.assertEqual(self.result(campaign, 3)["reply"], "turn 1: say: three")
+        self.assertEqual(self.agent(campaign)["session"], self.result(campaign, 3)["session"])
+
+    def test_only_the_latest_turns_are_given_in_full_and_every_turn_is_listed(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        long = "word " * 200
+        for number in range(1, 8):
+            self.send_and_run(campaign, f"say: step {number} {long if number == 2 else ''}".rstrip())
+
+        context = engine.renewal_context(campaign, "alpha", 8)
+
+        self.assertIn("### The latest 5 turns in full", context)
+        self.assertEqual([f"#### Turn {number} (completed)" in context for number in range(1, 8)], [False, False, True, True, True, True, True])
+        self.assertEqual([f"- Turn {number} (completed), in " in context for number in range(1, 8)], [True] * 7)
+        second = next(line for line in context.splitlines() if line.startswith("- Turn 2 "))
+        self.assertIn(" ... Reply: ", second)
+        self.assertLess(len(second), 2 * engine.EXCERPT_CHARACTERS + 400)
+        self.assertEqual(engine.renewal_context(campaign, "alpha", 1), "")
+
+
 class LockTests(EngineCase):
+    def record(self, campaign, pid, host=None):
+        import socket
+
+        store.write_state(campaign.directory / "engine.lock", engine.LOCK_FORMAT, {"pid": pid, "host": host or socket.gethostname(), "started": store.now()})
+
     def test_a_second_engine_refuses_and_names_the_holder(self):
         campaign = self.campaign()
         with engine.Lock(campaign):
             with self.assertRaisesRegex(engine.EngineError, f"already running this campaign: process {os.getpid()} on host"):
                 stand_in.make_engine(campaign, self.state).run()
+            self.assertTrue((campaign.directory / "engine.lock").exists(), "the refused engine removed the holder's record")
         self.assertFalse((campaign.directory / "engine.lock").exists())
+        with engine.Lock(campaign):
+            pass
 
     def test_a_lock_left_by_a_process_that_is_gone_is_replaced(self):
         campaign = self.campaign()
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
         gone.wait()
-        engine.Lock(campaign, pid=gone.pid).__enter__()
+        self.record(campaign, gone.pid)
 
         with engine.Lock(campaign):
             holder = json.loads((campaign.directory / "engine.lock").read_text(encoding="utf-8"))
             self.assertEqual(holder["pid"], os.getpid())
 
+    def test_of_two_engines_that_find_a_dead_holder_only_one_takes_the_campaign(self):
+        campaign = self.campaign()
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        self.record(campaign, gone.pid)
+        first, second = engine.Lock(campaign), engine.Lock(campaign)
+
+        with first:
+            with self.assertRaisesRegex(engine.EngineError, "already running this campaign"):
+                second.__enter__()
+            # The loser leaving must not take the winner's lock with it.
+            second.__exit__(None, None, None)
+            self.assertTrue((campaign.directory / "engine.lock").exists())
+            with self.assertRaises(engine.EngineError):
+                engine.Lock(campaign).__enter__()
+
     def test_a_lock_from_another_host_is_reported_and_left(self):
         campaign = self.campaign()
-        engine.Lock(campaign, host="another-host").__enter__()
+        self.record(campaign, 4242, "another-host")
         before = (campaign.directory / "engine.lock").read_bytes()
 
         with self.assertRaisesRegex(engine.EngineError, "on host another-host"):
@@ -333,6 +755,39 @@ class LockTests(EngineCase):
                 pass
 
         self.assertEqual((campaign.directory / "engine.lock").read_text(encoding="utf-8"), "not json")
+        (campaign.directory / "engine.lock").unlink()
+        with engine.Lock(campaign):
+            pass
+
+
+class GrantTests(EngineCase):
+    def run_two_turns(self, without=()):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        requests = []
+        build = stand_in.command(self.state)
+
+        def command(probe, request):
+            requests.append(request)
+            return build(probe, request)
+
+        for text in ("say: one", "say: two"):
+            store.queue(campaign, "alpha", text)
+            engine.Engine(campaign, probe=lambda key: stand_in.probe(key, without), command=command, report=lambda _line: None, poll_seconds=0.05).run()
+        return campaign, requests
+
+    def test_new_and_resumed_turns_are_granted_the_agents_directory_and_the_record_says_so(self):
+        campaign, requests = self.run_two_turns()
+        directory = str(store.agent_directory(campaign, "alpha"))
+        self.assertEqual([request.add_directories for request in requests], [(directory,), (directory,)])
+        self.assertEqual([request.resume for request in requests], [False, True])
+        self.assertEqual([self.command(campaign, number)["agent_directory_granted"] for number in (1, 2)], [True, True])
+
+    def test_a_tool_that_documents_no_grant_runs_without_one_and_the_record_says_so(self):
+        campaign, requests = self.run_two_turns(without=("add-directory",))
+        self.assertEqual([request.add_directories for request in requests], [(), ()])
+        self.assertEqual([self.command(campaign, number)["agent_directory_granted"] for number in (1, 2)], [False, False])
+        self.assertEqual(self.result(campaign, 2)["outcome"], "completed")
 
 
 class DirectoryGrantTests(unittest.TestCase):

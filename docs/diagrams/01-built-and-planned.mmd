@@ -2,7 +2,7 @@ flowchart TB
     subgraph built["Built and tested"]
         entry["entry and compat<br/>interpreter check"]
         cli["cli<br/>doctor, config, campaign, agent, run, skills"]
-        engine["engine<br/>runs turns, records outcomes,<br/>blocks an agent on failure"]
+        engine["engine<br/>runs turns, records outcomes,<br/>blocks an agent on failure,<br/>renews a session from the records"]
         store[("store<br/>campaigns, agents, inboxes,<br/>turn records, configuration")]
         process["process<br/>runs a tool, ends its whole tree"]
         providers["providers<br/>find and probe AI tools"]
@@ -13,7 +13,6 @@ flowchart TB
     subgraph planned["Designed, not built"]
         pairs["messages and pairs"]
         console["coordinator and console"]
-        renewal["session renewal"]
         trouble["troubleshooting agent"]
     end
     tools(["Installed AI tools<br/>Copilot, Claude Code, Codex, Antigravity, Grok"])
@@ -30,7 +29,6 @@ flowchart TB
     launch -->|"reads the probe"| providers
     pairs -.-> engine
     console -.-> pairs
-    renewal -.-> engine
     trouble -.-> engine
     classDef notbuilt stroke-dasharray: 6 4
-    class pairs,console,renewal,trouble notbuilt
+    class pairs,console,trouble notbuilt

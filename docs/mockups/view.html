@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: hammer view in a browser (proposed)</title>
+<style>
+  :root { --ink: #1d2330; --soft: #5b6475; --line: #d5d9e2; --bg: #f3f4f7; --card: #ffffff; --blue: #1f5fbf; }
+  html, body { margin: 0; background: #e9ebef; font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); }
+  .page { width: 1680px; padding: 22px 28px 24px; box-sizing: border-box; }
+  .banner { font-size: 15px; color: #3b4252; margin: 0 0 12px; }
+  .banner b { color: #8a4b00; }
+  .browser { border: 1px solid #aeb4c1; border-radius: 9px; overflow: hidden; box-shadow: 0 3px 14px rgba(0,0,0,.22); background: var(--bg); }
+  .chrome { background: #dfe2e8; padding: 8px 12px; display: flex; gap: 12px; align-items: center; font-size: 13px; color: #454c5a; border-bottom: 1px solid #c3c8d2; }
+  .address { flex: 1; background: #fff; border: 1px solid #c3c8d2; border-radius: 14px; padding: 4px 14px; font-family: Consolas, monospace; font-size: 13px; }
+  .top { background: #1d2330; color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 22px; font-size: 14px; }
+  .top .name { font-size: 17px; font-weight: 600; }
+  .top .meta { color: #c1c7d4; }
+  .top .live { margin-left: auto; color: #9be3a6; }
+  .needs { background: #fff6e0; border-bottom: 1px solid #e6cf95; padding: 9px 18px; font-size: 14px; display: flex; flex-direction: column; gap: 7px; }
+  .needs .item { display: flex; align-items: center; gap: 10px; }
+  .needs .tag { font-weight: 700; color: #7a4a00; min-width: 92px; }
+  .needs .text { flex: 1; }
+  .grid { display: grid; grid-template-columns: 300px 1fr 560px; height: 596px; }
+  .panel { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .panel:last-child { border-right: 0; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0; padding: 12px 16px 8px; font-weight: 600; }
+  .agents { padding: 0 10px; display: flex; flex-direction: column; gap: 6px; }
+  .agent { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; font-size: 14px; }
+  .agent.sel { border: 2px solid var(--blue); padding: 8px 10px; }
+  .agent .line1 { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+  .agent .line2 { color: var(--soft); font-size: 12.5px; margin-top: 3px; }
+  .pill { font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 9px; border: 1px solid; }
+  .running { color: #0b5c2a; background: #e2f5e7; border-color: #9fd3ae; }
+  .idle { color: #4a5263; background: #eef0f4; border-color: #c7ccd7; }
+  .queued { color: #174a9c; background: #e4eefc; border-color: #a9c4ee; }
+  .blocked { color: #9a1c1c; background: #fde8e8; border-color: #eaa9a9; }
+  .foot { margin-top: auto; padding: 12px 16px; font-size: 12.5px; color: var(--soft); border-top: 1px solid var(--line); line-height: 1.45; }
+  .scroll { overflow: hidden; position: relative; flex: 1; min-height: 0; padding: 0 16px 12px; }
+  .scroll::after { content: ""; position: absolute; right: 4px; top: 22%; height: 76%; width: 7px; border-radius: 4px; background: #b3b9c6; }
+  .scroll::before { content: ""; position: absolute; right: 2px; top: 0; bottom: 0; width: 11px; background: #e6e8ee; }
+  .turn { background: var(--card); border: 1px solid var(--line); border-radius: 7px; margin-bottom: 10px; font-size: 13.5px; margin-right: 12px; }
+  .turn .th { display: flex; gap: 10px; align-items: center; padding: 7px 12px; border-bottom: 1px solid #e7e9ef; font-weight: 600; }
+  .turn .th .when { margin-left: auto; font-weight: 400; color: var(--soft); font-size: 12.5px; }
+  .turn .tb { padding: 8px 12px 10px; display: grid; grid-template-columns: 54px 1fr; row-gap: 6px; column-gap: 8px; line-height: 1.42; }
+  .turn .k { color: var(--soft); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding-top: 2px; }
+  .turn.collapsed .tb { display: none; }
+  .turn.now { border: 2px solid #5aa46b; }
+  .out { color: #0b5c2a; } .fail { color: #9a1c1c; }
+  .more { font-size: 12.5px; color: var(--blue); }
+  .livehead { display: flex; align-items: center; gap: 10px; padding: 12px 16px 8px; }
+  .livehead h2 { padding: 0; }
+  .livehead .follow { margin-left: auto; font-size: 12.5px; color: var(--soft); }
+  pre.live { margin: 0 16px; padding: 10px 12px; background: #0f1115; color: #d4d7dd; border-radius: 7px; font: 12.5px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre; height: 286px; overflow: hidden; }
+  .dim { color: #7d8494; } .msg { color: #fff; } .tool { color: #8fc4ff; } .ok { color: #7fd18b; }
+  .controls { padding: 4px 16px 0; display: flex; flex-direction: column; gap: 9px; }
+  textarea { width: 100%; box-sizing: border-box; height: 74px; border: 1px solid #aeb4c1; border-radius: 6px; padding: 8px 10px; font: 13.5px "Segoe UI", Arial, sans-serif; resize: none; color: var(--ink); }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: 600 13px "Segoe UI", Arial, sans-serif; border-radius: 6px; padding: 6px 12px; border: 1px solid #aeb4c1; background: #fff; color: var(--ink); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.danger { color: #9a1c1c; border-color: #dba1a1; }
+  button.off { color: #9aa1b0; border-color: #d9dce4; background: #f5f6f9; }
+  .equiv { font-size: 12.5px; color: var(--soft); line-height: 1.5; }
+  .equiv code { font-family: Consolas, monospace; background: #e9ebf0; padding: 1px 5px; border-radius: 3px; color: #2a3140; }
+</style>
+</head>
+<body>
+<div class="page">
+<p class="banner"><b>Mockup with sample data. Proposed, not built.</b> One page served by <span style="font-family:Consolas,monospace">hammer view orders</span> from this machine only. Every button writes the same file the matching command writes; no button reaches an agent's tool.</p>
+<div class="browser">
+  <div class="chrome"><span>◀ ▶ ⟳</span><div class="address">http://127.0.0.1:52814/?token=k3Vq…m8Zt</div></div>
+  <div class="top">
+    <span class="name">hammer · orders</span>
+    <span class="meta">workspace C:\work\orders-service</span>
+    <span class="meta">4 agents · 1 running · 2 idle · 1 blocked</span>
+    <span class="live">● engine running, process 4312 · page updated 09:19:04</span>
+  </div>
+  <div class="needs">
+    <div class="item"><span class="tag">Blocked</span><span class="text"><b>impl-b</b>, turn 2 failed: the tool exited with status 1 and reported status 1; quota reached for model-b</span><button>Retry</button><button>Retry in a fresh session</button><button>Release</button></div>
+    <div class="item"><span class="tag">Question 3</span><span class="text"><b>coordinator</b> asks: impl-b's model is out of quota. Move impl-b to profile "second", or wait?</span><button class="primary">Answer…</button></div>
+  </div>
+  <div class="grid">
+    <div class="panel">
+      <h2>Agents</h2>
+      <div class="agents">
+        <div class="agent"><div class="line1"><span>coordinator</span><span class="pill idle">idle</span></div><div class="line2">13 turns · session 1, 13 of 40 before renewal</div></div>
+        <div class="agent"><div class="line1"><span>plan-a</span><span class="pill idle">idle</span></div><div class="line2">6 turns · session 1</div></div>
+        <div class="agent sel"><div class="line1"><span>impl-a</span><span class="pill running">running</span></div><div class="line2">turn 3 · 3 min 23 s · copilot, model-a</div></div>
+        <div class="agent"><div class="line1"><span>impl-b</span><span class="pill blocked">blocked</span></div><div class="line2">turn 2 failed · copilot, model-b</div></div>
+      </div>
+      <div class="foot">Select an agent to read its turns. The page asks hammer for changes every 2 seconds and never contacts the network.</div>
+    </div>
+    <div class="panel">
+      <h2>impl-a · every turn, oldest first</h2>
+      <div class="scroll">
+        <div class="turn collapsed"><div class="th"><span>Turn 1</span><span class="out">completed</span><span class="when">08:52:10 · 4 min 02 s · <span class="more">open</span></span></div></div>
+        <div class="turn"><div class="th"><span>Turn 2</span><span class="out">completed</span><span class="when">09:02:44 · 6 min 31 s · <span class="more">all output</span></span></div>
+          <div class="tb">
+            <span class="k">Input</span><span>From plan-a: the plan has three steps. Step 1 is the rounding of order totals; step 2 the currency table; step 3 the report. Wait for the coordinator to assign a step.</span>
+            <span class="k">Reply</span><span>I have read the plan and the acceptance criteria for step 1. I am ready for an assignment and have changed nothing.</span>
+          </div></div>
+        <div class="turn now"><div class="th"><span>Turn 3</span><span class="pill running">running</span><span class="when">started 09:15:41 · copilot · model-a · session 4f2c…91 resumed</span></div>
+          <div class="tb">
+            <span class="k">Input</span><span>From coordinator: step 1 is yours to drive. Fix the rounding of order totals so that a total is rounded once, after the lines are summed. impl-b checks.</span>
+            <span class="k">So far</span><span>Each line is rounded and the sum is rounded again. That is where the one-cent differences come from. <span class="more">Follow in the live pane →</span></span>
+          </div></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="livehead"><h2>Live output · impl-a turn 3</h2><span class="follow">☑ follow the newest line</span></div>
+<pre class="live"><span class="dim">09:15:46</span>  <span class="msg">says</span>  I will read the totals module and its tests first.
+<span class="dim">09:15:47</span>  <span class="tool">tool</span>  view src\orders\totals.py
+<span class="dim">09:15:49</span>  <span class="tool">tool</span>  grep "round(" src\orders
+<span class="dim">09:16:02</span>  <span class="msg">says</span>  Each line is rounded and the sum is rounded
+                again. That is where the one-cent differences
+                come from.
+<span class="dim">09:17:31</span>  <span class="tool">tool</span>  edit src\orders\totals.py  (+6 −4)
+<span class="dim">09:18:10</span>  <span class="tool">tool</span>  edit tests\test_totals.py  (+18 −0)
+<span class="dim">09:18:44</span>  <span class="tool">tool</span>  shell  python -m unittest tests.test_totals
+<span class="dim">09:18:52</span>  <span class="ok">ok</span>    exit 0 · Ran 14 tests · OK
+<span class="dim">09:19:03</span>  <span class="tool">tool</span>  shell  python -m unittest discover -s tests
+<span class="dim">…</span></pre>
+      <h2>Steer impl-a</h2>
+      <div class="controls">
+        <textarea>Also keep the old per-line rounding behind the existing LEGACY_TOTALS setting.</textarea>
+        <div class="buttons">
+          <button class="primary">Send as input for the next turn</button>
+          <button>Add as a note to the ledger</button>
+        </div>
+        <div class="buttons">
+          <button class="danger">Stop this turn</button>
+          <button>Renew session at the next turn</button>
+          <button class="off">Retry</button>
+          <button class="off">Release</button>
+        </div>
+        <div class="equiv">Same as typing <code>hammer agent send orders impl-a --file …</code> The input waits in the inbox; the engine delivers it when turn 3 ends. Retry and Release apply to a blocked agent.</div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</body>
+</html>

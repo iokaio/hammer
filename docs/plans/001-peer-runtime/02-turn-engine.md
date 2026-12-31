@@ -84,15 +84,28 @@ and its command record says so.
 | `completed` | The tool exited 0 and printed a result with exit status 0 | `idle`, or `queued` when input arrived meanwhile |
 | `failed` | Any other exit, or no result record | `blocked`, with the exit status and the tool's error messages |
 | `timed-out` | The turn exceeded the campaign's time limit; the engine ended the tool and its child processes | `blocked` |
-| `interrupted` | The engine found the turn recorded as running with no live process, as after a crash | `blocked` |
+| `interrupted` | The engine was stopped during the turn, or found a turn with no result, as after a crash | `blocked`, keeping any session the tool had already reported |
 | `refused` | The command could not be built for the installed tool | `blocked`, with the launch error |
 
 A blocked agent runs nothing until the operator retries or releases it. Retry
 redelivers the input of the unfinished turn in a new turn, in the recorded
 session or, when asked, in a new one. Release clears the block without
-redelivering. The engine never retries by itself and never changes a model,
-effort or permission to make a turn succeed. Stopping the engine ends the
-turns that are running as `interrupted`.
+redelivering and leaves input queued since then in place. The engine never
+retries by itself and never changes a model, effort or permission to make a
+turn succeed. Stopping the engine ends the turns that are running as
+`interrupted`.
+
+**Recovery.** A turn's `result.json` decides the agent's state after it. The
+engine writes the result first and derives the agent's state from it in one
+step that can be repeated, so an engine that stops between the two loses
+neither a block nor a session: the next engine applies the result. A stored
+record of another format or version stops the engine and is left unchanged.
+
+**One change at a time.** Every change to an agent's state file or inbox, by
+the engine or by a command, is made while holding an operating-system lock
+on a file in the agent's directory. An input's number comes from a count
+kept in the agent's state that only rises, and an input is written whole
+under another name and then put in place.
 
 **Attestation.** The session identity recorded for an agent is the one the
 tool reported. When a turn reports a session or a model different from the
@@ -105,10 +118,13 @@ in its output, as Codex and Antigravity do, is compared on the session alone.
 minutes), its concurrency limit (default 4) and whether turns may use all
 tools without confirmation (default no). An agent never has two turns running.
 
-**One engine.** `engine.lock` records the process and host. A second engine
-for the same campaign refuses to start and names the holder. A lock whose
-process is no longer running on the same host is replaced; a lock from
-another host is reported and left.
+**One engine.** The engine holds an operating-system lock on `engine.guard`
+for as long as it lives, and `engine.lock` records its process and host. A
+second engine for the same campaign refuses to start and names the holder.
+Because the lock ends with its process, a record left by an engine that died
+on this host is replaced, and two engines that find it cannot both take the
+campaign. A record from another host is reported and left, because a lock
+taken on one machine is not always seen from another.
 
 ## Acceptance scenarios
 
@@ -129,6 +145,10 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E9 | Three agents with queued input and a concurrency limit of 2 | Never more than two turns at once, never two for one agent, all three finish |
 | E10 | Malformed profiles and unrecognized state files | Refused with the file and key named; files unchanged |
 | E11 | Two turns of one agent on live Copilot 1.0.125 | Both `completed`, same session; recorded in [compatibility](../../compatibility.rst), not in the suite |
+| E12 | The engine stops after recording a result and before the agent's state, for a failed and for a completed turn | The next engine applies the result: the block or the session is kept and no turn reruns |
+| E13 | Senders queue input while a consumer takes it; a retry is cut short; a release follows a cut-short retry | Every number is used once, no input is lost or replaced, and a released input is not delivered |
+| E14 | Two engines find a record left by a dead engine | Exactly one takes the campaign |
+| E15 | The tool cannot be started, or the engine is stopped before the tool starts | The turn is `failed` or `interrupted` and no agent is left marked running |
 
 ### Where each scenario is checked
 
@@ -141,16 +161,39 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E5 | `FailureTests.test_a_turn_beyond_its_time_limit_is_ended_with_everything_it_started` | Passes on Windows; other platforms unverified |
 | E6 | `FailureTests.test_a_turn_left_running_by_a_killed_engine_is_interrupted_and_does_not_rerun`, `test_stopping_the_engine_ends_running_turns_as_interrupted` | Passes on Windows; other platforms unverified |
 | E7 | `tests/test_engine.py`: `LockTests` | Passes |
-| E8 | `FailureTests.test_a_reported_model_other_than_the_requested_one_blocks_the_agent`, `test_a_completed_turn_that_reports_no_session_blocks_the_agent` | Passes |
+| E8 | `FailureTests.test_a_reported_model_other_than_the_requested_one_blocks_the_agent`, `test_a_reported_session_other_than_the_requested_one_blocks_the_agent_and_is_recorded`, `test_a_completed_turn_that_reports_no_session_blocks_the_agent` | Passes |
 | E9 | `TurnTests.test_no_more_turns_run_at_once_than_the_limit_and_never_two_for_one_agent` | Passes |
-| E10 | `tests/test_store.py`: `ProfileTests`, `CampaignTests.test_a_state_file_of_another_format_or_version_is_refused_and_left_unchanged` | Passes |
+| E10 | `tests/test_store.py`: `ProfileTests`, `CampaignTests.test_a_state_file_of_another_format_or_version_is_refused_and_left_unchanged`, `test_a_setting_of_the_wrong_kind_is_refused_by_name_and_never_converted`, `AgentTests.test_an_agent_record_that_describes_another_agent_or_no_agent_is_refused`; `tests/test_engine.py`: `RecoveryTests.test_a_record_of_another_format_stops_the_engine_and_is_left_unchanged` | Passes |
 | E11 | `hammer run` on live Copilot 1.0.125, and also on Codex 0.180.0 | Both turns `completed` in one session on each tool, and the second recalled the first |
+| E12 | `tests/test_engine.py`: `RecoveryTests` | Passes |
+| E13 | `tests/test_store.py`: `AgentTests.test_senders_and_a_consumer_working_at_once_never_share_a_number_or_lose_an_input`; `tests/test_engine.py`: `FailureTests.test_a_retry_cut_short_can_be_repeated_and_never_replaces_another_input`, `test_releasing_keeps_input_queued_since_and_drops_what_a_cut_short_retry_queued` | Passes |
+| E14 | `LockTests.test_of_two_engines_that_find_a_dead_holder_only_one_takes_the_campaign` | Passes |
+| E15 | `FailureTests.test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine`, `test_stopping_the_engine_before_the_tool_starts_leaves_no_agent_marked_running` | Passes |
+
+### Independent review
+
+An agent on Codex 0.180.0 with the model `gpt-6.3-astra`, run through
+`hammer run` against a snapshot of the first implementation, reported 24
+findings and 13 gaps in the tests. Each finding was checked against the code
+and all 24 were acted on. E12 to E15 come from that review. Two of its
+recommendations were taken in a narrower form, for the reasons given:
+
+- **Process containment on Windows.** The tool is now created suspended and
+  placed in its job before it runs, which closes the gap the review found.
+  When Windows refuses the job the turn still runs and its result says the
+  tree was not held, where the review recommended refusing the launch: on a
+  managed machine that refuses jobs, a refusal would make hammer unusable.
+- **Reading output.** A turn's whole output is still read into memory when
+  the turn ends. Reading it record by record waits for the commands that
+  follow a running turn.
 
 ## Uncertainties
 
 - **Ending a tool and its children.** Settled on Windows: each turn's
-  process is placed in a job that ends every member when it is closed, so a
-  time limit, a stop and an engine that dies all end the whole tree. On other
+  process is created suspended and placed in a job that ends every member
+  when it is closed, so a time limit, a stop and an engine that dies all end
+  the whole tree. Whether security software on a managed machine objects to
+  a process created suspended is not known. On other
   platforms the process leads its own process group, which the engine ends on
   a time limit or a stop; a tool left by an engine that died is not ended
   there, and none of this has run on those platforms.
@@ -173,8 +216,8 @@ answer, resume, fail, print nothing, hang or report a different model.
 
 ## Exit criteria
 
-E1 to E10 pass on Python 3.12 and on the newest interpreter available, E11 is
-recorded, `README.md`, the architecture and compatibility pages describe the
+E1 to E10 and E12 to E15 pass on Python 3.12 and on the newest interpreter
+available, E11 is recorded, `README.md`, the architecture and compatibility pages describe the
 engine as built, and the terms campaign, agent, turn, profile and outcome are
 defined once in the architecture page.
 

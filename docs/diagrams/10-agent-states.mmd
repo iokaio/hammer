@@ -6,4 +6,4 @@ stateDiagram-v2
     running --> queued: completed, and input arrived meanwhile
     running --> blocked: any other outcome, or a session or model not as requested
     blocked --> queued: the operator retries
-    blocked --> idle: the operator releases
+    blocked --> idle: the operator releases,<br/>and nothing else is queued

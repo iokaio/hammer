@@ -23,6 +23,11 @@ LOCK_FORMAT = "hammer engine lock"
 COMMAND_FORMAT = "hammer turn command"
 RESULT_FORMAT = "hammer turn result"
 OUTCOMES = ("completed", "failed", "timed-out", "interrupted", "refused")
+ERROR_EXCERPT_CHARACTERS = 400
+# How many of the latest turns a fresh session is given in full, and how much
+# of each earlier turn's input and reply it is shown beside the file to read.
+RECENT_TURNS = 5
+EXCERPT_CHARACTERS = 300
 
 
 class EngineError(RuntimeError):
@@ -30,44 +35,56 @@ class EngineError(RuntimeError):
 
 
 class Lock:
-    """One engine per campaign: a file naming the process and host that hold it."""
+    """One engine per campaign.
+
+    ``engine.guard`` carries an operating-system lock for as long as the
+    engine lives, so two engines can never both hold a campaign and a dead
+    engine holds nothing. ``engine.lock`` says who the holder is.
+    """
 
     def __init__(self, campaign, pid=None, host=None):
         self.path = campaign.directory / "engine.lock"
+        self.guard = campaign.directory / "engine.guard"
         self.pid = os.getpid() if pid is None else pid
         self.host = socket.gethostname() if host is None else host
-        self.held = False
+        self._handle = None
 
     def __enter__(self):
-        for _attempt in range(2):
+        handle = store.take_guard(self.guard)
+        if handle is None:
             try:
-                handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                self._clear_stale()
-                continue
-            os.close(handle)
+                holder = store.read_state(self.path, LOCK_FORMAT)
+                who = f": process {holder.get('pid')} on host {holder.get('host')} since {holder.get('started')}"
+            except store.StoreError:
+                who = ""
+            raise EngineError(f"an engine is already running this campaign{who}")
+        try:
+            self._check_record()
             store.write_state(self.path, LOCK_FORMAT, {"pid": self.pid, "host": self.host, "started": store.now()})
-            self.held = True
-            return self
-        raise EngineError(f"{self.path} could not be taken")
+        except BaseException:
+            store.drop_guard(handle)
+            raise
+        self._handle = handle
+        return self
 
-    def _clear_stale(self):
-        """Remove a lock whose engine is gone from this host; refuse any other."""
+    def _check_record(self):
+        """Refuse a record this engine cannot know to be stale; one from this host is, because the guard was free."""
+        if not self.path.exists():
+            return
         try:
             holder = store.read_state(self.path, LOCK_FORMAT)
             pid, host, started = int(holder["pid"]), str(holder["host"]), holder.get("started")
         except (store.StoreError, KeyError, TypeError, ValueError):
             raise EngineError(f"{self.path} exists and cannot be read; remove it if no engine is running this campaign") from None
         if host != self.host:
+            # A lock taken on one machine is not always seen from another.
             raise EngineError(f"this campaign is held by process {pid} on host {host} since {started}; {self.path} was left in place")
-        if process.alive(pid):
-            raise EngineError(f"an engine is already running this campaign: process {pid} on host {host} since {started}")
-        self.path.unlink(missing_ok=True)
 
     def __exit__(self, *_exception):
-        if self.held:
+        if self._handle is not None:
             self.path.unlink(missing_ok=True)
-            self.held = False
+            store.drop_guard(self._handle)
+            self._handle = None
 
 
 @dataclass(frozen=True)
@@ -79,22 +96,109 @@ class _Running:
     model: str | None
     session: str | None
     resume: bool
-    started: str
+    started: str | None
 
 
 def _default_probe(key):
     return providers.probe(providers.provider(key))
 
 
-def _brief(campaign, name, number, items):
+def _excerpt(text):
+    text = " ".join((text or "").split())
+    return text if len(text) <= EXCERPT_CHARACTERS else text[:EXCERPT_CHARACTERS] + " ..."
+
+
+def _turn_record(campaign, name, number):
+    """Return (input text, outcome, reply) of a recorded turn."""
+    directory = store.turn_directory(campaign, name, number)
+    inputs = sorted((directory / "input").glob("*.md")) if (directory / "input").is_dir() else []
+    text = "\n".join(path.read_text(encoding="utf-8").rstrip() for path in inputs)
+    try:
+        result = read_result(campaign, name, number)
+    except store.StoreError:
+        return text, "unrecorded", None
+    return text, result.get("outcome"), result.get("reply")
+
+
+def renewal_context(campaign, name, before):
+    """Return what a fresh session needs to continue an agent's work, taken from its records.
+
+    Nothing here is summarized by a model: the original instructions, the
+    ledger and the latest turns are given whole, and every earlier turn is
+    given by its opening words and the files that hold all of it.
+    """
+    numbers = [number for number in store.turn_numbers(campaign, name) if number < before]
+    if not numbers:
+        return ""
+    turns = store.agent_directory(campaign, name) / "turns"
+    records = {number: _turn_record(campaign, name, number) for number in numbers}
+    lines = [
+        "## You are continuing earlier work in a fresh session",
+        "",
+        "Your earlier session was closed to keep your context small. Nothing was lost. This section holds what you need to carry on, "
+        f"and every turn you have taken is on record under {turns}: in each turn's directory, the files in `input` are what you were given, "
+        "`result.json` holds your reply and `output.jsonl` holds everything you did. Read those files when you need detail that is not here.",
+        "",
+        "### Your original instructions",
+        "",
+        records[numbers[0]][0] or "(none recorded)",
+    ]
+    ledger = store.ledger(campaign, name)
+    if ledger.exists():
+        lines += ["", "### Decisions and reasons recorded so far", "", ledger.read_text(encoding="utf-8").rstrip()]
+    lines += ["", "### Every earlier turn", ""]
+    for number in numbers:
+        text, outcome, reply = records[number]
+        lines.append(f"- Turn {number} ({outcome}), in {turns / store.ordinal(number)}. Input: {_excerpt(text)} Reply: {_excerpt(reply) or '(none)'}")
+    lines += ["", f"### The latest {min(RECENT_TURNS, len(numbers))} turns in full"]
+    for number in numbers[-RECENT_TURNS:]:
+        text, outcome, reply = records[number]
+        lines += ["", f"#### Turn {number} ({outcome})", "", "You were given:", "", text or "(nothing)", "", "You replied:", "", reply or "(no reply was recorded)"]
+    return "\n".join(lines)
+
+
+def _brief(campaign, name, number, items, context=""):
     lines = [
         f"# Turn {number} for agent {name} in campaign {campaign.name}",
         "",
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
     ]
+    if context:
+        lines += ["", context, "", "## What to do in this turn"]
     for ordinal, text in items:
         lines += ["", f"## Input {store.ordinal(ordinal)}", "", text.rstrip()]
     return "\n".join(lines) + "\n"
+
+
+def due_for_renewal(campaign, agent):
+    """Return why an agent's next turn should start a fresh session, or None."""
+    if not agent.get("session"):
+        return None
+    if agent.get("renew"):
+        return "a fresh session was asked for"
+    if agent.get("session_turns", 0) >= campaign.renew_after_turns:
+        return f"the session has run {agent['session_turns']} turns"
+    if agent.get("session_compactions", 0) >= campaign.renew_after_compactions:
+        return f"the session's context was compacted {agent['session_compactions']} times"
+    return None
+
+
+def _signature(path):
+    """Return what tells one installed executable file from a replaced one."""
+    try:
+        found = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def _error_excerpt(path):
+    """Return the end of what a tool printed to standard error, on one line."""
+    try:
+        text = " ".join(path.read_text(encoding="utf-8", errors="replace").split())
+    except OSError:
+        return ""
+    return text if len(text) <= ERROR_EXCERPT_CHARACTERS else "... " + text[-ERROR_EXCERPT_CHARACTERS:]
 
 
 class Engine:
@@ -111,7 +215,7 @@ class Engine:
         self._running = {}
         self._done = queue.Queue()
         self._stop = threading.Event()
-        self._threads = []
+        self._threads = {}
 
     def run(self, watch=False):
         """Run turns until no agent has input left; with ``watch``, keep waiting for more.
@@ -119,6 +223,7 @@ class Engine:
         Returns the names of the agents that are blocked when the engine ends.
         """
         with Lock(self.campaign):
+            self._stop.clear()
             self._recover()
             try:
                 while True:
@@ -131,21 +236,40 @@ class Engine:
                 self._report("Stopping: ending the turns that are running.")
             finally:
                 self._stop.set()
-                for thread in self._threads:
+                for thread in list(self._threads.values()):
                     thread.join()
                 self._collect(wait=False)
+                # Whatever is still marked running, such as a turn that was
+                # stopped before its tool started, gets its outcome now.
+                self._running.clear()
+                self._recover()
             return [agent["name"] for agent in store.agents(self.campaign) if agent["status"] == "blocked"]
 
     def _recover(self):
-        """Give every turn a stopped engine left unfinished its outcome."""
+        """Give every unfinished turn its outcome, and finish applying a result that was recorded but not applied."""
         for agent in store.agents(self.campaign):
-            numbers = store.turn_numbers(self.campaign, agent["name"])
-            unfinished = numbers and not (store.turn_directory(self.campaign, agent["name"], numbers[-1]) / "result.json").exists()
-            if unfinished:
-                self._record(agent, numbers[-1], "interrupted", "the engine stopped while this turn was running", started=(agent.get("running") or {}).get("started"))
-            elif agent["status"] == "running":
-                agent.update(status="idle", running=None)
-                store.write_agent(self.campaign, agent)
+            name = agent["name"]
+            numbers = store.turn_numbers(self.campaign, name)
+            if not numbers:
+                if agent["status"] == "running":
+                    self._settle(name, None, None)
+                continue
+            number = numbers[-1]
+            directory = store.turn_directory(self.campaign, name, number)
+            if (directory / "result.json").exists():
+                # The engine stopped between recording the result and the
+                # agent's state. The result decides: _settle does nothing
+                # when it was already applied.
+                self._settle(name, number, read_result(self.campaign, name, number))
+            elif (directory / "command.json").exists():
+                asked = store.read_state(directory / "command.json", COMMAND_FORMAT).get("requested")
+                if not isinstance(asked, dict) or not launch.implemented(asked.get("provider")):
+                    raise store.StoreError(f"{directory / 'command.json'} does not say which tool the turn asked for; it was left unchanged")
+                started = (agent.get("running") or {}).get("started")
+                running = _Running(number, asked.get("provider"), asked.get("model"), asked.get("session"), bool(asked.get("resume")), started)
+                self._conclude(name, running, None, "abandoned", None)
+            else:
+                self._record(name, number, "interrupted", "the engine stopped before this turn's tool was started", started=(agent.get("running") or {}).get("started"))
 
     def _schedule(self):
         """Start a turn for each agent that has input and none running, within the concurrency limit."""
@@ -156,24 +280,30 @@ class Engine:
                 break
             if name in self._running or agent["status"] != "idle" or not store.inbox(self.campaign, name):
                 continue
-            self._start(agent)
-            started += 1
+            started += self._start(name)
         return started
 
-    def _start(self, agent):
-        name = agent["name"]
-        number = max(store.turn_numbers(self.campaign, name), default=0) + 1
-        directory = store.turn_directory(self.campaign, name, number)
-        items = store.take_inbox(self.campaign, name, directory / "input")
-        brief = directory / "brief.md"
-        brief.write_text(_brief(self.campaign, name, number, items), encoding="utf-8", newline="\n")
-        started = store.now()
-        agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
-        store.write_agent(self.campaign, agent)
+    def _start(self, name):
+        """Start the agent's next turn; return whether a turn was begun."""
+        with store.agent_lock(self.campaign, name):
+            # Read again under the lock: a command may have changed the agent.
+            agent = store.read_agent(self.campaign, name)
+            if agent["status"] != "idle" or not store.inbox(self.campaign, name):
+                return False
+            number = max(store.turn_numbers(self.campaign, name), default=0) + 1
+            directory = store.turn_directory(self.campaign, name, number)
+            items = store.take_inbox(self.campaign, name, directory / "input")
+            renewing = due_for_renewal(self.campaign, agent)
+            resume = bool(agent.get("session")) and not renewing
+            brief = directory / "brief.md"
+            context = renewal_context(self.campaign, name, number) if renewing else ""
+            brief.write_text(_brief(self.campaign, name, number, items, context), encoding="utf-8", newline="\n")
+            started = store.now()
+            agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
+            store.write_agent(self.campaign, agent)
         try:
             profile = store.profile(self.campaign, agent["profile"])
             probe = self._probe_once(profile.provider)
-            resume = bool(agent.get("session"))
             session = agent["session"] if resume else (str(uuid.uuid4()) if launch.documented(probe, "session-id") else None)
             home = store.agent_directory(self.campaign, name)
             # The brief is outside the workspace. A tool that documents no way
@@ -192,8 +322,8 @@ class Engine:
             )
             command = self._command(probe, request)
         except (launch.LaunchError, store.StoreError, ValueError) as exc:
-            self._record(agent, number, "refused", str(exc), started=started)
-            return
+            self._record(name, number, "refused", str(exc), started=started)
+            return True
         store.write_state(
             directory / "command.json",
             COMMAND_FORMAT,
@@ -203,23 +333,37 @@ class Engine:
                 "environment": command.environment,
                 "requested": {"provider": profile.provider, "model": profile.model, "effort": profile.effort, "session": session, "resume": resume},
                 "agent_directory_granted": granted,
+                "renewed_because": renewing,
+                "probed": {"path": probe.path, "version": probe.version_text},
             },
         )
         self._running[name] = _Running(number, profile.provider, profile.model, session, resume, started)
         thread = threading.Thread(target=self._work, args=(name, command, directory), daemon=True)
-        self._threads.append(thread)
+        self._threads[name] = thread
         thread.start()
-        self._report(f"{name}: turn {number} started on {profile.provider} with model {profile.model}")
+        self._report(f"{name}: turn {number} started on {profile.provider} with model {profile.model}{f' in a fresh session: {renewing}' if renewing else ''}")
+        return True
 
     def _probe_once(self, key):
-        if key not in self._probes:
-            self._probes[key] = self._probe(key)
-        return self._probes[key]
+        """Return what the tool reports about itself, asking again when it has not answered or its file has changed.
+
+        A probe that did not succeed is never kept, so a tool installed or
+        repaired while the engine watches is found on the next turn.
+        """
+        kept = self._probes.get(key)
+        if kept and kept[1] == _signature(kept[0].path):
+            return kept[0]
+        found = self._probe(key)
+        if found.ready:
+            self._probes[key] = (found, _signature(found.path))
+        else:
+            self._probes.pop(key, None)
+        return found
 
     def _work(self, name, command, directory):
         """Run the tool. This is the only part of a turn that happens off the engine's own thread."""
         try:
-            status, how = process.run(
+            status, how, containment = process.run(
                 command.argv,
                 command.cwd,
                 {**os.environ, **command.environment},
@@ -228,9 +372,9 @@ class Engine:
                 self.campaign.time_limit_seconds,
                 self._stop,
             )
-            self._done.put((name, status, how, None))
-        except OSError as exc:
-            self._done.put((name, None, "exited", str(exc)))
+            self._done.put((name, status, how, None, containment))
+        except Exception as exc:  # Whatever went wrong, the engine must hear that this turn is over.
+            self._done.put((name, None, "exited", f"{type(exc).__name__}: {exc}", None))
 
     def _collect(self, wait):
         """Finish the turns whose tools have ended, waiting a moment for one when asked."""
@@ -241,20 +385,25 @@ class Engine:
                 self._stop.wait(self._poll)
             return
         while True:
-            self._finish(*item)
+            name = item[0]
+            thread = self._threads.pop(name, None)
+            if thread is not None:
+                thread.join()
+            self._conclude(name, self._running.pop(name), *item[1:])
             try:
                 item = self._done.get_nowait()
             except queue.Empty:
                 return
 
-    def _finish(self, name, status, how, problem):
-        running = self._running.pop(name)
-        agent = store.read_agent(self.campaign, name)
+    def _conclude(self, name, running, status, how, problem, containment=None):
+        """Decide a turn's outcome from how its tool ended and what it printed, and record it."""
         directory = store.turn_directory(self.campaign, name, running.number)
         output = directory / "output.jsonl"
         turn = self._read(running.provider, output.read_text(encoding="utf-8", errors="replace") if output.exists() else "")
         if how == "stopped":
             outcome, reason = "interrupted", "the engine was stopped while this turn was running"
+        elif how == "abandoned":
+            outcome, reason = "interrupted", "the engine stopped while this turn was running"
         elif how == "timed-out":
             outcome, reason = "timed-out", f"the turn ran longer than the limit of {self.campaign.time_limit_seconds / 60:g} minutes and was ended"
         elif problem:
@@ -263,7 +412,11 @@ class Engine:
             outcome, reason = "completed", None
         else:
             said = "printed no result" if turn.exit_code is None else f"reported status {turn.exit_code}"
-            outcome, reason = "failed", "; ".join((f"the tool exited with status {status} and {said}", *turn.errors))
+            parts = [f"the tool exited with status {status} and {said}", *turn.errors]
+            excerpt = "" if turn.errors else _error_excerpt(directory / "stderr.txt")
+            if excerpt:
+                parts.append(f"its error output, kept whole in {directory / 'stderr.txt'}, ends: {excerpt}")
+            outcome, reason = "failed", "; ".join(parts)
 
         # What the tool reported is what is recorded; a difference from what
         # was asked blocks the agent without changing the turn's outcome.
@@ -271,13 +424,12 @@ class Engine:
         if turn.session:
             if running.session and turn.session != running.session:
                 differences.append(f"the tool reported session {turn.session} where {running.session} was requested")
-            agent["session"] = turn.session
         elif outcome == "completed":
             differences.append("the tool reported no session, so a later turn could not continue this one")
         if turn.model and running.model and turn.model != running.model:
             differences.append(f"the tool reported model {turn.model} where {running.model} was requested")
         self._record(
-            agent,
+            name,
             running.number,
             outcome,
             "; ".join(part for part in (reason, *differences) if part) or None,
@@ -290,17 +442,48 @@ class Engine:
                 "model": turn.model,
                 "provider_version": turn.provider_version,
                 "errors": list(turn.errors),
+                "compactions": turn.compactions,
+                "containment": containment,
             },
         )
 
-    def _record(self, agent, number, outcome, reason, started=None, details=None):
-        """Write a turn's result, which closes its directory, and the agent's state after it."""
-        directory = store.turn_directory(self.campaign, agent["name"], number)
-        store.write_state(directory / "result.json", RESULT_FORMAT, {"outcome": outcome, "reason": reason, "started": started, "finished": store.now(), **(details or {})})
-        blocked = outcome != "completed" or bool(reason)
-        agent.update(status="blocked" if blocked else "idle", turns=number, running=None, blocked={"turn": number, "outcome": outcome, "reason": reason} if blocked else None)
-        store.write_agent(self.campaign, agent)
-        self._report(f"{agent['name']}: turn {number} {outcome}{f' ({reason})' if reason else ''}")
+    def _record(self, name, number, outcome, reason, started=None, details=None):
+        """Write a turn's result, which closes its directory, then bring the agent's state in line with it."""
+        directory = store.turn_directory(self.campaign, name, number)
+        result = {"outcome": outcome, "reason": reason, "started": started, "finished": store.now(), **(details or {})}
+        store.write_state(directory / "result.json", RESULT_FORMAT, result)
+        self._settle(name, number, result)
+        self._report(f"{name}: turn {number} {outcome}{f' ({reason})' if reason else ''}")
+
+    def _settle(self, name, number, result):
+        """Make an agent's state what its latest recorded result says it is.
+
+        The result is the authority, and applying it twice changes nothing,
+        so an engine that stopped after recording a result and before this
+        loses neither a block nor a session. With no result, an agent wrongly
+        marked running becomes idle.
+        """
+        with store.agent_lock(self.campaign, name):
+            agent = store.read_agent(self.campaign, name)
+            if result is None:
+                agent.update(status="idle", running=None)
+                store.write_agent(self.campaign, agent)
+                return
+            if agent["turns"] == number and agent["status"] != "running":
+                return
+            session = result.get("session")
+            if session and session != agent.get("session"):
+                # A new session: the counts that decide renewal start again.
+                agent.setdefault("sessions", []).append({"session": session, "first_turn": number})
+                agent.update(session=session, session_turns=0, session_compactions=0, renew=False)
+            if "reported_status" in result:
+                # The turn reached the tool, so it counts against the session.
+                agent["session_turns"] = agent.get("session_turns", 0) + 1
+                agent["session_compactions"] = agent.get("session_compactions", 0) + (result.get("compactions") or 0)
+            outcome, reason = result["outcome"], result.get("reason")
+            blocked = outcome != "completed" or bool(reason)
+            agent.update(status="blocked" if blocked else "idle", turns=number, running=None, blocked={"turn": number, "outcome": outcome, "reason": reason} if blocked else None)
+            store.write_agent(self.campaign, agent)
 
 
 def read_result(campaign, name, number):

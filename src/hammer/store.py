@@ -6,10 +6,12 @@ its own format and version and is replaced whole; a file hammer does not
 recognize is refused and left as it is.
 """
 
+import contextlib
 import json
+import math
 import os
 import re
-import shutil
+import sys
 import time
 import tomllib
 from dataclasses import dataclass
@@ -18,6 +20,11 @@ from pathlib import Path
 
 from . import providers
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 HOME_VARIABLE = "HAMMER_HOME"
 NAME_LIMIT = 64
 VERSION = 1
@@ -25,12 +32,17 @@ CAMPAIGN_FORMAT = "hammer campaign"
 AGENT_FORMAT = "hammer agent"
 DEFAULT_TIME_LIMIT_MINUTES = 120.0
 DEFAULT_CONCURRENCY = 4
+DEFAULT_RENEW_AFTER_TURNS = 40
+DEFAULT_RENEW_AFTER_COMPACTIONS = 3
 PROFILE_KEYS = ("provider", "model", "effort")
+STATUSES = ("idle", "running", "blocked")
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _ORDINAL = re.compile(r"\d{3,}")
 _REPLACE_ATTEMPTS = 40
 _REPLACE_PAUSE_SECONDS = 0.05
+_GUARD_SECONDS = 30.0
+_GUARD_PAUSE_SECONDS = 0.02
 
 
 class StoreError(ValueError):
@@ -44,7 +56,8 @@ def now():
 def home(environ=None):
     """Return the hammer home: ``HAMMER_HOME`` when set, else ``~/.hammer``."""
     environ = os.environ if environ is None else environ
-    return Path(environ[HOME_VARIABLE]) if environ.get(HOME_VARIABLE) else Path.home() / ".hammer"
+    # Absolute, because an agent reads its brief from another working directory.
+    return Path(os.path.abspath(environ[HOME_VARIABLE])) if environ.get(HOME_VARIABLE) else Path.home() / ".hammer"
 
 
 def check_name(kind, name):
@@ -85,6 +98,59 @@ def write_state(path, kind, data):
     _retrying(lambda: os.replace(temporary, path))
 
 
+def take_guard(path):
+    """Return an open file holding the operating system's exclusive lock, or None when another holder has it.
+
+    The lock ends when the file is closed or the process that took it ends,
+    so a holder that dies never leaves it behind.
+    """
+    handle = open(path, "a+b")
+    try:
+        if sys.platform == "win32":
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def drop_guard(handle):
+    handle.close()
+
+
+@contextlib.contextmanager
+def agent_lock(campaign, name):
+    """Hold one agent's files, so that two hammer processes never change them at once.
+
+    Every change to an agent's state file or inbox happens inside this. It is
+    not re-entrant: code that holds it calls nothing that takes it.
+    """
+    read_agent(campaign, name)
+    path = agent_directory(campaign, name) / "agent.guard"
+    deadline = time.monotonic() + _GUARD_SECONDS
+    while True:
+        handle = take_guard(path)
+        if handle is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise StoreError(f"agent {name} is being changed by another hammer process; nothing was changed, try again")
+        time.sleep(_GUARD_PAUSE_SECONDS)
+    try:
+        yield
+    finally:
+        drop_guard(handle)
+
+
+def _publish(path, data):
+    """Put a finished file in place under its final name; a reader never sees part of it."""
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_bytes(data)
+    _retrying(lambda: os.replace(temporary, path))
+
+
 def ordinal(number):
     return f"{number:03d}"
 
@@ -106,6 +172,9 @@ class Campaign:
     time_limit_seconds: float
     concurrency: int
     allow_all_tools: bool
+    # A session is replaced by a fresh one after this many turns or compactions.
+    renew_after_turns: int = DEFAULT_RENEW_AFTER_TURNS
+    renew_after_compactions: int = DEFAULT_RENEW_AFTER_COMPACTIONS
 
     @property
     def directory(self):
@@ -126,7 +195,16 @@ class Profile:
     effort: str | None = None
 
 
-def create_campaign(home_directory, name, workspace, time_limit_minutes=DEFAULT_TIME_LIMIT_MINUTES, concurrency=DEFAULT_CONCURRENCY, allow_all_tools=False):
+def create_campaign(
+    home_directory,
+    name,
+    workspace,
+    time_limit_minutes=DEFAULT_TIME_LIMIT_MINUTES,
+    concurrency=DEFAULT_CONCURRENCY,
+    allow_all_tools=False,
+    renew_after_turns=DEFAULT_RENEW_AFTER_TURNS,
+    renew_after_compactions=DEFAULT_RENEW_AFTER_COMPACTIONS,
+):
     check_name("campaign", name)
     workspace = Path(workspace).resolve()
     if not workspace.is_dir():
@@ -135,7 +213,18 @@ def create_campaign(home_directory, name, workspace, time_limit_minutes=DEFAULT_
         raise StoreError("the time limit must be more than zero minutes")
     if concurrency < 1:
         raise StoreError("the concurrency limit must be at least 1")
-    campaign = Campaign(Path(home_directory), name, str(workspace), time_limit_minutes * 60, concurrency, allow_all_tools)
+    if renew_after_turns < 1 or renew_after_compactions < 1:
+        raise StoreError("a session must be renewed after at least 1 turn or compaction")
+    campaign = Campaign(
+        Path(os.path.abspath(home_directory)),
+        name,
+        str(workspace),
+        time_limit_minutes * 60,
+        concurrency,
+        allow_all_tools,
+        renew_after_turns,
+        renew_after_compactions,
+    )
     if campaign.directory.exists():
         raise StoreError(f"a campaign named {name} already exists in {campaign.home}")
     (campaign.directory / "agents").mkdir(parents=True)
@@ -150,32 +239,65 @@ def create_campaign(home_directory, name, workspace, time_limit_minutes=DEFAULT_
                 "turn_time_limit_seconds": campaign.time_limit_seconds,
                 "concurrency": concurrency,
                 "allow_all_tools": allow_all_tools,
+                "renew_after_turns": renew_after_turns,
+                "renew_after_compactions": renew_after_compactions,
             },
         },
     )
     return campaign
 
 
+_ABSENT = object()
+
+
+def _whole(value):
+    return type(value) is int and value >= 1
+
+
+def _setting(path, settings, key, accepts, expected, default=_ABSENT):
+    """Return one stored setting, refusing a value of the wrong kind instead of converting it."""
+    value = settings.get(key, default)
+    if value is _ABSENT:
+        raise StoreError(f"{path}: settings.{key} is missing; the file was left unchanged")
+    if not accepts(value):
+        raise StoreError(f"{path}: settings.{key} is {value!r} but must be {expected}; the file was left unchanged")
+    return value
+
+
 def open_campaign(home_directory, name):
     check_name("campaign", name)
-    home_directory = Path(home_directory)
+    home_directory = Path(os.path.abspath(home_directory))
     path = home_directory / "campaigns" / name / "campaign.json"
     if not path.exists():
         known = ", ".join(campaigns(home_directory)) or "none"
         raise StoreError(f"no campaign named {name} in {home_directory}; campaigns there: {known}")
     data = read_state(path, CAMPAIGN_FORMAT)
-    try:
-        settings = data["settings"]
-        return Campaign(
-            home_directory,
-            name,
-            str(data["workspace"]),
-            float(settings["turn_time_limit_seconds"]),
-            int(settings["concurrency"]),
-            bool(settings["allow_all_tools"]),
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        raise StoreError(f"{path} lacks a campaign's settings; it was left unchanged") from exc
+    if data.get("name") != name:
+        raise StoreError(f"{path} names campaign {data.get('name')!r} but is in the directory of {name}; it was left unchanged")
+    workspace, settings = data.get("workspace"), data.get("settings")
+    if not isinstance(workspace, str) or not workspace.strip():
+        raise StoreError(f"{path}: workspace must be a directory path; the file was left unchanged")
+    if not isinstance(settings, dict):
+        raise StoreError(f"{path}: settings is missing; the file was left unchanged")
+    return Campaign(
+        home_directory,
+        name,
+        workspace,
+        float(
+            _setting(
+                path,
+                settings,
+                "turn_time_limit_seconds",
+                lambda value: type(value) in (int, float) and math.isfinite(value) and value > 0,
+                "a number of seconds above zero",
+            )
+        ),
+        _setting(path, settings, "concurrency", _whole, "a whole number of at least 1"),
+        _setting(path, settings, "allow_all_tools", lambda value: type(value) is bool, "true or false"),
+        # A campaign made before sessions were renewed has neither of these.
+        _setting(path, settings, "renew_after_turns", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_TURNS),
+        _setting(path, settings, "renew_after_compactions", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_COMPACTIONS),
+    )
 
 
 def campaigns(home_directory):
@@ -323,18 +445,58 @@ def add_agent(campaign, name, profile_name):
         raise StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
     (directory / "inbox").mkdir(parents=True)
     (directory / "turns").mkdir()
-    agent = {"name": name, "profile": profile_name, "session": None, "status": "idle", "turns": 0, "blocked": None, "running": None}
+    agent = {
+        "name": name,
+        "profile": profile_name,
+        "session": None,
+        "status": "idle",
+        "turns": 0,
+        "blocked": None,
+        "running": None,
+        # The number of the last input queued for the agent. It only rises,
+        # so an input's number is never given to another.
+        "inputs": 0,
+        # Every session the agent has had, oldest first; the last is current.
+        "sessions": [],
+        "session_turns": 0,
+        "session_compactions": 0,
+        "renew": False,
+    }
     write_agent(campaign, agent)
     return agent
+
+
+def _read_agent_file(path, name):
+    """Return an agent's state, refusing a file whose content does not describe that agent."""
+    data = read_state(path, AGENT_FORMAT)
+    blocked, running = data.get("blocked"), data.get("running")
+    problems = [
+        problem
+        for wrong, problem in (
+            (data.get("name") != name, f"name is {data.get('name')!r} where the directory is {name}"),
+            (data.get("status") not in STATUSES, f"status is {data.get('status')!r}, not one of {', '.join(STATUSES)}"),
+            (not isinstance(data.get("profile"), str) or not data.get("profile"), "profile is not a name"),
+            (type(data.get("turns")) is not int or data.get("turns", 0) < 0, "turns is not a count"),
+            (data.get("session") is not None and (not isinstance(data.get("session"), str) or not data.get("session")), "session is not an identity"),
+            (blocked is not None and not (isinstance(blocked, dict) and type(blocked.get("turn")) is int), "blocked does not name a turn"),
+            ((data.get("status") == "blocked") != (blocked is not None), "status and blocked disagree"),
+            (running is not None and not isinstance(running, dict), "running is not a record"),
+        )
+        if wrong
+    ]
+    if problems:
+        raise StoreError(f"{path} is not a usable agent record ({'; '.join(problems)}); it was left unchanged")
+    return data
 
 
 def read_agent(campaign, name):
     check_name("agent", name)
     path = agent_directory(campaign, name) / "agent.json"
     if not path.exists():
-        known = ", ".join(agent["name"] for agent in agents(campaign)) or "none"
-        raise StoreError(f"no agent named {name} in campaign {campaign.name}; agents there: {known}")
-    return read_state(path, AGENT_FORMAT)
+        root = campaign.directory / "agents"
+        known = ", ".join(sorted(entry.name for entry in root.iterdir() if (entry / "agent.json").exists())) if root.is_dir() else ""
+        raise StoreError(f"no agent named {name} in campaign {campaign.name}; agents there: {known or 'none'}")
+    return _read_agent_file(path, name)
 
 
 def write_agent(campaign, agent):
@@ -346,7 +508,7 @@ def agents(campaign):
     """Return every agent of a campaign, sorted by name."""
     root = campaign.directory / "agents"
     names = sorted(entry.name for entry in root.iterdir() if (entry / "agent.json").exists()) if root.is_dir() else []
-    return [read_state(root / name / "agent.json", AGENT_FORMAT) for name in names]
+    return [_read_agent_file(root / name / "agent.json", name) for name in names]
 
 
 def turn_directory(campaign, name, number):
@@ -362,28 +524,36 @@ def inbox(campaign, name):
     return _ordinals(agent_directory(campaign, name) / "inbox", ".md")
 
 
+def _inputs_used(campaign, agent):
+    """Return the highest input number the agent has been given."""
+    known = agent.get("inputs")
+    if type(known) is not int:
+        # An agent made before the count was kept: find it once from the records.
+        directory = agent_directory(campaign, agent["name"])
+        known = max((number for turn in turn_numbers(campaign, agent["name"]) for number in _ordinals(directory / "turns" / ordinal(turn) / "input", ".md")), default=0)
+    return max([known, *inbox(campaign, agent["name"])])
+
+
 def queue(campaign, name, text):
     """Add one input to an agent's inbox and return its number."""
-    read_agent(campaign, name)
     if not text.strip():
         raise StoreError("the input is empty")
-    directory = agent_directory(campaign, name)
-    used = inbox(campaign, name)
-    for turn in turn_numbers(campaign, name):
-        used += _ordinals(directory / "turns" / ordinal(turn) / "input", ".md")
-    number = max(used, default=0) + 1
-    while True:
-        try:
-            # Exclusive creation keeps two senders from taking the same number.
-            with open(directory / "inbox" / f"{ordinal(number)}.md", "x", encoding="utf-8", newline="\n") as file:
-                file.write(text if text.endswith("\n") else text + "\n")
-            return number
-        except FileExistsError:
-            number += 1
+    with agent_lock(campaign, name):
+        agent = read_agent(campaign, name)
+        number = _inputs_used(campaign, agent) + 1
+        # The number is spent before the input appears: a sender that stops
+        # between the two leaves a gap, never a number that is used twice.
+        agent["inputs"] = number
+        write_agent(campaign, agent)
+        _publish(agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md", (text if text.endswith("\n") else text + "\n").encode("utf-8"))
+    return number
 
 
 def take_inbox(campaign, name, destination):
-    """Move an agent's queued inputs into a turn's input directory; return [(number, text)]."""
+    """Move an agent's queued inputs into a turn's input directory; return [(number, text)].
+
+    The caller holds the agent's lock.
+    """
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     taken = []
@@ -409,23 +579,68 @@ def _blocked(campaign, name):
     return agent
 
 
+def _unfinished(campaign, agent):
+    """Return [(inbox path, content)] for the input of the turn that blocked an agent."""
+    source = turn_directory(campaign, agent["name"], agent["blocked"]["turn"]) / "input"
+    box = agent_directory(campaign, agent["name"]) / "inbox"
+    return [(box / f"{ordinal(number)}.md", (source / f"{ordinal(number)}.md").read_bytes()) for number in _ordinals(source, ".md")]
+
+
 def retry(campaign, name, new_session=False):
     """Queue a blocked agent's unfinished input again, to be delivered in a new turn."""
-    agent = _blocked(campaign, name)
-    source = turn_directory(campaign, name, agent["blocked"]["turn"]) / "input"
-    for number in _ordinals(source, ".md"):
-        # A copy: a finished turn's directory is never changed.
-        shutil.copyfile(source / f"{ordinal(number)}.md", agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md")
-    if new_session:
-        agent["session"] = None
-    agent.update(status="idle", blocked=None)
-    write_agent(campaign, agent)
-    return agent
+    with agent_lock(campaign, name):
+        agent = _blocked(campaign, name)
+        copies = _unfinished(campaign, agent)
+        # An input's number is its own, so a file already there is this input
+        # from a retry that was cut short. Anything else is refused whole.
+        for target, data in copies:
+            if target.exists() and target.read_bytes() != data:
+                raise StoreError(f"{target} already holds a different input; nothing was changed")
+        for target, data in copies:
+            # A copy: a finished turn's directory is never changed.
+            if not target.exists():
+                _publish(target, data)
+        if new_session:
+            agent["renew"] = True
+        agent.update(status="idle", blocked=None)
+        write_agent(campaign, agent)
+        return agent
+
+
+def renew(campaign, name):
+    """Ask that the agent's next turn start a fresh session built from its records."""
+    with agent_lock(campaign, name):
+        agent = read_agent(campaign, name)
+        if not agent["session"]:
+            raise StoreError(f"agent {name} has no session to renew")
+        agent["renew"] = True
+        write_agent(campaign, agent)
+        return agent
+
+
+def ledger(campaign, name):
+    return agent_directory(campaign, name) / "ledger.md"
+
+
+def note(campaign, name, text):
+    """Add a dated entry to an agent's ledger: what was decided and why, kept across sessions."""
+    if not text.strip():
+        raise StoreError("the note is empty")
+    with agent_lock(campaign, name):
+        with open(ledger(campaign, name), "a", encoding="utf-8", newline="\n") as file:
+            file.write(f"## {now()}\n\n{text.strip()}\n\n")
 
 
 def release(campaign, name):
-    """Clear a blocked agent without delivering its unfinished input again."""
-    agent = _blocked(campaign, name)
-    agent.update(status="idle", blocked=None)
-    write_agent(campaign, agent)
-    return agent
+    """Clear a blocked agent without delivering its unfinished input again.
+
+    Input queued since the turn began stays queued.
+    """
+    with agent_lock(campaign, name):
+        agent = _blocked(campaign, name)
+        # A retry that was cut short may already have queued some of it.
+        for target, _data in _unfinished(campaign, agent):
+            target.unlink(missing_ok=True)
+        agent.update(status="idle", blocked=None)
+        write_agent(campaign, agent)
+        return agent

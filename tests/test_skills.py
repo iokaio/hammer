@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hammer import cli, skills
 
@@ -114,7 +115,9 @@ class InstallationTests(unittest.TestCase):
 
     def test_installing_again_changes_nothing(self):
         skills.install(skills.bundled(), self.directory)
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.directory.rglob("*") if path.is_file()}
         self.assertEqual(self.statuses(skills.install(skills.bundled(), self.directory)), dict.fromkeys(BUNDLED, "unchanged"))
+        self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.directory.rglob("*") if path.is_file()}, before)
 
     def test_a_skill_from_elsewhere_is_never_replaced_unasked(self):
         foreign = self.directory / "write-for-agents"
@@ -176,7 +179,55 @@ class InstallationTests(unittest.TestCase):
         outcomes = skills.install(skills.select(["clarify-artifact"]), self.directory, force=True)
         self.assertEqual(self.statuses(outcomes), {"clarify-artifact": "conflict"})
         self.assertIn("link", outcomes[0].detail)
+        self.assertTrue(os.path.lexists(link), "the link was removed")
         self.assertEqual((elsewhere / "SKILL.md").read_text(encoding="utf-8"), "linked")
+
+    def test_a_link_inside_an_installed_skill_is_never_read_through_or_removed(self):
+        skills.install(skills.select(["clarify-artifact"]), self.directory)
+        elsewhere = self.directory.parent / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "kept.md").write_text("kept", encoding="utf-8")
+        link = self.directory / "clarify-artifact" / "linked"
+        try:
+            os.symlink(elsewhere, link, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                self.skipTest("this account cannot create symbolic links")
+            import _winapi
+
+            _winapi.CreateJunction(str(elsewhere), str(link))
+        self.addCleanup(lambda: os.path.lexists(link) and os.rmdir(link))
+
+        self.assertEqual(self.statuses(skills.verify(self.directory)), {"clarify-artifact": "changed"})
+        self.assertIn("contains a link", skills.verify(self.directory)[0].detail)
+        for action in (lambda: skills.install(skills.select(["clarify-artifact"]), self.directory, force=True), lambda: skills.uninstall(self.directory, force=True)):
+            outcomes = action()
+            self.assertEqual(self.statuses(outcomes), {"clarify-artifact": "conflict"})
+            self.assertIn("contains a link", outcomes[0].detail)
+            self.assertTrue(os.path.lexists(link), "the link was removed")
+            self.assertEqual((elsewhere / "kept.md").read_text(encoding="utf-8"), "kept")
+
+    def test_a_replacement_that_fails_leaves_the_copy_that_was_there(self):
+        skills.install(skills.select(["clarify-artifact"]), self.directory)
+        mine = self.directory / "clarify-artifact" / "SKILL.md"
+        mine.write_text("my own edits", encoding="utf-8")
+        manifest = (self.directory / skills.MANIFEST_NAME).read_text(encoding="utf-8")
+
+        with mock.patch.object(skills, "_write_manifest", side_effect=OSError("the disk is full")):
+            with self.assertRaisesRegex(skills.SkillError, "clarify-artifact could not be installed in .*the disk is full; the copy that was there is still in place"):
+                skills.install(skills.select(["clarify-artifact"]), self.directory, force=True)
+        self.assertEqual(mine.read_text(encoding="utf-8"), "my own edits")
+        self.assertEqual((self.directory / skills.MANIFEST_NAME).read_text(encoding="utf-8"), manifest)
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), sorted(["clarify-artifact", skills.MANIFEST_NAME]))
+
+        self.assertEqual(self.statuses(skills.install(skills.select(["clarify-artifact"]), self.directory, force=True)), {"clarify-artifact": "replaced"})
+        self.assertEqual(self.statuses(skills.verify(self.directory)), {"clarify-artifact": "intact"})
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), sorted(["clarify-artifact", skills.MANIFEST_NAME]))
+
+    def test_a_skill_named_twice_is_removed_once(self):
+        skills.install(skills.bundled(), self.directory)
+        outcomes = skills.uninstall(self.directory, ["clarify-artifact", "clarify-artifact"])
+        self.assertEqual([(outcome.name, outcome.status) for outcome in outcomes], [("clarify-artifact", "removed")])
 
     def test_uninstalling_removes_only_what_hammer_installed(self):
         skills.install(skills.bundled(), self.directory)

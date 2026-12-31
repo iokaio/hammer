@@ -54,6 +54,8 @@ class TurnResult:
     ``exit_code`` is 0 when the tool reported that the turn finished, nonzero
     when it reported a failure, and None when it reported neither. ``model``
     is None when the tool's output does not attest the model that answered.
+    ``compactions`` counts the times the tool reported shortening the
+    session's context during the turn; a tool that reports none counts as 0.
     """
 
     session: str | None = None
@@ -62,9 +64,10 @@ class TurnResult:
     provider_version: str | None = None
     exit_code: int | None = None
     errors: tuple[str, ...] = ()
+    compactions: int = 0
 
 
-def _check_prompt(prompt, executable):
+def _check_prompt(prompt):
     if not prompt.strip():
         raise LaunchError("the prompt is empty")
     if len(prompt) > PROMPT_LIMIT:
@@ -73,9 +76,21 @@ def _check_prompt(prompt, executable):
         raise LaunchError("the prompt contains a line break or control character; put the brief in a file and point to it")
     if prompt.lstrip().startswith("-"):
         raise LaunchError("the prompt starts with a hyphen, which a tool would read as an option")
-    if executable.lower().endswith(_SHIM_SUFFIXES) and _SHIM_UNSAFE.intersection(prompt):
-        unsafe = " ".join(sorted(_SHIM_UNSAFE.intersection(prompt)))
-        raise LaunchError(f"the prompt contains characters a Windows command shim re-parses: {unsafe}")
+
+
+def _check_arguments(arguments, executable):
+    """Refuse a command the tool would not receive as written.
+
+    Every argument is checked, not only the prompt: a model name, a session
+    or a directory reaches a Windows command shim the same way.
+    """
+    shim = executable.lower().endswith(_SHIM_SUFFIXES)
+    for argument in arguments:
+        if not isinstance(argument, str) or any(not char.isprintable() for char in argument):
+            raise LaunchError(f"the argument {argument!r} contains a line break or control character and cannot be passed to a command")
+        unsafe = _SHIM_UNSAFE.intersection(argument) if shim else ()
+        if unsafe:
+            raise LaunchError(f"the argument {argument!r} contains characters a Windows command shim re-parses: {' '.join(sorted(unsafe))}")
 
 
 class _Options:
@@ -199,6 +214,9 @@ def turn_command(probe, request):
     item = probe.provider
     if not probe.path:
         raise LaunchError(f"{item.name} is not installed")
+    if probe.problems:
+        # The same test as doctor: a tool that did not answer is not ready.
+        raise LaunchError(f"{item.name} at {probe.path} did not answer when asked about itself: {'; '.join(probe.problems)}")
     if probe.missing:
         raise LaunchError(f"{item.name} at {probe.path} does not document: {', '.join(probe.missing)}")
     builder = _BUILDERS.get(item.key)
@@ -206,12 +224,16 @@ def turn_command(probe, request):
         raise LaunchError(f"turn launch is not implemented for {item.name} yet")
     if request.resume and not request.session:
         raise LaunchError("resuming a turn needs the session to resume")
-    _check_prompt(request.prompt, probe.path)
-    return TurnCommand((probe.path, *builder(probe, request)), request.cwd, dict(item.environment))
+    _check_prompt(request.prompt)
+    arguments = builder(probe, request)
+    _check_arguments(arguments, probe.path)
+    return TurnCommand((probe.path, *arguments), request.cwd, dict(item.environment))
 
 
 def _records(output):
-    for line in output.splitlines():
+    # Only a line feed ends a record. A reply may hold other characters that
+    # str.splitlines would break a line at.
+    for line in output.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -237,10 +259,13 @@ def _text(value):
 def _read_copilot(output):
     session = reply = model = version = exit_code = None
     errors = []
+    compactions = 0
     for record in _records(output):
         kind = record.get("type")
         data = _part(record, "data")
-        if kind == "session.start":
+        if kind == "session.compaction_complete":
+            compactions += 1
+        elif kind == "session.start":
             session = data.get("sessionId") or session
             version = data.get("copilotVersion") or version
         elif kind == "assistant.message":
@@ -255,32 +280,39 @@ def _read_copilot(output):
             errors.append(str(data.get("message") or "session error"))
         elif kind == "result":
             session = record.get("sessionId") or session
-            if isinstance(record.get("exitCode"), int):
+            if type(record.get("exitCode")) is int:
                 exit_code = record["exitCode"]
-    return TurnResult(session, reply, model, version, exit_code, tuple(errors))
+    return TurnResult(session, reply, model, version, exit_code, tuple(errors), compactions)
 
 
 def _read_claude(output):
     session = reply = model = version = exit_code = None
     errors = []
+    compactions = 0
     for record in _records(output):
         kind = record.get("type")
         session = record.get("session_id") or session
         if kind == "system" and record.get("subtype") == "init":
             model = record.get("model") or model
             version = record.get("claude_code_version") or version
+        elif kind == "system" and record.get("subtype") == "compact_boundary":
+            compactions += 1
         elif kind == "assistant" and not record.get("parent_tool_use_id"):
             blocks = _part(record, "message").get("content")
             texts = [block.get("text") for block in blocks if isinstance(block, dict) and block.get("type") == "text"] if isinstance(blocks, list) else []
             reply = _text("".join(text for text in texts if isinstance(text, str))) or reply
         elif kind == "result":
-            failed = record.get("is_error") is True
-            exit_code = 1 if failed else 0
-            if failed:
+            # A result that does not say whether it failed is not a success.
+            failed = record.get("is_error")
+            if failed is True:
+                exit_code = 1
                 errors.append(str(record.get("result") or record.get("subtype") or "the turn failed"))
-            else:
+            elif failed is False:
+                exit_code = 0
                 reply = _text(record.get("result")) or reply
-    return TurnResult(session, reply, model, version, exit_code, tuple(errors))
+            else:
+                errors.append("the result record does not say whether the turn failed")
+    return TurnResult(session, reply, model, version, exit_code, tuple(errors), compactions)
 
 
 def _read_codex(output):

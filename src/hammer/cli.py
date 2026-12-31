@@ -85,6 +85,8 @@ def _parser():
     new.add_argument("--time-limit", type=_positive_number, default=store.DEFAULT_TIME_LIMIT_MINUTES, metavar="MINUTES", help="Longest a turn may run (default: 120).")
     new.add_argument("--concurrency", type=_positive_count, default=store.DEFAULT_CONCURRENCY, help="Most turns running at once (default: 4).")
     new.add_argument("--allow-all-tools", action="store_true", help="Let turns use every tool without confirmation.")
+    new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
+    new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
     actions.add_parser("list", help="List the campaigns in the hammer home.")
     shown = actions.add_parser("status", help="Show each agent's profile, status, turn count and block reason.")
     shown.add_argument("campaign", help="Campaign name.")
@@ -107,6 +109,14 @@ def _parser():
     release = actions.add_parser("release", help="Clear a blocked agent without delivering its unfinished input again.")
     release.add_argument("campaign", help="Campaign name.")
     release.add_argument("name", help="Agent name.")
+    renew = actions.add_parser("renew", help="Start the agent's next turn in a fresh session built from its records.")
+    renew.add_argument("campaign", help="Campaign name.")
+    renew.add_argument("name", help="Agent name.")
+    note = actions.add_parser("note", help="Record a decision and its reason in the agent's ledger, which every fresh session is given.")
+    note.add_argument("campaign", help="Campaign name.")
+    note.add_argument("name", help="Agent name.")
+    note.add_argument("text", nargs="?", help="The note. Use --file for anything longer than a line.")
+    note.add_argument("--file", help="Read the note from this UTF-8 file.")
 
     run = commands.add_parser("run", help="Run a campaign's agents through their turns.")
     run.add_argument("campaign", help="Campaign name.")
@@ -123,7 +133,7 @@ def _parser():
 def _providers(args):
     if not args.probe:
         for item, path in providers.discover():
-            print(f"{item.name}: {path if path else 'not found'}")
+            print(f"{item.name}: {path if path else 'not found'}{f' (unverified: {item.unverified})' if path and item.unverified else ''}")
         print("Model discovery is not implemented yet; no model list is assumed.")
         return 0
     for item in providers.PROVIDERS:
@@ -234,7 +244,9 @@ def _print_status(campaign):
     if not agents:
         print("  no agents")
     for agent in agents:
-        print(f"  {agent['name']}: {store.status(campaign, agent)}, profile {agent['profile']}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}")
+        sessions = len(agent.get("sessions") or [])
+        session = f", {agent.get('session_turns', 0)} in session {sessions}" if sessions > 1 else ""
+        print(f"  {agent['name']}: {store.status(campaign, agent)}, profile {agent['profile']}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
 
@@ -267,7 +279,9 @@ def _config(args):
 def _campaign(args):
     home = store.home()
     if args.action == "new":
-        campaign = store.create_campaign(home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools)
+        campaign = store.create_campaign(
+            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions
+        )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
         print(f"Define profiles in {home / 'config.toml'} or {campaign.directory / 'config.toml'}")
         return 0
@@ -284,15 +298,22 @@ def _agent(args):
     if args.action == "add":
         store.add_agent(campaign, args.name, args.profile)
         print(f"Added agent {args.name} with profile {args.profile}")
-    elif args.action == "send":
+    elif args.action in ("send", "note"):
         if bool(args.text) == bool(args.file):
-            raise store.StoreError("give the input as text or with --file, not both")
+            raise store.StoreError("give the text or name it with --file, not both")
         try:
             text = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
         except (OSError, UnicodeDecodeError) as exc:
             raise store.StoreError(f"{args.file} cannot be read as UTF-8 text: {exc}") from exc
-        number = store.queue(campaign, args.name, text)
-        print(f"Queued input {store.ordinal(number)} for {args.name}")
+        if args.action == "note":
+            store.note(campaign, args.name, text)
+            print(f"Recorded in the ledger of {args.name}")
+        else:
+            number = store.queue(campaign, args.name, text)
+            print(f"Queued input {store.ordinal(number)} for {args.name}")
+    elif args.action == "renew":
+        store.renew(campaign, args.name)
+        print(f"{args.name} will start its next turn in a fresh session built from its records")
     elif args.action == "retry":
         store.retry(campaign, args.name, args.new_session)
         print(f"{args.name} will receive its unfinished input again in a new turn")

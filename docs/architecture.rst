@@ -4,8 +4,9 @@ Architecture
 hammer runs coordinated AI work with nothing but Python and an AI
 command-line tool. It is meant to be its own runtime: to start the agents,
 carry their messages, keep their records and replace them when their context
-ages. Today it starts agents and keeps their records. It does not use, call
-or require Orca, Node.js or any package outside the Python standard library.
+ages. Today it starts agents, keeps their records and replaces an agent's
+session when it has aged. It does not use, call or require Orca, Node.js or
+any package outside the Python standard library.
 
 This page describes the parts that exist and the design of the parts still to
 be built. `The plan <plans/001-peer-runtime/00-peer-runtime.md>`_ owns the
@@ -48,14 +49,23 @@ What exists
       ``timed-out``, ``interrupted`` or ``refused``.
 
     State files are JSON that names its own format and version and is
-    replaced whole. A file hammer does not recognize is refused and left
-    unchanged.
+    replaced whole. A file hammer does not recognize, or whose values are of
+    the wrong kind, is refused and left unchanged; a stored value is never
+    converted to make it fit.
+
+    Two hammer processes never change one agent's files at once. Every
+    change is made while holding an operating-system lock on a file in the
+    agent's directory, which ends with the process that took it. An input's
+    number comes from a count that only rises, and an input is put in the
+    inbox whole, so no input is lost, repeated or read in part.
 
 ``process``
     Runs one tool process to its end, its time limit or a stop, and ends
-    everything that process started. On Windows the process is placed in a
-    job that ends every member when it is closed, which also covers an engine
-    that dies. Elsewhere the process leads its own process group.
+    everything that process started. On Windows the process is created
+    suspended, placed in a job that ends every member when it is closed, and
+    then let run, which also covers an engine that dies. When Windows refuses
+    the job the process still runs and the result records that its tree was
+    not held. Elsewhere the process leads its own process group.
 
 ``engine``
     Runs a campaign. For each agent with queued input and no turn running, up
@@ -64,15 +74,25 @@ What exists
     outcome. A turn that did not complete, or that reported a session or
     model other than the one requested, leaves the agent blocked with the
     reason until the operator retries or releases it. The engine never
-    retries by itself and never changes a model, effort or permission. A
-    lock file allows one engine per campaign.
+    retries by itself and never changes a model, effort or permission.
+
+    A turn's result file is the authority on how the turn ended; the agent's
+    state is derived from it by one step that can be repeated, so an engine
+    stopped at any point loses neither a block nor a session. An
+    operating-system lock held for the engine's lifetime allows one engine
+    per campaign. The engine asks a tool about itself again whenever the
+    tool did not answer or its executable file has changed.
+
+    The engine also renews sessions; see `Session renewal`_.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would
     load on every supported provider, and copies them into a provider's skill
     directory. A manifest in the destination records the digest of every file
     hammer wrote there, so hammer replaces or removes only its own unmodified
-    files and never follows or deletes a link.
+    files and never follows or deletes a link, at the top of a skill or
+    inside it. A replacement is written beside the old copy and checked
+    before the old copy is moved aside, so a failure leaves the old copy.
 
 ``compat`` and ``entry``
     Check the interpreter before the rest of the program loads, so an old
@@ -90,9 +110,9 @@ and digests.
 The runtime to be built
 -----------------------
 
-Of the sections below, turns, campaigns and records exist as described under
-``engine`` and ``store``. Requests between agents, pairs, succession and the
-console do not.
+Of the sections below, turns, campaigns, records and session renewal for a
+single agent exist as described under ``engine`` and ``store``. Requests
+between agents, pairs and the console do not.
 
 The design follows from how the peer skills were actually used over several
 weeks of multi-day runs: an operator talks to one coordinator, the coordinator
@@ -165,18 +185,30 @@ On a machine with a single AI tool, the two members of a pair differ by model
 rather than by tool. Roles are assigned to operator-defined profiles of tool,
 model and effort; hammer ships no model list.
 
-Succession
-~~~~~~~~~~
+Session renewal
+~~~~~~~~~~~~~~~
 
-The engine starts every turn, so it counts turns exactly, and it reads context
-compactions from the tool's own output. No hook has to fire. When an agent
-reaches its thresholds, by default 40 turns or 3 compactions, or when the
-operator asks, the engine has the agent bring its continuation record up to
-date, starts a fresh session with that record and the retained original
-instructions, has the successor confirm what it inherited, and retires the
-predecessor. One session owns a task at a time, and the console shows which
-generation is current and which are retired. Succession applies to any
-long-lived agent: a coordinator, a driver or a companion.
+The peer skills replace an aged agent by succession: the outgoing agent
+writes a handover and a successor confirms it. hammer does not ask the
+outgoing agent for anything. A session cannot be made smaller from outside,
+so the engine starts a fresh session and assembles its context from its own
+records, and the agent keeps its name, profile, inbox and history.
+
+The engine starts every turn, so it counts turns exactly, and it counts the
+compactions a tool reports in its output. No hook has to fire. When a session
+reaches the campaign's limits, by default 40 turns or 3 compactions, or when
+the operator asks, the agent's next turn runs in a new session whose brief
+holds the original instructions word for word, the ledger of recorded
+decisions and reasons, one line for every earlier turn with the path of its
+full record, and the latest turns in full. No model summarizes any of it.
+The session the tool reports becomes the agent's session; earlier sessions
+stay listed in the agent's record.
+
+This exists for a single agent. A coordinator's fresh session must also
+carry the operator's messages, the status of every agent and pair and the
+open questions, which come with messages and pairs, as does the command by
+which an agent adds to its own ledger. Renewal applies to any long-lived
+agent: a coordinator, a driver or a companion.
 
 Console
 ~~~~~~~

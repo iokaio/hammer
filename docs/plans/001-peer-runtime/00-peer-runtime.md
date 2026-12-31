@@ -2,7 +2,9 @@
 
 [Increment 1](01-foundations.md) is **Delivered**.
 [Increment 2](02-turn-engine.md) is **In progress**: implemented on the
-`feat/build` branch, not yet reviewed or landed. Later increments are
+`feat/build` branch, reviewed once by an independent agent with its findings
+acted on, and not yet landed. Session renewal for a single agent, from
+Increment 5, is implemented on the same branch. Later increments are
 **Scoped**. This plan authorizes no work by itself.
 
 ## Objective and scope
@@ -140,12 +142,16 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    hammer from the practice described above, the operator's conversation with
    the coordinator, the status board, the queue of questions for the operator,
    and moving roles to other profiles during a run.
-5. **Succession** (Scoped). Thresholds, the continuation record, retained
-   original instructions, handoff, confirmation and retirement, generations on
-   the board, a profile change at the next succession, and the adapted
-   `successor` skill. The operator has decided that the engine renews a
-   session itself instead of asking the outgoing agent to hand over, and that
-   a coordinator is renewed after 40 turns or 3 compactions:
+5. **Session renewal** (In progress: built for a single agent). The operator
+   has decided that the engine renews a session itself instead of asking the
+   outgoing agent to hand over, and that a coordinator is renewed after 40
+   turns or 3 compactions. Built: the limits, counting, the fresh session's
+   context from the records, the ledger, `hammer agent renew` and
+   `hammer agent note`, and the list of an agent's sessions. Still to build,
+   with Increments 3 and 4: the agent's own command for the ledger, the
+   operator's messages and the status of agents, pairs and open questions in
+   a coordinator's context, a profile change at renewal, and sessions on the
+   status board. The design:
    - A session cannot be made smaller from outside, so renewal means a fresh
      session. The agent keeps its name, role, mailbox and history in hammer;
      only the tool session underneath changes.
