@@ -1,0 +1,86 @@
+Usage: copilot [OPTIONS] [COMMAND]
+
+Options:
+      --acp
+      --add-dir <directory>
+      --add-github-mcp-tool <tool>
+      --add-github-mcp-toolset <toolset>
+      --additional-mcp-config <json>
+      --agent <agent>
+      --allow-all
+          --allow-all-paths --allow-all-urls)
+      --allow-all-mcp-server-instructions
+      --allow-all-paths
+      --allow-all-tools
+      --allow-all-urls
+      --allow-tool [<tools>...]
+      --allow-url [<urls>...]
+      --assisted-approval
+      --attachment <path>
+      --auto-tier <preference>
+      --autopilot
+      --available-tools [<tools>...]
+      --banner
+      --bash-env [<value>]
+      --blind
+      --choice <value>
+      --connect [<sessionId>]
+      --context <tier>
+      --continue
+      --decision <kind>
+      --deny-tool [<tools>...]
+          --allow-all and --yolo. Run `copilot help permissions`
+      --deny-url [<urls>...]
+      --disable-builtin-mcps
+      --disable-client-telemetry
+      --disable-mcp-server <server-name>
+      --disallow-temp-dir
+      --dynamic-retrieval <category=on|off>
+      --enable-all-github-mcp-tools
+          --add-github-mcp-tool options.
+      --enable-mcp-server <server-name>
+      --enable-memory
+      --excluded-tools [<tools>...]
+      --experimental
+      --extension-preload <file>
+      --extension-sdk-path <directory>
+      --fleet
+  -h, --help
+  -i, --interactive <prompt>
+      --log-dir <directory>
+      --log-level <level>
+      --max-ai-credits <credits>
+      --max-autopilot-continues <count>
+      --mcp-github-auth <server=origin>
+      --mode <mode>
+      --model <model>
+      --mouse [<value>]
+  -n, --name <name>
+      --no-ask-user
+      --no-auto-update
+      --no-bash-env
+      --no-color
+      --no-custom-instructions
+      --no-eager-powershell-resolution
+      --no-experimental
+      --no-mouse
+      --output-format <format>
+      --plan
+      --plugin-dir <directory>
+  -p, --prompt <text>
+      --reasoning-effort <level>
+  -r, --resume [<value>]
+      --sandbox
+      --screen-reader
+      --secret-env-vars [<vars>...]
+      --session-id <id>
+      --share [<path>]
+      --share-gist
+  -s, --silent
+      --stream <mode>
+      --sync-session[=<on|off>]
+      --trust-folder
+      --usage-output-file <file>
+  -v, --version
+      --yolo
+          --allow-all-paths --allow-all-urls)

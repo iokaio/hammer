@@ -1,0 +1,198 @@
+# Plan 001: Peer runtime
+
+[Increment 1](01-foundations.md) is **In progress**: implemented on the
+`plan/wip` branch, not yet reviewed or landed.
+[Increment 2](02-turn-engine.md) is **Ready**. Later increments are **Scoped**.
+This plan authorizes no work by itself.
+
+## Objective and scope
+
+Make the working method of the peer skills available on a machine where only
+Python and an already-installed AI command-line tool can be used. The operator
+talks to one coordinator in hammer's console. The coordinator assigns planning
+pairs and implementation pairs, each pair works by the peer protocols, and any
+long-lived agent is replaced by a fresh successor before its context degrades.
+The first target is GitHub Copilot CLI 1.0.125 with Python 3.12.10 on Windows.
+
+- **In scope:** hammer as the complete runtime: starting agents, carrying
+  their messages, keeping records, counting turns and compactions, replacing
+  agents, and the operator's console. The skills that direct the agents,
+  carried inside hammer and installed by it. GitHub Copilot CLI first; Claude
+  Code, Codex, Grok and Antigravity where they are installed, current or
+  slightly older. Python 3.12.10 through 3.14.5.
+- **Excluded:** any dependence on Orca, Node.js or a package outside the
+  Python standard library, on the target machine or in what hammer ships.
+- **Excluded for now:** the supervised review workflow with four review seats,
+  two adjudicators, repository binding and quality profiles. It was used once,
+  in a trial, while pairs carried all the real work; see
+  [open decisions](#open-operator-decisions).
+- **Excluded:** AI tools' editor integrations, cloud agents and desktop apps.
+  hammer drives command-line tools only.
+
+## Why the design looks like this
+
+The peer skills have been used here for two multi-day runs (ten days and two
+and a half days) and several shorter ones, about a thousand worker tasks in
+all. That use, not only the skill text, sets the requirements:
+
+- **Shape.** The operator talks to a coordinator; the coordinator starts a
+  host for each unit of work; the host starts exactly one companion in the same
+  worktree. At most ten tasks were open at once, usually two or three pairs. A
+  pair needed a median of 8 ping-pong turns, and as many as 27.
+- **What the operator asks for.** Assign a pair to research or implement
+  something, report how the pairs are progressing, move every pair to other
+  models when a quota runs out, and switch the coordinator's model at its next
+  succession.
+- **Succession is routine, for every role.** Coordinator chains reached 8, 11
+  and 18 generations; drivers reached 4 to 6. Every chain used 40 turns or 3
+  compactions.
+- **What failed.** Workers ended without reporting 157 times, and 139 workers
+  were left with a question their coordinator never answered. Succession
+  reminders depended on session hooks that failed or fired late: first
+  generations ran to 198 turns before a handoff. Quotas and credits ran out
+  mid-run on three tools. Long arguments and shell quoting on Windows pushed
+  agents to pass briefs as files. Records ended up in machine-local storage
+  outside the repository in every real run.
+
+## Constraints
+
+1. Standard library only; Python 3.12 is the floor.
+2. Nothing hammer ships names or needs Orca, its command line, its
+   orchestration skill, or a Node.js helper. A test enforces this for the
+   package and its bundled skills.
+3. Installation is a file copy: one archive or one folder, skills included.
+4. Support is established by probing the installed tool. Nothing requested is
+   silently dropped or substituted; a model, effort or permission the tool
+   cannot honor stops the launch with the reason.
+5. No fixed model list. Roles map to operator-defined profiles of tool, model
+   and optional effort.
+6. Agreement between agents recommends; it never authorizes. Changes to
+   objectives, scope or architecture, and disagreements left after three
+   rounds, go to the operator.
+
+## Design decisions
+
+These hold for the plan. [Architecture](../../architecture.rst) describes the
+resulting design.
+
+- **The engine waits; agents take turns.** hammer runs each agent one headless
+  turn at a time and resumes its session for the next. An agent that needs an
+  answer records the question and ends its turn. This removes the two most
+  common failures at their source: when a turn ends, the engine checks what
+  that turn owed and acts on a gap immediately.
+- **Requests are validated files.** Agents reach the runtime by running
+  `hammer` commands that write request files into the campaign directory.
+  There is no server, so the commands work in a sandboxed shell, and state
+  survives a stopped engine.
+- **A prompt is a pointer.** Every brief is a file; the command line carries
+  one short line naming it.
+- **The engine counts.** It starts every turn, so turn counts are exact, and
+  it reads compactions from the tool's output. Succession needs no hook.
+- **The engine carries mechanics; skills carry judgment.** Whose turn it is,
+  which positions are frozen, how many rounds a disagreement has used and
+  which generation owns a task are engine state, not things an agent must
+  remember.
+- **Campaign state lives in a hammer home outside repositories.** Adopting
+  hammer adds nothing to a project and needs no ignore rule.
+- **Skills are copied, sized and addressed.** Installation copies files and
+  records digests. Each `SKILL.md` stays under 15,000 characters. Every brief
+  names the skill file's absolute path.
+- **Configuration is TOML, state is JSON, records are Markdown.** The standard
+  library reads all three and needs to write only the last two.
+- **The console is line-oriented.** Python has no full-screen terminal library
+  on Windows.
+
+## What the peer skills expect from a runtime
+
+The peer skills hand their runtime work to Orca and to Node.js helpers. A
+skill adapted for hammer replaces each such reference with hammer's own
+facility and keeps the protocol.
+
+| The peer skills rely on | hammer supplies |
+| --- | --- |
+| Workers launched with an agent, model and effort | Agent sessions the engine starts from a profile |
+| Blocking ask and reply, send, `worker_done` | Request files written by `hammer` commands and delivered at the recipient's next turn |
+| Run, Task and Dispatch identities | Campaign, unit, agent and turn identities |
+| A runtime skill and its version-matched guide | One runtime guide printed by hammer itself |
+| A live model catalog | Operator profiles, checked against the model each turn reports |
+| Session hooks that count turns and compactions | Counting in the engine |
+| Tab titles marking current and retired agents | Generations on the console's status board |
+| Helper tools for configuration, record paths and succession state | The same functions inside hammer |
+| A workflow directory in the checkout or in application storage | The campaign directory in the hammer home |
+
+## Increments
+
+The sequence is provisional; split, combine or reorder as the work teaches.
+
+1. **[Foundations](01-foundations.md)** (In progress). Interpreter check,
+   provider probing, the Copilot turn command and reader, the skill bundle and
+   installer, the single-file build.
+2. **[Turn engine](02-turn-engine.md)** (Ready). Campaigns, profiles, and one
+   or more agents run through successive turns with durable records and
+   explicit failure states.
+3. **Messages and pairs** (Scoped). Agent-side `hammer` commands and the
+   runtime guide; delivery and the check of what each turn owed; a pair's
+   worktree, records, frozen positions, handoffs and round counts; the adapted
+   `peer-review`, `peer-implementation` and `peer-plan` skills. Proven by a
+   scripted pair in the suite and by a live pair of two models on Copilot
+   completing a small task.
+4. **Coordinator and console** (Scoped). A coordinator skill written for
+   hammer from the practice described above, the operator's conversation with
+   the coordinator, the status board, the queue of questions for the operator,
+   and moving roles to other profiles during a run.
+5. **Succession** (Scoped). Thresholds, the continuation record, retained
+   original instructions, handoff, confirmation and retirement, generations on
+   the board, a profile change at the next succession, and the adapted
+   `successor` skill.
+6. **More AI tools** (Scoped). Turn adapters for Claude Code, Codex, Grok and
+   Antigravity, each verified on a named version and judged on older ones by
+   probing.
+
+## Whole-plan acceptance outcomes
+
+| ID | Outcome | How it is shown |
+| --- | --- | --- |
+| W1 | On a machine with only Python 3.12 or later, Git and Copilot CLI 1.0.125, copying one file installs hammer and its skills, and `doctor` reports it ready | Run on such a machine, with the commands and output retained |
+| W2 | From the console, the operator has a coordinator assign a planning pair and an implementation pair, and each pair reaches joint completion with its positions, handoffs, checks and assessments on record | A live campaign on Copilot with two models; scripted equivalents in the suite |
+| W3 | An agent at its threshold, or on request, is replaced by a successor that continues the task under the same decisions and limits; the console shows current and retired generations | Scripted in the suite; live for a coordinator and for a driver |
+| W4 | A turn that ends without what it owed, fails, or exceeds its time limit becomes a visible state with its reason, and never a silent stall | Suite scenarios for each case |
+| W5 | Stopping hammer and starting it again continues the campaign without repeating or losing a turn | Suite scenarios, including a stop in mid-turn |
+| W6 | Nothing shipped depends on Orca or Node.js | `tests/test_independence.py` |
+| W7 | The suite passes on Python 3.12.10 and 3.14.5 | Suite runs on both |
+
+## Open operator decisions
+
+Each states its effect and a recommendation. None blocks Increment 2 except
+where noted.
+
+1. **Operator surface.** Recommended: the operator works in hammer's console
+   and every agent, the coordinator included, runs headless. The alternative,
+   chatting with the coordinator in the AI tool's own interface while it calls
+   hammer, keeps that interface's conveniences but puts counting and
+   succession back on hooks and blocking waits. Affects Increments 4 and 5.
+2. **Permissions for headless turns.** A headless Copilot turn denies any tool
+   use that no allow rule covers. Recommended: allow all tools inside a pair's
+   worktree and deny pushing and publishing by rule, if the target machine's
+   policy permits. Needed before Increment 3 runs real work; Increment 2 only
+   passes the setting through.
+3. **Supervised review workflow.** Recommended: leave the four-seat review and
+   adjudication out of this plan and reconsider after Increment 5. Including
+   it adds binding, quality profiles and six more roles.
+4. **Hammer home.** Recommended: `~/.hammer`, overridden by `HAMMER_HOME`.
+   Affects Increment 2.
+5. **Facts about the target machine.** Whether Git is available for
+   worktrees, which Copilot models are enabled, and whether policy allows
+   `--allow-all-tools`. Affects decisions 2 and the profiles a campaign can
+   use.
+
+## Unverified
+
+- Python 3.14.5 is not installed where hammer is developed.
+- Copilot turns are verified on 1.0.125 only. Whether its JSON output reports
+  compactions in headless mode is not yet observed; Increment 5 depends on it.
+- Other AI tools are detected and probed, never launched.
+- Linux and macOS.
+
+## Proposed commit subject
+
+`feat: lay foundations for the peer runtime`

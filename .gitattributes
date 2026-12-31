@@ -1,0 +1,5 @@
+# Bundled skills are copied byte for byte and checked against recorded digests,
+# so they keep LF line endings on every checkout.
+src/hammer/bundle/** text eol=lf
+# Recorded tool output is compared byte for byte.
+tests/fixtures/** text eol=lf
