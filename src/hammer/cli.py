@@ -4,8 +4,9 @@ import argparse
 import platform
 import sys
 import time
+from pathlib import Path
 
-from . import __version__, launch, providers, skills
+from . import __version__, engine, launch, providers, skills, store
 from .compat import MINIMUM_PYTHON, python_problem
 from .plans import format_plan, load_plan
 
@@ -18,6 +19,26 @@ def _positive_interval(value):
     if not 0 < interval < float("inf"):
         raise argparse.ArgumentTypeError("interval must be a positive number")
     return interval
+
+
+def _positive_number(value):
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive number") from exc
+    if not 0 < number < float("inf"):
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return number
+
+
+def _positive_count(value):
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number of at least 1") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of at least 1")
+    return number
 
 
 def _add_destination(parser):
@@ -49,6 +70,47 @@ def _parser():
     uninstall.add_argument("names", nargs="*", help="Skills to remove (default: all hammer installed).")
     uninstall.add_argument("--force", action="store_true", help="Remove a skill that was changed after installation.")
     _add_destination(uninstall)
+
+    config = commands.add_parser("config", help="Create or show the configuration: each tool's model and the profiles.")
+    actions = config.add_subparsers(dest="action", required=True)
+    actions.add_parser("init", help="Write a new config.toml in the hammer home for you to fill in.")
+    shown = actions.add_parser("show", help="Show the model set for each tool and the profiles.")
+    shown.add_argument("campaign", nargs="?", help="Include this campaign's own config.toml.")
+
+    campaign = commands.add_parser("campaign", help="Create, list or inspect campaigns.")
+    actions = campaign.add_subparsers(dest="action", required=True)
+    new = actions.add_parser("new", help="Create a campaign for a workspace directory.")
+    new.add_argument("name", help="Campaign name: lower-case words joined by hyphens.")
+    new.add_argument("--workspace", default=".", help="Directory the agents work in (default: the current directory).")
+    new.add_argument("--time-limit", type=_positive_number, default=store.DEFAULT_TIME_LIMIT_MINUTES, metavar="MINUTES", help="Longest a turn may run (default: 120).")
+    new.add_argument("--concurrency", type=_positive_count, default=store.DEFAULT_CONCURRENCY, help="Most turns running at once (default: 4).")
+    new.add_argument("--allow-all-tools", action="store_true", help="Let turns use every tool without confirmation.")
+    actions.add_parser("list", help="List the campaigns in the hammer home.")
+    shown = actions.add_parser("status", help="Show each agent's profile, status, turn count and block reason.")
+    shown.add_argument("campaign", help="Campaign name.")
+
+    agent = commands.add_parser("agent", help="Add an agent, queue input for it, or act on a blocked one.")
+    actions = agent.add_subparsers(dest="action", required=True)
+    add = actions.add_parser("add", help="Add an agent to a campaign.")
+    add.add_argument("campaign", help="Campaign name.")
+    add.add_argument("name", help="Agent name: lower-case words joined by hyphens.")
+    add.add_argument("--profile", required=True, help="Profile from config.toml that names the agent's tool and model.")
+    send = actions.add_parser("send", help="Queue input for an agent's next turn.")
+    send.add_argument("campaign", help="Campaign name.")
+    send.add_argument("name", help="Agent name.")
+    send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
+    send.add_argument("--file", help="Read the input from this UTF-8 file.")
+    retry = actions.add_parser("retry", help="Deliver a blocked agent's unfinished input again in a new turn.")
+    retry.add_argument("campaign", help="Campaign name.")
+    retry.add_argument("name", help="Agent name.")
+    retry.add_argument("--new-session", action="store_true", help="Start a fresh session instead of continuing the recorded one.")
+    release = actions.add_parser("release", help="Clear a blocked agent without delivering its unfinished input again.")
+    release.add_argument("campaign", help="Campaign name.")
+    release.add_argument("name", help="Agent name.")
+
+    run = commands.add_parser("run", help="Run a campaign's agents through their turns.")
+    run.add_argument("campaign", help="Campaign name.")
+    run.add_argument("--watch", action="store_true", help="Keep running and wait for new input until interrupted.")
 
     status = commands.add_parser("status", help="Show a plan status snapshot.")
     status.add_argument("plan", help="Path to a plan JSON file.")
@@ -166,6 +228,88 @@ def _skills(args):
     return _report(skills.uninstall(directory, args.names, args.force), directory, f"hammer has installed no skills in {directory}.")
 
 
+def _print_status(campaign):
+    agents = store.agents(campaign)
+    print(f"Campaign {campaign.name}: workspace {campaign.workspace}")
+    if not agents:
+        print("  no agents")
+    for agent in agents:
+        print(f"  {agent['name']}: {store.status(campaign, agent)}, profile {agent['profile']}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}")
+        if agent["blocked"]:
+            print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
+
+
+def _config(args):
+    home = store.home()
+    if args.action == "init":
+        path = store.create_configuration(home)
+        print(f"Wrote {path}")
+        print("Open it in a text editor and set a model for each AI tool you use.")
+        return 0
+    files = store.configuration_files(home, store.open_campaign(home, args.campaign) if args.campaign else None)
+    models, profiles = store.read_configuration(files)
+    print(f"Configuration: {' and '.join(str(path) for path in files)}")
+    print("Models")
+    for item in providers.PROVIDERS:
+        print(f"  {item.key}: {models.get(item.key) or 'not set'}")
+    print("Profiles")
+    if not profiles:
+        print("  none defined")
+    for name in sorted(profiles):
+        try:
+            found = store.settle(files, name)
+            print(f"  {name}: {found.provider}, model {found.model}{f', effort {found.effort}' if found.effort else ''}")
+        except store.StoreError as exc:
+            print(f"  {name}: cannot be used: {exc}")
+    return 0
+
+
+def _campaign(args):
+    home = store.home()
+    if args.action == "new":
+        campaign = store.create_campaign(home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools)
+        print(f"Created campaign {campaign.name} in {campaign.directory}")
+        print(f"Define profiles in {home / 'config.toml'} or {campaign.directory / 'config.toml'}")
+        return 0
+    if args.action == "list":
+        names = store.campaigns(home)
+        print("\n".join(names) if names else f"No campaigns in {home}.")
+        return 0
+    _print_status(store.open_campaign(home, args.campaign))
+    return 0
+
+
+def _agent(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "add":
+        store.add_agent(campaign, args.name, args.profile)
+        print(f"Added agent {args.name} with profile {args.profile}")
+    elif args.action == "send":
+        if bool(args.text) == bool(args.file):
+            raise store.StoreError("give the input as text or with --file, not both")
+        try:
+            text = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
+        except (OSError, UnicodeDecodeError) as exc:
+            raise store.StoreError(f"{args.file} cannot be read as UTF-8 text: {exc}") from exc
+        number = store.queue(campaign, args.name, text)
+        print(f"Queued input {store.ordinal(number)} for {args.name}")
+    elif args.action == "retry":
+        store.retry(campaign, args.name, args.new_session)
+        print(f"{args.name} will receive its unfinished input again in a new turn")
+    else:
+        store.release(campaign, args.name)
+        print(f"{args.name} is no longer blocked; its unfinished input was not queued again")
+    return 0
+
+
+def _run(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    blocked = engine.Engine(campaign).run(watch=args.watch)
+    print()
+    _print_status(campaign)
+    return 1 if blocked else 0
+
+
 def main(argv=None):
     args = _parser().parse_args(argv)
 
@@ -177,6 +321,12 @@ def main(argv=None):
         try:
             return _skills(args)
         except skills.SkillError as exc:
+            print(f"hammer: {exc}", file=sys.stderr)
+            return 1
+    if args.command in ("config", "campaign", "agent", "run"):
+        try:
+            return {"config": _config, "campaign": _campaign, "agent": _agent, "run": _run}[args.command](args)
+        except (store.StoreError, engine.EngineError) as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
 

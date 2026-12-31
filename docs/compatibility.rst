@@ -121,6 +121,31 @@ Notes on the other tools
   refusal, not an observed success. ``grok models`` lists models without a
   session; hammer does not use it yet.
 
+The engine
+----------
+
+``hammer run`` was observed on Windows 11 in a campaign with one Copilot
+agent and one Codex agent, each given two inputs in two runs of the engine:
+
+- **Copilot 1.0.125**, model ``claude-sonnet-5.5``: both turns completed in
+  one session, the second recalled a word from the first, and each reply
+  named the requested model. The turn read its brief from the agent's
+  directory, granted with ``--add-dir``, under Copilot's default permissions.
+- **Codex 0.180.0**, model ``gpt-6.3-astra``: both turns completed in one
+  thread and the second recalled the word. The resumed turn had no directory
+  grant, because Codex's resume subcommand documents none, and read its brief
+  all the same.
+
+The suite runs the engine's other behavior against a stand-in tool that is a
+real child process: failure, silence, a time limit, an engine that is killed,
+a second engine, a model other than the one requested and a concurrency
+limit. Those checks pass on Windows 11 with Python 3.12.10 and 3.13.12.
+
+Not observed: the engine with Claude Code, Antigravity or Grok; a turn that
+changes files or runs commands; a turn that needs a permission the tool's
+defaults deny; the engine on Linux or macOS, where ending a tool's process
+tree is written and has never run.
+
 Skill directories
 -----------------
 
@@ -147,3 +172,5 @@ Platforms
 ---------
 
 Everything above was observed on Windows 11. Linux and macOS are unverified.
+On those platforms a tool left running by an engine that was killed is not
+ended; on Windows it is.

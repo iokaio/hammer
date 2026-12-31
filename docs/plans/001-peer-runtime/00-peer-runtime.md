@@ -1,9 +1,9 @@
 # Plan 001: Peer runtime
 
-[Increment 1](01-foundations.md) is **In progress**: implemented on the
-`plan/wip` branch, not yet reviewed or landed.
-[Increment 2](02-turn-engine.md) is **Ready**. Later increments are **Scoped**.
-This plan authorizes no work by itself.
+[Increment 1](01-foundations.md) is **Delivered**.
+[Increment 2](02-turn-engine.md) is **In progress**: implemented on the
+`feat/build` branch, not yet reviewed or landed. Later increments are
+**Scoped**. This plan authorizes no work by itself.
 
 ## Objective and scope
 
@@ -124,10 +124,10 @@ facility and keeps the protocol.
 
 The sequence is provisional; split, combine or reorder as the work teaches.
 
-1. **[Foundations](01-foundations.md)** (In progress). Interpreter check,
+1. **[Foundations](01-foundations.md)** (Delivered). Interpreter check,
    provider probing, the turn command and reader for each of the five AI
    tools, the skill bundle and installer, the single-file build.
-2. **[Turn engine](02-turn-engine.md)** (Ready). Campaigns, profiles, and one
+2. **[Turn engine](02-turn-engine.md)** (In progress). Campaigns, profiles, and one
    or more agents run through successive turns with durable records and
    explicit failure states.
 3. **Messages and pairs** (Scoped). Agent-side `hammer` commands and the
@@ -143,12 +143,46 @@ The sequence is provisional; split, combine or reorder as the work teaches.
 5. **Succession** (Scoped). Thresholds, the continuation record, retained
    original instructions, handoff, confirmation and retirement, generations on
    the board, a profile change at the next succession, and the adapted
-   `successor` skill.
+   `successor` skill. The operator has decided that the engine renews a
+   session itself instead of asking the outgoing agent to hand over, and that
+   a coordinator is renewed after 40 turns or 3 compactions:
+   - A session cannot be made smaller from outside, so renewal means a fresh
+     session. The agent keeps its name, role, mailbox and history in hammer;
+     only the tool session underneath changes.
+   - The engine assembles the fresh session's context from its own records:
+     the original instructions verbatim, the operator's messages, every agent
+     and pair with its status, open questions, and each turn's input and
+     reply. No model summarizes these.
+   - The agent records decisions and their reasons through a `hammer` command
+     during its normal turns. That ledger carries the reasoning that exists
+     nowhere else.
+   - Detail stays on disk. The fresh session is given the paths of the full
+     turn records and reads them when it needs them.
+   - The engine counts turns itself and reads compactions from the tool's
+     output where the tool reports them; where it does not, the turn count
+     alone decides. Reasoning the agent never recorded is the part that can
+     still be lost.
 6. **Other AI tools under the engine** (Scoped). The engine's live scenario
    repeated on Claude Code, Codex and Antigravity; a successful Grok turn;
    permission and extra-directory options exercised on each tool; models read
    from the tools that list them. Increment 1 already builds and reads their
    turns.
+
+7. **Troubleshooting agent** (Scoped; proposed by the operator). When a turn
+   fails, times out or ends without what it owed, the engine gives a
+   troubleshooting agent the turn's record and asks for a diagnosis and a
+   recommended next step, records the answer, and delivers it to the troubled
+   agent as the input of a new turn. It needs only the engine, so it can
+   follow Increment 2. Limits that keep it inside constraints 4 and 6:
+   - It is off unless a campaign names a troubleshooting profile.
+   - It may advise and cause one retry per blocked turn. A second failure of
+     the same turn goes to the operator.
+   - It never changes a model, effort, permission or scope. A recommendation
+     to change one is shown to the operator and waits.
+   - A refused turn is not sent to it for a retry: the troubled agent cannot
+     run, and the cause is configuration. The troubleshooter may only explain
+     the refusal and name the profile change that would lift it.
+   - A failure of the troubleshooter itself goes to the operator.
 
 ## Whole-plan acceptance outcomes
 
@@ -181,7 +215,8 @@ where noted.
    adjudication out of this plan and reconsider after Increment 5. Including
    it adds binding, quality profiles and six more roles.
 4. **Hammer home.** Recommended: `~/.hammer`, overridden by `HAMMER_HOME`.
-   Affects Increment 2.
+   Increment 2 is built on this recommendation; say so if you want another
+   place before it lands.
 5. **Facts about the target machine.** Whether Git is available for
    worktrees, which Copilot models are enabled, and whether policy allows
    `--allow-all-tools`. Affects decisions 2 and the profiles a campaign can
@@ -192,6 +227,8 @@ where noted.
 - Python 3.14.5 is not installed where hammer is developed.
 - Copilot turns are verified on 1.0.125 only. Whether its JSON output reports
   compactions in headless mode is not yet observed; Increment 5 depends on it.
+- The engine has run on Windows only. Ending a tool's process tree on Linux
+  and macOS is written and has never run.
 - No successful Grok turn has been observed: the account's usage balance
   was exhausted. Its reader follows Grok's own guide and a recorded refusal.
 - No live turn on any tool has used the options that run tools without

@@ -1,0 +1,292 @@
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from hammer import cli, store
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name) / "home"
+        self.workspace = Path(temporary.name) / "workspace"
+        self.home.mkdir()
+        self.workspace.mkdir()
+
+    def profiles(self, text, directory=None):
+        (directory or self.home).joinpath("config.toml").write_text(text, encoding="utf-8")
+
+    def campaign(self):
+        return store.create_campaign(self.home, "work", self.workspace)
+
+
+class HomeTests(unittest.TestCase):
+    def test_the_home_is_the_variable_when_set_and_a_directory_in_the_user_home_otherwise(self):
+        self.assertEqual(store.home({"HAMMER_HOME": "/somewhere/else"}), Path("/somewhere/else"))
+        self.assertEqual(store.home({}), Path.home() / ".hammer")
+        self.assertEqual(store.home({"HAMMER_HOME": ""}), Path.home() / ".hammer")
+
+
+class CampaignTests(StoreCase):
+    def test_a_campaign_keeps_its_workspace_and_settings(self):
+        store.create_campaign(self.home, "work", self.workspace, time_limit_minutes=30, concurrency=2, allow_all_tools=True)
+
+        campaign = store.open_campaign(self.home, "work")
+
+        self.assertEqual(campaign.workspace, str(self.workspace.resolve()))
+        self.assertEqual((campaign.time_limit_seconds, campaign.concurrency, campaign.allow_all_tools), (1800, 2, True))
+        self.assertEqual(store.campaigns(self.home), ["work"])
+
+    def test_defaults_are_two_hours_four_turns_and_no_unconfirmed_tools(self):
+        campaign = self.campaign()
+        self.assertEqual((campaign.time_limit_seconds, campaign.concurrency, campaign.allow_all_tools), (7200, 4, False))
+
+    def test_names_that_are_not_plain_hyphenated_words_are_refused(self):
+        for name in ("Work", "two words", "-lead", "trail-", "a--b", "../up", "", "x" * 65):
+            with self.subTest(name=name), self.assertRaises(store.StoreError):
+                store.create_campaign(self.home, name, self.workspace)
+
+    def test_a_campaign_is_not_created_twice_or_for_a_missing_workspace(self):
+        self.campaign()
+        with self.assertRaisesRegex(store.StoreError, "already exists"):
+            self.campaign()
+        with self.assertRaisesRegex(store.StoreError, "is not a directory"):
+            store.create_campaign(self.home, "other", self.workspace / "missing")
+
+    def test_an_unknown_campaign_names_the_ones_that_exist(self):
+        self.campaign()
+        with self.assertRaisesRegex(store.StoreError, "no campaign named other .*campaigns there: work"):
+            store.open_campaign(self.home, "other")
+
+    def test_a_state_file_of_another_format_or_version_is_refused_and_left_unchanged(self):
+        campaign = self.campaign()
+        path = campaign.directory / "campaign.json"
+        for text in ('{"format": "hammer campaign", "version": 2}', '{"format": "something else", "version": 1}', "[1, 2]", "not json"):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(store.StoreError, "left unchanged"):
+                    store.open_campaign(self.home, "work")
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+
+class ProfileTests(StoreCase):
+    def test_a_profile_names_a_tool_a_model_and_optionally_an_effort(self):
+        self.profiles('[profiles.driver]\nprovider = "copilot"\nmodel = "model-a"\neffort = "high"\n[profiles.checker]\nprovider = "claude"\nmodel = "model-b"\n')
+
+        found = store.profiles(self.campaign())
+
+        self.assertEqual(found["driver"], store.Profile("driver", "copilot", "model-a", "high"))
+        self.assertEqual(found["checker"], store.Profile("checker", "claude", "model-b", None))
+
+    def test_a_campaigns_profile_replaces_the_home_profile_of_the_same_name_whole(self):
+        campaign = self.campaign()
+        self.profiles('[profiles.driver]\nprovider = "copilot"\nmodel = "model-a"\neffort = "high"\n[profiles.other]\nprovider = "codex"\nmodel = "model-c"\n')
+        self.profiles('[profiles.driver]\nprovider = "claude"\nmodel = "model-b"\n', campaign.directory)
+
+        found = store.profiles(campaign)
+
+        self.assertEqual(found["driver"], store.Profile("driver", "claude", "model-b", None))
+        self.assertEqual(found["other"].provider, "codex")
+
+    def test_no_profile_is_shipped(self):
+        self.assertEqual(store.profiles(self.campaign()), {})
+
+    def test_a_profile_without_a_model_uses_the_one_set_for_its_tool(self):
+        campaign = self.campaign()
+        self.profiles('[models]\ncopilot = "model-a"\ncodex = "model-c"\n[profiles.plain]\nprovider = "copilot"\neffort = "high"\n[profiles.own]\nprovider = "copilot"\nmodel = "model-b"\n')
+
+        self.assertEqual(store.profile(campaign, "plain"), store.Profile("plain", "copilot", "model-a", "high"))
+        self.assertEqual(store.profile(campaign, "own").model, "model-b")
+
+    def test_a_campaigns_model_for_a_tool_replaces_the_homes(self):
+        campaign = self.campaign()
+        self.profiles('[models]\ncopilot = "model-a"\ncodex = "model-c"\n[profiles.one]\nprovider = "copilot"\n[profiles.two]\nprovider = "codex"\n')
+        self.profiles('[models]\ncopilot = "model-z"\n', campaign.directory)
+
+        self.assertEqual(store.profile(campaign, "one").model, "model-z")
+        self.assertEqual(store.profile(campaign, "two").model, "model-c")
+
+    def test_a_profile_with_no_model_anywhere_is_refused_naming_where_to_set_one(self):
+        campaign = self.campaign()
+        self.profiles('[models]\ncodex = "model-c"\n[profiles.plain]\nprovider = "copilot"\n')
+
+        with self.assertRaises(store.StoreError) as raised:
+            store.profile(campaign, "plain")
+
+        message = str(raised.exception)
+        self.assertIn("no model is set for copilot: set models.copilot in", message)
+        self.assertIn(str(self.home / "config.toml"), message)
+        self.assertIn(str(campaign.directory / "config.toml"), message)
+        self.assertIn("or a model in profile plain", message)
+
+    def test_the_new_configuration_file_lists_every_tool_chooses_nothing_and_is_never_replaced(self):
+        path = store.create_configuration(self.home)
+
+        text = path.read_text(encoding="utf-8")
+        for key in ("codex", "copilot", "claude", "antigravity", "grok"):
+            self.assertIn(f'# {key} = ""', text)
+        self.assertEqual(store.read_configuration([path]), ({}, {}))
+        path.write_text('[models]\ncopilot = "mine"\n', encoding="utf-8")
+        with self.assertRaisesRegex(store.StoreError, "already exists; it was left unchanged"):
+            store.create_configuration(self.home)
+        self.assertEqual(path.read_text(encoding="utf-8"), '[models]\ncopilot = "mine"\n')
+
+    def test_a_malformed_profile_is_refused_with_its_file_and_key(self):
+        campaign = self.campaign()
+        path = self.home / "config.toml"
+        cases = {
+            '[profiles.a]\nprovider = "copilot"\nmodel = "m"\ncolor = "red"\n': "unknown key profiles.a.color",
+            '[profiles.a]\nmodel = "m"\n': "profiles.a.provider is missing",
+            '[models]\nnobody = "m"\n': "models.nobody is 'nobody'; known providers: codex, copilot",
+            '[models]\ncopilot = ""\n': "models.copilot must be a non-empty string",
+            'models = "all"\n': "models must be a table",
+            '[profiles.a]\nprovider = "copilot"\nmodel = ""\n': "profiles.a.model must be a non-empty string",
+            '[profiles.a]\nprovider = "copilot"\nmodel = 5\n': "profiles.a.model must be a non-empty string",
+            '[profiles.a]\nprovider = "nobody"\nmodel = "m"\n': "profiles.a.provider is 'nobody'; known providers: codex, copilot",
+            '[settings]\nx = 1\n': "unknown key settings",
+            'profiles = "all"\n': "profiles must be a table",
+            '[profiles]\na = "copilot"\n': "profiles.a must be a table",
+            "[profiles.a\n": "cannot be read as TOML",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(store.StoreError) as raised:
+                    store.profiles(campaign)
+                self.assertIn(str(path), str(raised.exception))
+                self.assertIn(message, str(raised.exception))
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+
+class AgentTests(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+
+    def test_an_agent_needs_a_defined_profile_and_a_new_name(self):
+        campaign = self.campaign()
+        with self.assertRaisesRegex(store.StoreError, "no profile named missing; profiles defined: main"):
+            store.add_agent(campaign, "alpha", "missing")
+        store.add_agent(campaign, "alpha", "main")
+        with self.assertRaisesRegex(store.StoreError, "already exists"):
+            store.add_agent(campaign, "alpha", "main")
+        with self.assertRaisesRegex(store.StoreError, "no agent named beta .*agents there: alpha"):
+            store.read_agent(campaign, "beta")
+
+    def test_queued_input_is_numbered_in_order_and_makes_an_idle_agent_queued(self):
+        campaign = self.campaign()
+        agent = store.add_agent(campaign, "alpha", "main")
+        self.assertEqual(store.status(campaign, agent), "idle")
+
+        self.assertEqual([store.queue(campaign, "alpha", text) for text in ("first", "second\n")], [1, 2])
+
+        self.assertEqual(store.inbox(campaign, "alpha"), [1, 2])
+        self.assertEqual(store.status(campaign, agent), "queued")
+        inbox = store.agent_directory(campaign, "alpha") / "inbox"
+        self.assertEqual((inbox / "001.md").read_bytes(), b"first\n")
+        self.assertEqual((inbox / "002.md").read_bytes(), b"second\n")
+        with self.assertRaisesRegex(store.StoreError, "empty"):
+            store.queue(campaign, "alpha", "  \n")
+
+    def test_a_number_is_not_used_again_after_a_turn_took_its_input(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "first")
+
+        taken = store.take_inbox(campaign, "alpha", store.turn_directory(campaign, "alpha", 1) / "input")
+
+        self.assertEqual(taken, [(1, "first\n")])
+        self.assertEqual(store.inbox(campaign, "alpha"), [])
+        self.assertEqual(store.queue(campaign, "alpha", "second"), 2)
+
+    def test_text_outside_the_console_encoding_is_stored_as_utf8(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "naïve → 日本語")
+        self.assertEqual((store.agent_directory(campaign, "alpha") / "inbox" / "001.md").read_bytes(), "naïve → 日本語\n".encode("utf-8"))
+
+
+class CommandTests(StoreCase):
+    def run_cli(self, *arguments):
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = cli.main(list(arguments))
+        return status, output.getvalue(), errors.getvalue()
+
+    def test_a_campaign_is_created_given_an_agent_and_input_and_shown(self):
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+        brief = self.workspace / "brief.md"
+        brief.write_text("a longer brief\nwith two lines\n", encoding="utf-8")
+
+        self.assertEqual(self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))[0], 0)
+        self.assertEqual(self.run_cli("campaign", "list")[1], "work\n")
+        self.assertEqual(self.run_cli("agent", "add", "work", "alpha", "--profile", "main")[0], 0)
+        self.assertEqual(self.run_cli("agent", "send", "work", "alpha", "one line")[1], "Queued input 001 for alpha\n")
+        self.assertEqual(self.run_cli("agent", "send", "work", "alpha", "--file", str(brief))[1], "Queued input 002 for alpha\n")
+        status, output, _errors = self.run_cli("campaign", "status", "work")
+
+        self.assertEqual(status, 0)
+        self.assertIn("alpha: queued, profile main, 0 turns", output)
+        inbox = store.agent_directory(store.open_campaign(self.home, "work"), "alpha") / "inbox"
+        self.assertEqual((inbox / "002.md").read_text(encoding="utf-8"), "a longer brief\nwith two lines\n")
+
+    def test_the_configuration_is_created_and_shown(self):
+        status, output, _errors = self.run_cli("config", "init")
+        self.assertEqual(status, 0)
+        self.assertIn(str(self.home / "config.toml"), output)
+        self.assertEqual(self.run_cli("config", "init")[0], 1)
+
+        self.profiles('[models]\ncopilot = "model-a"\n[profiles.main]\nprovider = "copilot"\n[profiles.lost]\nprovider = "grok"\n')
+        status, output, _errors = self.run_cli("config", "show")
+
+        self.assertEqual(status, 0)
+        self.assertIn("  copilot: model-a\n", output)
+        self.assertIn("  codex: not set\n", output)
+        self.assertIn("  main: copilot, model model-a\n", output)
+        self.assertIn("  lost: cannot be used: no model is set for grok", output)
+
+    def test_mistakes_are_reported_in_one_line_with_status_1(self):
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+        self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))
+        self.run_cli("agent", "add", "work", "alpha", "--profile", "main")
+        cases = {
+            ("campaign", "status", "missing"): "no campaign named missing",
+            ("agent", "add", "work", "beta", "--profile", "nope"): "no profile named nope",
+            ("agent", "send", "work", "alpha"): "give the input as text or with --file, not both",
+            ("agent", "send", "work", "alpha", "text", "--file", "x"): "give the input as text or with --file, not both",
+            ("agent", "send", "work", "alpha", "--file", str(self.workspace / "missing.md")): "cannot be read",
+            ("agent", "retry", "work", "alpha"): "alpha is idle, not blocked",
+            ("run", "missing"): "no campaign named missing",
+        }
+        for arguments, message in cases.items():
+            with self.subTest(arguments=arguments):
+                status, _output, errors = self.run_cli(*arguments)
+                self.assertEqual(status, 1)
+                self.assertIn(message, errors)
+                self.assertEqual(errors.count("\n"), 1)
+
+    def test_running_with_a_tool_that_is_not_installed_blocks_the_agent_and_says_why(self):
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+        self.run_cli("campaign", "new", "work", "--workspace", str(self.workspace))
+        self.run_cli("agent", "add", "work", "alpha", "--profile", "main")
+        self.run_cli("agent", "send", "work", "alpha", "hello")
+
+        with mock.patch("hammer.providers.locate", return_value=None):
+            status, output, _errors = self.run_cli("run", "work")
+
+        self.assertEqual(status, 1)
+        self.assertIn("alpha: turn 1 refused (Copilot is not installed)", output)
+        self.assertIn("alpha: blocked, profile main, 1 turn\n    turn 1 refused: Copilot is not installed", output)
+
+        self.assertEqual(self.run_cli("agent", "retry", "work", "alpha")[0], 0)
+        self.assertIn("alpha: queued", self.run_cli("campaign", "status", "work")[1])
+        self.assertEqual(self.run_cli("agent", "release", "work", "alpha")[2].strip(), "hammer: agent alpha is queued, not blocked")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -179,6 +179,16 @@ def implemented(provider_key):
     return provider_key in _BUILDERS and provider_key in _READERS
 
 
+def documented(probe, capability, resume=False):
+    """True when the installed tool documents a capability for a new or a resumed turn.
+
+    A tool that resumes through a subcommand with options of its own is
+    judged by that subcommand's help for a resumed turn.
+    """
+    prefix = "resume/" if resume and "resume" in probe.provider.more_help else ""
+    return bool(probe.capabilities.get(prefix + capability))
+
+
 def turn_command(probe, request):
     """Return the command that runs this turn on the probed provider.
 

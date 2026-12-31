@@ -1,10 +1,10 @@
 # How hammer works
 
-hammer today is a foundation. It checks a machine, finds out what each
-installed AI tool supports, builds and reads one headless turn for five AI
-tools, and installs the skills it carries. The runtime that will use those
-parts (the engine, messages, pairs, the coordinator, the console and
-succession) is designed and not built.
+hammer today runs agents one turn at a time and records every turn. It
+checks a machine, finds out what each installed AI tool supports, runs a
+campaign's agents through headless turns of those tools, and installs the
+skills it carries. What makes agents work together (messages, pairs, the
+coordinator, the console and session renewal) is designed and not built.
 
 This page shows both and marks which is which. The last two sections list the
 evidence behind each claim and the commands that let you check it yourself.
@@ -26,21 +26,24 @@ Solid boxes exist and are tested. Dashed boxes are design only.
 | Part | Where | State | What it does |
 | --- | --- | --- | --- |
 | Interpreter check | `src/hammer/compat.py`, `entry.py` | Built | Refuses Python older than 3.12 in one sentence before anything else loads |
-| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `skills`, `status`, `monitor` |
+| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `config`, `campaign`, `agent`, `run`, `skills`, `status`, `monitor` |
 | Tool probing | `src/hammer/providers.py` | Built | Finds each AI tool and reads its version and documented options |
 | Turn command and reader | `src/hammer/launch.py` | Built | Turns a request into one command for one tool, and reads the session, reply and outcome from what the tool printed |
 | Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Built | Carries three skills and installs them without touching files it does not own |
 | Single-file build | `tools/build_pyz.py` | Built | Packs the program and its skills into `dist/hammer.pyz` |
 | Plan status display | `src/hammer/plans.py` | Built (the original scaffold) | Prints a plan status file |
-| Engine | [Increment 2](plans/001-peer-runtime/02-turn-engine.md) | Not built | Runs agents turn by turn with durable records |
-| Messages, pairs, coordinator, console, succession | [Increments 3 to 5](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The peer working method itself |
+| Campaign storage and configuration | `src/hammer/store.py` | Built, not yet landed | Keeps campaigns, agents, inboxes and turn records on disk, and reads each tool's model and the profiles from `config.toml` |
+| Process control | `src/hammer/process.py` | Built, not yet landed | Runs a tool to its end, its time limit or a stop, and ends everything it started |
+| Engine | `src/hammer/engine.py` | Built, not yet landed | Runs agents turn by turn, records each outcome, and blocks an agent when a turn goes wrong |
+| Messages, pairs, coordinator, console, session renewal, troubleshooting agent | [The plan's increments](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The peer working method itself |
 
-**No `hammer` command runs an AI tool to do work yet.** `launch` returns a
-command and reads output; it does not start the process. In the live checks a
-throwaway script ran the command `launch` built and gave the output back to
-`launch`. The engine will be that caller. When `doctor` says
-`Ready to launch turns with: ...`, it means hammer can build and read a turn
-for those tools on this machine.
+"Not yet landed" means the code is on the `feat/build` branch and has not
+been merged.
+
+**hammer runs agents, and the agents cannot yet reach each other.** You give
+an agent its input, `hammer run` gives it a turn, and you read the reply.
+Nothing passes a message from one agent to another, so there are no pairs
+and no coordinator yet.
 
 Only three skills are bundled: `clarify-artifact`, `write-for-agents` and
 `write-for-humans`, copied unchanged. The skills that carry the peer method
@@ -102,7 +105,7 @@ turn starts a session. A later turn resumes that session by the identity the
 tool reported, so the agent keeps its context although nothing runs between
 turns.
 
-![A first turn and a later turn between the caller, launch and the AI tool](diagrams/06-turn-sequence.png)
+![A first turn and a later turn between the engine, launch and the AI tool](diagrams/06-turn-sequence.png)
 
 ### The command for each tool
 
@@ -168,6 +171,101 @@ which model answered, so hammer cannot confirm the model on those tools. And
 Copilot repeats a requested model at the start of a session even when that
 model is unavailable, so hammer takes Copilot's model only from a reply.
 
+## Running agents
+
+### Which model each tool uses
+
+`hammer config init` writes `config.toml` in the hammer home, listing every
+tool with nothing chosen. You edit it:
+
+```toml
+[models]
+copilot = "the-model-name"
+codex = "another-model-name"
+
+[profiles.main]
+provider = "copilot"
+
+[profiles.second]
+provider = "copilot"
+model = "a-different-model"
+effort = "high"
+```
+
+`[models]` names the model hammer asks a tool for on every turn it runs with
+that tool. A profile is the named choice of tool an agent is given. It uses
+its tool's model from `[models]` unless it sets one itself, which is how two
+agents on one tool can use two models. A profile with no model anywhere is
+refused with both places to set one named. hammer ships no model names, and
+passes the model on every turn, so the model is fixed by your file even on
+the tools that do not report which model answered. A campaign may have a
+`config.toml` of its own, which wins over the home's.
+
+### Where a campaign lives
+
+Everything is under the hammer home, `~/.hammer` unless `HAMMER_HOME` names
+another directory. Nothing is written into the project.
+
+```text
+<home>/config.toml                 each tool's model, and profiles
+<home>/campaigns/<name>/
+  campaign.json                    workspace and settings
+  config.toml                      this campaign's own models and profiles (optional)
+  engine.lock                      present while an engine runs this campaign
+  agents/<agent>/
+    agent.json                     profile, session, status, turn count, block reason
+    inbox/001.md ...               queued input, oldest first
+    turns/001/
+      input/001.md ...             the queued input this turn took
+      brief.md                     what the tool was told to read
+      command.json                 the exact command, and what was requested
+      output.jsonl                 everything the tool printed
+      stderr.txt
+      result.json                  outcome, reason, session, reply, model, times
+```
+
+A finished turn's directory is never changed. hammer does not hold the
+conversation itself: that stays in the AI tool's own session store, and
+hammer keeps the session's identity and resumes it by that.
+
+### What happens to queued input
+
+![The path from queued input through a turn to a completed turn or a blocked agent](diagrams/13-engine-turn.png)
+
+One turn takes everything queued for the agent at that moment, in order. The
+prompt on the command line is one line naming the brief file. The tool runs
+in the campaign's workspace and is granted the agent's directory where it
+documents a way to grant one.
+
+The engine is the only thing that waits, and it holds no state of its own
+between passes: it reads the files each time, so `hammer agent send` works
+while it runs and a new engine continues where a stopped one left off. A
+lock file allows one engine per campaign. A second one refuses and names the
+process that holds it.
+
+### An agent's states
+
+![An agent's states: idle, queued, running and blocked, and what moves it between them](diagrams/10-agent-states.png)
+
+A blocked agent carries its reason and runs nothing until you act.
+`hammer agent retry` delivers the unfinished input again in a new turn;
+`hammer agent release` clears the block without delivering it again. The
+engine never retries by itself and never changes a model, effort or
+permission to make a turn succeed.
+
+Two blocks follow a turn that completed. If the tool reports a session or a
+model other than the one requested, the agent is blocked with both values
+named. If it reports no session at all, the agent is blocked because a later
+turn could not continue it.
+
+### Ending a tool
+
+A turn that runs past the campaign's time limit, 120 minutes unless set
+otherwise, is ended together with every process it started. On Windows each
+tool runs in a job that ends all its members when it is closed, so an engine
+that is killed takes its tools with it. On other platforms the tool leads
+its own process group; that path is written and has never run.
+
 ## Skills
 
 Skills travel inside the program and are copied into the directory where a
@@ -202,9 +300,9 @@ stops every action and is left as it is.
 Where each tool's skills go is listed in
 [compatibility](compatibility.rst#skill-directories).
 
-## The runtime that is designed and not built
+## What is designed and not built
 
-Nothing in this section exists as code. It is the design the foundation was
+Nothing in this section exists as code. It is the design the engine was
 built for, taken from the [plan](plans/001-peer-runtime/00-peer-runtime.md)
 and the [architecture](architecture.rst).
 
@@ -231,15 +329,6 @@ The design answers what went wrong in the recorded use of the peer skills:
 | Quotas ran out and pairs had to move to other models in mid-run | Roles map to operator-defined profiles that can be changed during a run |
 | Long arguments and quoting failed on Windows | A prompt is a one-line pointer to a brief file |
 
-### An agent's turns
-
-This is the contract of [Increment 2](plans/001-peer-runtime/02-turn-engine.md).
-
-![The designed states of an agent: idle, queued, running and blocked](diagrams/10-agent-states.png)
-
-A blocked agent carries its reason. The engine never retries by itself and
-never changes a model, effort or permission to make a turn succeed.
-
 ### A pair
 
 ![The designed sequence of turns for a pair, from independent positions to joint completion](diagrams/11-pair-sequence.png)
@@ -248,14 +337,37 @@ The skills carry the judgment. The engine carries what the skills used to ask
 agents to remember: whose turn it is, which positions are frozen and how many
 rounds a disagreement has used.
 
-### Succession
+### Session renewal
 
-![The designed sequence that replaces an agent's session with a fresh successor](diagrams/12-succession-sequence.png)
+![The designed sequence in which the engine gives an agent a fresh session built from the campaign's records](diagrams/12-succession-sequence.png)
 
-One session owns a task at a time. This applies to any long-lived agent: a
-coordinator, a driver or a companion. Whether Copilot's headless output
-reports compactions has not been observed; if it does not, the turn count
-alone triggers succession on Copilot.
+A session cannot be made smaller from outside: anything sent to it is added
+to its history. So an agent whose context has aged gets a fresh session, and
+the engine builds that session's context itself instead of asking the
+outgoing agent to hand over. The agent keeps its name, role, inbox and
+history; only the tool session underneath changes.
+
+- **Exact facts come from the records:** the original instructions, your
+  messages, the status of every agent and pair, open questions, and each
+  turn's input and reply. No model summarizes them.
+- **Reasoning comes from a ledger:** the agent records decisions and their
+  reasons through a `hammer` command during its normal turns.
+- **Detail stays on disk:** the fresh session is given the paths of the full
+  turn records and reads them when it needs them.
+
+A coordinator is renewed after 40 turns or 3 compactions. The engine counts
+turns itself. Whether each tool's headless output reports compactions has
+not been observed; where it does not, the turn count alone decides.
+Reasoning the agent never recorded is the part that can still be lost.
+
+### Troubleshooting agent
+
+When a turn fails, runs too long or ends without what it owed, a
+troubleshooting agent would be given the turn's record, asked for a
+diagnosis, and its answer delivered to the troubled agent as the input of
+one new turn. It would be off unless a campaign names a profile for it, would
+never change a model, effort or permission, and would not be used for a
+refused turn, where the agent cannot run and the cause is configuration.
 
 ## What was observed
 
@@ -263,7 +375,7 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 79 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 122 tests on Python 3.12.10 and on Python 3.13.12 |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |
@@ -271,6 +383,9 @@ Everything below ran on Windows 11.
 | A Codex turn runs and resumes | Live on 0.180.0 through `launch`, the same check |
 | An Antigravity turn runs and resumes | Live on 1.6.7 through `launch`; run directly on 1.6.5 |
 | A failed turn is read as failed | Recorded Codex and Grok failures are replayed in the suite. The Antigravity case is modeled on a failure seen on 1.6.5. The Claude Code case is written by hand: no failed Claude Code turn was observed |
+| The engine runs and resumes real tools | `hammer run` completed two turns in one session on Copilot 1.0.125 and on Codex 0.180.0, and the second turn recalled the first |
+| The engine names every failure | A stand-in tool run as a real child process fails, prints nothing, hangs, reports another model and reports no session; each leaves the agent blocked with the reason (`tests/test_engine.py`) |
+| A tool that hangs, or whose engine is killed, is ended with everything it started | `FailureTests` in `tests/test_engine.py`, on Windows |
 | Copilot loads skills hammer installed | `copilot skill list` on 1.0.125 showed them enabled in a project |
 | Nothing shipped depends on Orca or Node.js | `tests/test_independence.py` scans every file under `src/hammer` |
 
@@ -283,10 +398,14 @@ Not verified:
 - **A successful Grok turn.** The service refused the turn because the
   account's usage balance was exhausted. hammer's reading of a successful Grok
   turn follows the guide Grok installs, and `doctor` marks Grok unverified.
-- **Permission and directory options.** No live turn used the options that
-  run every tool without confirmation or grant another directory. A real
-  agent turn needs them: a headless Copilot turn denies any tool use that no
-  rule allows.
+- **Permissions.** No live turn used the option that runs every tool without
+  confirmation, and no live turn changed a file or ran a command. A real
+  agent turn needs that: a headless Copilot turn denies any tool use that no
+  rule allows. The directory grant has been used live on Copilot and on a new
+  Codex turn only.
+- **The engine on other tools and platforms.** It has run live with Copilot
+  and Codex on Windows. Claude Code, Antigravity, Grok, Linux and macOS are
+  not observed under the engine.
 - **Copilot 1.0.129 turns.** Its option list equals that of 1.0.125; no turn
   ran on it through hammer.
 - **Skills in the other four tools.** No hammer-installed skill has been
@@ -306,6 +425,21 @@ python -m hammer doctor                   # this machine's tools, as hammer sees
 python -m hammer providers --probe        # the same probe without the skill report
 python tools/build_pyz.py                 # writes dist\hammer.pyz
 python dist\hammer.pyz doctor             # the single file gives the same answer
+```
+
+To run an agent, with a scratch hammer home so that nothing touches your real
+one. Set a model for Copilot in the file `config init` names before the
+`agent add` line:
+
+```powershell
+$env:HAMMER_HOME = "$env:TEMP\hammer-home"
+python -m hammer config init
+# edit config.toml: set copilot under [models], and add [profiles.main] with provider = "copilot"
+python -m hammer campaign new demo --workspace .
+python -m hammer agent add demo alpha --profile main
+python -m hammer agent send demo alpha "Reply with the single word: ready"
+python -m hammer run demo
+python -m hammer campaign status demo
 ```
 
 To see installation behave without touching a real skill directory, use a

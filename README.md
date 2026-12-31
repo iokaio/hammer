@@ -16,13 +16,19 @@ diagrams and the evidence behind each claim.
 
 ## What works today
 
-This is the foundation, not yet the runtime. hammer can:
+hammer runs agents turn by turn; it does not yet let them work together.
+hammer can:
 
 - check a machine and say whether it can run agent turns (`hammer doctor`);
 - probe each installed AI tool for its version and the options it documents;
 - build the command for a headless turn, new or resumed, and read what the
   turn printed, for GitHub Copilot CLI, Claude Code, Codex, Antigravity and
   Grok;
+- run a campaign's agents through recorded turns: each agent's queued input
+  becomes one turn of its AI tool, later turns continue the same session, and
+  a turn that fails, runs too long or is interrupted leaves the agent blocked
+  with the reason until you retry or release it;
+- take each tool's model from a text file you edit;
 - install, verify and remove the skills it carries;
 - display a plan status file.
 
@@ -32,9 +38,10 @@ Grok turn has been observed, and hammer says so wherever it lists Grok.
 [Compatibility](docs/compatibility.rst) lists what is verified on which
 versions.
 
-No `hammer` command runs a turn yet: the engine that starts agents, exchanges
-messages between them, coordinates pairs and replaces an agent with a
-successor is the next increment of the plan.
+`hammer run` has completed two turns in one session on live Copilot CLI
+1.0.125 and on Codex 0.180.0. Agents cannot yet send each other messages,
+work as pairs, be directed by a coordinator or be given a fresh session when
+their context ages; those are the next increments of the plan.
 
 ## Put it on a locked-down machine
 
@@ -58,6 +65,41 @@ and an installed AI tool documents what hammer needs. `--provider` also takes
 folder that contains it. Where `pip` is allowed, `python -m pip install .`
 adds a `hammer` command.
 
+## Run agents
+
+Say which model each AI tool should use, once:
+
+```sh
+hammer config init        # writes config.toml in the hammer home
+```
+
+Open the file it names and fill it in. hammer ships no model names:
+
+```toml
+[models]
+copilot = "the-model-name"
+
+[profiles.main]
+provider = "copilot"
+```
+
+A profile is a named choice of tool for an agent. It uses the tool's model
+from `[models]` unless it sets `model` itself, and it may set `effort`. Then
+create a campaign for a directory, add an agent, give it input and run:
+
+```sh
+hammer campaign new demo --workspace path/to/project
+hammer agent add demo alpha --profile main
+hammer agent send demo alpha --file brief.md
+hammer run demo
+hammer campaign status demo
+```
+
+Everything a campaign knows is kept in the hammer home, `~/.hammer` unless
+`HAMMER_HOME` names another directory, and nothing is written into the
+project. A blocked agent waits for `hammer agent retry` or
+`hammer agent release`.
+
 ## Commands
 
 ```sh
@@ -67,6 +109,16 @@ hammer skills list                             # skills carried in this copy
 hammer skills install [NAME ...] --provider copilot [--scope project]
 hammer skills verify --provider copilot
 hammer skills uninstall [NAME ...] --provider copilot
+hammer config init                             # write a config.toml to fill in
+hammer config show [CAMPAIGN]                  # each tool's model, and the profiles
+hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
+hammer campaign list
+hammer campaign status NAME                    # each agent's status, turns and block reason
+hammer agent add CAMPAIGN NAME --profile PROFILE
+hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
+hammer agent retry CAMPAIGN NAME [--new-session]
+hammer agent release CAMPAIGN NAME
+hammer run CAMPAIGN [--watch]                  # run turns; --watch waits for more input
 hammer status examples/plan.json               # show a plan status file
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C
 ```

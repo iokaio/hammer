@@ -2,10 +2,10 @@ Architecture
 ============
 
 hammer runs coordinated AI work with nothing but Python and an AI
-command-line tool. It is its own runtime: it starts the agents, carries their
-messages, keeps their records and replaces them when their context ages. It
-does not use, call or require Orca, Node.js or any package outside the Python
-standard library.
+command-line tool. It is meant to be its own runtime: to start the agents,
+carry their messages, keep their records and replace them when their context
+ages. Today it starts agents and keeps their records. It does not use, call
+or require Orca, Node.js or any package outside the Python standard library.
 
 This page describes the parts that exist and the design of the parts still to
 be built. `The plan <plans/001-peer-runtime/00-peer-runtime.md>`_ owns the
@@ -27,9 +27,45 @@ What exists
     Builds the command for one headless turn and reads what the turn printed.
     A request that needs something the installed tool does not document is
     refused, never trimmed. It covers GitHub Copilot CLI, Claude Code, Codex,
-    Antigravity and Grok. It does not run the command: starting the process,
-    limiting its time and recording its output belong to the engine, which is
-    not built.
+    Antigravity and Grok. It does not run the command; the engine does.
+
+``store``
+    Keeps campaigns on disk. These five terms are used throughout:
+
+    - A **campaign** is one body of work: a workspace directory the agents
+      work in, settings, and a directory in the hammer home that holds
+      everything the campaign knows.
+    - An **agent** is one named participant in a campaign. It has a profile,
+      an inbox of queued input, the session its tool reported and a record of
+      every turn.
+    - A **profile** is the operator's named choice of AI tool for an agent,
+      with an optional model and effort of its own. Without a model it uses
+      the one set for its tool under ``[models]`` in ``config.toml``.
+    - A **turn** is one run of the agent's tool on everything queued for it,
+      from start to exit. The first turn starts a session and later turns
+      resume it.
+    - An **outcome** is how a turn ended: ``completed``, ``failed``,
+      ``timed-out``, ``interrupted`` or ``refused``.
+
+    State files are JSON that names its own format and version and is
+    replaced whole. A file hammer does not recognize is refused and left
+    unchanged.
+
+``process``
+    Runs one tool process to its end, its time limit or a stop, and ends
+    everything that process started. On Windows the process is placed in a
+    job that ends every member when it is closed, which also covers an engine
+    that dies. Elsewhere the process leads its own process group.
+
+``engine``
+    Runs a campaign. For each agent with queued input and no turn running, up
+    to the campaign's limit, it writes the input into a brief, builds the
+    command through ``launch``, runs it through ``process`` and records the
+    outcome. A turn that did not complete, or that reported a session or
+    model other than the one requested, leaves the agent blocked with the
+    reason until the operator retries or releases it. The engine never
+    retries by itself and never changes a model, effort or permission. A
+    lock file allows one engine per campaign.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would
@@ -53,6 +89,10 @@ and digests.
 
 The runtime to be built
 -----------------------
+
+Of the sections below, turns, campaigns and records exist as described under
+``engine`` and ``store``. Requests between agents, pairs, succession and the
+console do not.
 
 The design follows from how the peer skills were actually used over several
 weeks of multi-day runs: an operator talks to one coordinator, the coordinator

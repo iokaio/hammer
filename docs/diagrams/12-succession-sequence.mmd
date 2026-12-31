@@ -1,12 +1,12 @@
 sequenceDiagram
     participant E as Engine
-    participant A as Current session
+    participant R as Campaign records
     participant S as Fresh session
     participant O as Console
-    Note over E: 40 turns or 3 compactions<br/>reached, or the<br/>operator asks
-    E->>A: turn asking it to bring its continuation record up to date
-    A-->>E: continuation record
-    E->>S: first turn with the record and the original instructions
-    S-->>E: confirmation of what it inherited
-    E->>E: retire the old session, make the new one current
-    E-->>O: generations shown as current and retired
+    Note over E: The agent's turn count<br/>reaches its limit, or<br/>the operator asks
+    E->>R: read the original instructions, the operator's messages,<br/>agent and pair status, open questions and the ledger
+    R-->>E: the exact text, not a summary
+    E->>S: first turn with that context and the paths of the full turn records
+    S-->>E: confirmation of what it holds
+    E->>E: make the fresh session<br/>the agent's session
+    E-->>O: the agent continues under the same name

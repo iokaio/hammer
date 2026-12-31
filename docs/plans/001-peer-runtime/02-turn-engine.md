@@ -1,6 +1,7 @@
 # Plan 001, Increment 2: Turn engine
 
-**Ready.** Depends on [Increment 1: Foundations](01-foundations.md). Enables
+**In progress.** Implemented on the `feat/build` branch; not reviewed or
+landed. Depends on [Increment 1: Foundations](01-foundations.md). Enables
 messages and pairs, which add what agents say to each other on top of the
 engine that runs them.
 
@@ -25,8 +26,9 @@ another yet: the operator supplies each agent's input.
 5. A status command prints each agent's name, profile, status, turn count and,
    when blocked, the reason.
 
-Command names and flags are the implementer's choice within the existing
-`hammer` command line; record them in `README.md`.
+The commands are `hammer config init|show`, `hammer campaign new|list|status`,
+`hammer agent add|send|retry|release` and `hammer run`; `README.md` lists
+them.
 
 ## Contract
 
@@ -37,15 +39,16 @@ temporary file and renamed into place. hammer refuses, without changing it, a
 state file whose format or version it does not recognize.
 
 ```text
-<home>/config.toml                      profiles shared by campaigns (optional)
-<home>/campaigns/<id>/
-  campaign.json                         identity, name, workspace, settings
-  config.toml                           this campaign's profiles (optional)
+<home>/config.toml                      each tool's model, and profiles (optional)
+<home>/campaigns/<name>/
+  campaign.json                         name, workspace, settings
+  config.toml                           this campaign's models and profiles (optional)
   engine.lock                           held while an engine runs this campaign
   agents/<agent>/
     agent.json                          name, profile as requested, session, status, counts
     inbox/<NNN>.md                      queued input, oldest first
     turns/<NNN>/
+      input/<NNN>.md                    the queued input this turn took
       brief.md                          what this turn was given
       command.json                      the command, directory and environment overrides
       output.jsonl                      everything the tool printed
@@ -56,17 +59,23 @@ state file whose format or version it does not recognize.
 Ordinals are three digits from `001`. A finished turn directory is never
 written again.
 
-**Profiles.** `config.toml` holds `[profiles.<name>]` tables with `provider`,
-`model` and optional `effort`. The campaign file is read after the home file;
-a profile defined in both is taken whole from the campaign. An unknown key, a
-missing `provider` or `model`, or an empty value fails with the file and key
-named. hammer ships no profile.
+**Models and profiles.** `config.toml` holds a `[models]` table that names
+the model for each tool, and `[profiles.<name>]` tables with `provider` and
+optional `model` and `effort`. A profile without a model uses the one set for
+its tool; with neither, the profile is refused with both places named. The
+campaign file is read after the home file: its model for a tool replaces the
+home's, and a profile defined in both is taken whole from the campaign. An
+unknown key, an unknown tool, a missing `provider` or an empty value fails
+with the file and key named. hammer ships no model and no profile;
+`hammer config init` writes a file that lists every tool and chooses nothing.
 
 **Turn input.** A turn consumes every item in the agent's inbox at the moment
 it starts, in order. Its brief is those items under a short generated heading
 that states the agent's name, the campaign and the turn number. The prompt
-passed to the tool is one line naming the brief's absolute path, and the tool
-is granted access to the agent's directory.
+passed to the tool is one line naming the brief's absolute path. The tool is
+granted access to the agent's directory where it documents a way to grant
+one for that kind of turn; where it does not, the turn runs without the grant
+and its command record says so.
 
 **Outcomes.** Each turn ends with exactly one outcome:
 
@@ -78,15 +87,19 @@ is granted access to the agent's directory.
 | `interrupted` | The engine found the turn recorded as running with no live process, as after a crash | `blocked` |
 | `refused` | The command could not be built for the installed tool | `blocked`, with the launch error |
 
-A blocked agent runs nothing until the operator retries or cancels it. Retry
-redelivers the input of the unfinished turn in a new turn. The engine never
-retries by itself and never changes a model, effort or permission to make a
-turn succeed.
+A blocked agent runs nothing until the operator retries or releases it. Retry
+redelivers the input of the unfinished turn in a new turn, in the recorded
+session or, when asked, in a new one. Release clears the block without
+redelivering. The engine never retries by itself and never changes a model,
+effort or permission to make a turn succeed. Stopping the engine ends the
+turns that are running as `interrupted`.
 
 **Attestation.** The session identity recorded for an agent is the one the
 tool reported. When a turn reports a session or a model different from the
 one requested, the turn's outcome stands and the agent is `blocked` with both
-values named.
+values named. A completed turn that reports no session also blocks the
+agent, because a later turn could not continue it. A tool that names no model
+in its output, as Codex and Antigravity do, is compared on the session alone.
 
 **Settings.** A campaign records its time limit per turn (default 120
 minutes), its concurrency limit (default 4) and whether turns may use all
@@ -117,10 +130,30 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E10 | Malformed profiles and unrecognized state files | Refused with the file and key named; files unchanged |
 | E11 | Two turns of one agent on live Copilot 1.0.125 | Both `completed`, same session; recorded in [compatibility](../../compatibility.rst), not in the suite |
 
+### Where each scenario is checked
+
+| ID | Check | Result |
+| --- | --- | --- |
+| E1 | `tests/test_engine.py`: `TurnTests.test_one_queued_input_becomes_one_recorded_completed_turn` | Passes |
+| E2 | `TurnTests.test_input_that_arrives_during_a_turn_gets_a_second_turn_in_the_same_session`, `test_a_turn_takes_everything_queued_in_order` | Passes |
+| E3 | `TurnTests.test_a_new_engine_continues_the_session_an_earlier_one_started` | Passes |
+| E4 | `FailureTests.test_a_failed_turn_blocks_the_agent_until_the_operator_retries`, `test_a_tool_that_prints_no_result_has_failed_even_when_it_exits_cleanly`, `test_a_released_agent_does_not_receive_its_unfinished_input_again` | Passes |
+| E5 | `FailureTests.test_a_turn_beyond_its_time_limit_is_ended_with_everything_it_started` | Passes on Windows; other platforms unverified |
+| E6 | `FailureTests.test_a_turn_left_running_by_a_killed_engine_is_interrupted_and_does_not_rerun`, `test_stopping_the_engine_ends_running_turns_as_interrupted` | Passes on Windows; other platforms unverified |
+| E7 | `tests/test_engine.py`: `LockTests` | Passes |
+| E8 | `FailureTests.test_a_reported_model_other_than_the_requested_one_blocks_the_agent`, `test_a_completed_turn_that_reports_no_session_blocks_the_agent` | Passes |
+| E9 | `TurnTests.test_no_more_turns_run_at_once_than_the_limit_and_never_two_for_one_agent` | Passes |
+| E10 | `tests/test_store.py`: `ProfileTests`, `CampaignTests.test_a_state_file_of_another_format_or_version_is_refused_and_left_unchanged` | Passes |
+| E11 | `hammer run` on live Copilot 1.0.125, and also on Codex 0.180.0 | Both turns `completed` in one session on each tool, and the second recalled the first |
+
 ## Uncertainties
 
-- **Ending a tool and its children on Windows** needs a process group or job
-  object through the standard library. It must be settled to land E5.
+- **Ending a tool and its children.** Settled on Windows: each turn's
+  process is placed in a job that ends every member when it is closed, so a
+  time limit, a stop and an engine that dies all end the whole tree. On other
+  platforms the process leads its own process group, which the engine ends on
+  a time limit or a stop; a tool left by an engine that died is not ended
+  there, and none of this has run on those platforms.
 - **Whether managed policy on the target machine permits running all tools
   without confirmation** does not block this increment, which only passes the
   setting through. It is open decision 2 in the
@@ -129,9 +162,10 @@ answer, resume, fail, print nothing, hang or report a different model.
   no model, so the attestation rule can compare only the session for them.
   The turn's result records the model as unreported.
 - **Resumed Codex turns** document no working-directory or extra-directory
-  option on 0.180.0. The engine starts every tool in the agent's working
-  directory, which covers the first; how a resumed Codex turn is granted the
-  agent's directory must be settled before Codex runs under the engine.
+  option on 0.180.0. The engine starts every tool in the campaign's
+  workspace, which covers the first. Settled for the second by observation: a
+  resumed Codex turn read its brief from the agent's directory without a
+  grant.
 - **Standard input.** Codex waits on standard input unless it is closed, so
   the engine closes it for every tool.
 - **The hammer home location** is open decision 4 in the overview. The
