@@ -83,7 +83,7 @@ def _print_probe(result):
     elif result.problems:
         print("  headless turns: not established; the probe did not complete")
     elif launch.implemented(item.key):
-        print("  headless turns: ready")
+        print(f"  headless turns: ready{f' (unverified: {item.unverified})' if item.unverified else ''}")
     else:
         print("  headless turns: documented by the tool; hammer cannot launch this provider yet")
     absent = [name for name, present in result.capabilities.items() if not present and name not in item.required]
@@ -129,7 +129,8 @@ def _doctor():
     if not launchable:
         print("Not ready: no installed AI tool can run headless turns through hammer.")
         return 1
-    print(f"Ready to launch turns with: {', '.join(result.provider.name for result in launchable)}.")
+    names = [f"{result.provider.name}{' (unverified)' if result.provider.unverified else ''}" for result in launchable]
+    print(f"Ready to launch turns with: {', '.join(names)}.")
     return 0
 
 

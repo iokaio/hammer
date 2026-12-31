@@ -125,6 +125,15 @@ answer, resume, fail, print nothing, hang or report a different model.
   without confirmation** does not block this increment, which only passes the
   setting through. It is open decision 2 in the
   [overview](00-peer-runtime.md#open-operator-decisions).
+- **Tools that do not name their model.** Codex and Antigravity output names
+  no model, so the attestation rule can compare only the session for them.
+  The turn's result records the model as unreported.
+- **Resumed Codex turns** document no working-directory or extra-directory
+  option on 0.180.0. The engine starts every tool in the agent's working
+  directory, which covers the first; how a resumed Codex turn is granted the
+  agent's directory must be settled before Codex runs under the engine.
+- **Standard input.** Codex waits on standard input unless it is closed, so
+  the engine closes it for every tool.
 - **The hammer home location** is open decision 4 in the overview. The
   default above stands unless the operator chooses otherwise before landing.
 

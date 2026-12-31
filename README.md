@@ -11,7 +11,8 @@ which assigns planning pairs and implementation pairs and is replaced by a
 fresh successor before its context degrades. The
 [plan](docs/plans/001-peer-runtime/00-peer-runtime.md) describes that goal and
 the order of work; the [architecture](docs/architecture.rst) describes the
-design.
+design. [How hammer works](docs/how-it-works.md) explains what is built, with
+diagrams and the evidence behind each claim.
 
 ## What works today
 
@@ -19,14 +20,21 @@ This is the foundation, not yet the runtime. hammer can:
 
 - check a machine and say whether it can run agent turns (`hammer doctor`);
 - probe each installed AI tool for its version and the options it documents;
-- build and read a headless GitHub Copilot CLI turn, new or resumed, which is
-  verified against Copilot CLI 1.0.125 on Windows;
+- build the command for a headless turn, new or resumed, and read what the
+  turn printed, for GitHub Copilot CLI, Claude Code, Codex, Antigravity and
+  Grok;
 - install, verify and remove the skills it carries;
 - display a plan status file.
 
-It cannot yet start agents, exchange messages between them, coordinate pairs
-or replace an agent with a successor. [Compatibility](docs/compatibility.rst)
-lists what is verified on which versions.
+A new turn and a resumed turn have run on live Copilot CLI 1.0.125, Claude
+Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.7 on Windows. No successful
+Grok turn has been observed, and hammer says so wherever it lists Grok.
+[Compatibility](docs/compatibility.rst) lists what is verified on which
+versions.
+
+No `hammer` command runs a turn yet: the engine that starts agents, exchanges
+messages between them, coordinates pairs and replaces an agent with a
+successor is the next increment of the plan.
 
 ## Put it on a locked-down machine
 
@@ -44,7 +52,8 @@ python hammer.pyz skills install --provider copilot
 ```
 
 `doctor` ends with `Ready to launch turns with: ...` when Python is new enough
-and an installed AI tool documents what hammer needs. Copying the
+and an installed AI tool documents what hammer needs. `--provider` also takes
+`claude`, `codex`, `antigravity` and `grok`. Copying the
 `src/hammer` folder works as well; run it with `python -m hammer` from the
 folder that contains it. Where `pip` is allowed, `python -m pip install .`
 adds a `hammer` command.

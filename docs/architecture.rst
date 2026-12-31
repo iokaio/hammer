@@ -10,7 +10,8 @@ standard library.
 This page describes the parts that exist and the design of the parts still to
 be built. `The plan <plans/001-peer-runtime/00-peer-runtime.md>`_ owns the
 order of work and each increment's acceptance; `compatibility
-<compatibility.rst>`_ owns what has been verified on which versions.
+<compatibility.rst>`_ owns what has been verified on which versions; `how
+hammer works <how-it-works.md>`_ shows the built parts in diagrams.
 
 What exists
 -----------
@@ -25,8 +26,10 @@ What exists
 ``launch``
     Builds the command for one headless turn and reads what the turn printed.
     A request that needs something the installed tool does not document is
-    refused, never trimmed. GitHub Copilot CLI is implemented; other providers
-    are refused by name until their increment.
+    refused, never trimmed. It covers GitHub Copilot CLI, Claude Code, Codex,
+    Antigravity and Grok. It does not run the command: starting the process,
+    limiting its time and recording its output belong to the engine, which is
+    not built.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would

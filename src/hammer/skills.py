@@ -33,7 +33,7 @@ FRONTMATTER_KEYS = {"name", "description", "license", "metadata", "allowed-tools
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 # Where each provider loads personal and project skills from.
-_PROJECT = {"copilot": ".github/skills", "claude": ".claude/skills", "codex": ".agents/skills"}
+_PROJECT = {"copilot": ".github/skills", "claude": ".claude/skills", "codex": ".agents/skills", "grok": ".grok/skills"}
 
 
 class SkillError(ValueError):
@@ -169,6 +169,8 @@ def destination(provider_key, scope, project=None, environ=None, home=None):
         return (Path(environ["CLAUDE_CONFIG_DIR"]) if environ.get("CLAUDE_CONFIG_DIR") else home / ".claude") / "skills"
     if provider_key in ("codex", "antigravity"):
         return home / ".agents" / "skills"
+    if provider_key == "grok":
+        return home / ".grok" / "skills"
     raise SkillError(f"no personal skill directory is established for {provider_key}; pass --dest")
 
 

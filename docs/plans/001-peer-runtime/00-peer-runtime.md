@@ -125,8 +125,8 @@ facility and keeps the protocol.
 The sequence is provisional; split, combine or reorder as the work teaches.
 
 1. **[Foundations](01-foundations.md)** (In progress). Interpreter check,
-   provider probing, the Copilot turn command and reader, the skill bundle and
-   installer, the single-file build.
+   provider probing, the turn command and reader for each of the five AI
+   tools, the skill bundle and installer, the single-file build.
 2. **[Turn engine](02-turn-engine.md)** (Ready). Campaigns, profiles, and one
    or more agents run through successive turns with durable records and
    explicit failure states.
@@ -144,9 +144,11 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    original instructions, handoff, confirmation and retirement, generations on
    the board, a profile change at the next succession, and the adapted
    `successor` skill.
-6. **More AI tools** (Scoped). Turn adapters for Claude Code, Codex, Grok and
-   Antigravity, each verified on a named version and judged on older ones by
-   probing.
+6. **Other AI tools under the engine** (Scoped). The engine's live scenario
+   repeated on Claude Code, Codex and Antigravity; a successful Grok turn;
+   permission and extra-directory options exercised on each tool; models read
+   from the tools that list them. Increment 1 already builds and reads their
+   turns.
 
 ## Whole-plan acceptance outcomes
 
@@ -190,7 +192,12 @@ where noted.
 - Python 3.14.5 is not installed where hammer is developed.
 - Copilot turns are verified on 1.0.125 only. Whether its JSON output reports
   compactions in headless mode is not yet observed; Increment 5 depends on it.
-- Other AI tools are detected and probed, never launched.
+- No successful Grok turn has been observed: the account's usage balance
+  was exhausted. Its reader follows Grok's own guide and a recorded refusal.
+- No live turn on any tool has used the options that run tools without
+  confirmation or grant another directory.
+- Claude Code, Codex and Antigravity turns are verified on one version each;
+  [compatibility](../../compatibility.rst) names them.
 - Linux and macOS.
 
 ## Proposed commit subject

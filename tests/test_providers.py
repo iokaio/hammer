@@ -104,6 +104,19 @@ class ProbeTests(unittest.TestCase):
             providers.probe(providers.provider("copilot"), run=run)
         self.assertEqual(seen, [{"COPILOT_AUTO_UPDATE": "false"}] * 2)
 
+    def test_a_subcommands_options_are_read_from_its_own_help(self):
+        texts = {
+            ("--version",): "codex-cli 0.180.0",
+            ("exec", "--help"): "Commands:\n  resume  Resume a session\nOptions:\n      --json\n      --add-dir <DIR>\n  -m, --model <MODEL>\n",
+            ("exec", "resume", "--help"): "Options:\n      --json\n  -m, --model <MODEL>\n",
+        }
+        with patch("hammer.providers.shutil.which", return_value="/bin/codex"):
+            result = providers.probe(providers.provider("codex"), run=lambda argv, environment: (texts[tuple(argv[1:])], None))
+        self.assertTrue(result.ready)
+        self.assertTrue(result.capabilities["add-directory"])
+        self.assertFalse(result.capabilities["resume/add-directory"])
+        self.assertTrue(result.capabilities["resume/model"])
+
     def test_an_absent_provider_is_not_run(self):
         def run(argv, environment):
             raise AssertionError("an absent tool must not be run")
@@ -120,14 +133,14 @@ class ProbeTests(unittest.TestCase):
 
 
 class ProbeListingTests(unittest.TestCase):
-    def test_probe_listing_says_which_providers_hammer_can_launch(self):
+    def test_probe_listing_says_which_providers_can_run_turns(self):
         def fake(item):
             if item.key == "copilot":
                 capabilities = {name: True for name in item.capabilities}
                 return providers.Probe(item, "/bin/copilot", "GitHub Copilot CLI 1.0.125.", (1, 0, 125), capabilities)
             if item.key == "codex":
-                capabilities = {name: name != "sandbox" for name in item.capabilities}
-                return providers.Probe(item, "/bin/codex", "codex-cli 0.180.0", (0, 180, 0), capabilities)
+                capabilities = {name: name not in ("resume", "effort") for name in item.capabilities}
+                return providers.Probe(item, "/bin/codex", "codex-cli 0.90.0", (0, 90, 0), capabilities)
             return providers.Probe(item)
 
         output = io.StringIO()
@@ -135,7 +148,7 @@ class ProbeListingTests(unittest.TestCase):
             self.assertEqual(cli.main(["providers", "--probe"]), 0)
         text = output.getvalue()
         self.assertIn("Copilot: /bin/copilot\n  version: GitHub Copilot CLI 1.0.125. (at or above baseline 1.0.125)\n  headless turns: ready", text)
-        self.assertIn("  headless turns: documented by the tool; hammer cannot launch this provider yet\n  not documented: sandbox", text)
+        self.assertIn("  headless turns: not available; the help text does not document resume\n  not documented: effort", text)
         self.assertIn("Grok: not found", text)
 
 

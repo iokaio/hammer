@@ -73,9 +73,17 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("0 of 3 installed by hammer", output)
         self.assertTrue(output.rstrip().endswith("Ready to launch turns with: Copilot."))
 
+    def test_a_tool_never_seen_to_work_is_marked_unverified(self):
+        item = providers.provider("grok")
+        probe = providers.Probe(item, "/bin/grok", "grok 1.0.122", (1, 0, 122), {name: True for name in item.capabilities})
+        status, output = self.run_doctor({"grok": probe})
+        self.assertEqual(status, 0)
+        self.assertIn("headless turns: ready (unverified: no successful turn has been observed yet)", output)
+        self.assertTrue(output.rstrip().endswith("Ready to launch turns with: Grok (unverified)."))
+
     def test_a_machine_without_a_launchable_tool_is_not_ready(self):
         item = providers.provider("codex")
-        probe = providers.Probe(item, "/bin/codex", "codex-cli 0.180.0", (0, 180, 0), {name: True for name in item.capabilities})
+        probe = providers.Probe(item, "/bin/codex", "codex-cli 0.90.0", (0, 90, 0), {name: name != "resume" for name in item.capabilities})
         for results in ({}, {"codex": probe}):
             with self.subTest(results=sorted(results)):
                 status, output = self.run_doctor(results)

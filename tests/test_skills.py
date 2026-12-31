@@ -81,14 +81,15 @@ class DestinationTests(unittest.TestCase):
             ("codex", "user", {}, home / ".agents" / "skills"),
             ("codex", "project", {}, Path("/repo") / ".agents" / "skills"),
             ("antigravity", "user", {}, home / ".agents" / "skills"),
+            ("grok", "user", {}, home / ".grok" / "skills"),
+            ("grok", "project", {}, Path("/repo") / ".grok" / "skills"),
         ):
             with self.subTest(provider=provider, scope=scope, environ=environ):
                 self.assertEqual(skills.destination(provider, scope, "/repo", environ, home), expected)
 
     def test_a_directory_that_is_not_established_must_be_named(self):
-        for provider, scope in (("grok", "user"), ("grok", "project"), ("antigravity", "project")):
-            with self.subTest(provider=provider, scope=scope), self.assertRaisesRegex(skills.SkillError, "pass --dest"):
-                skills.destination(provider, scope, "/repo", {}, Path("/home/me"))
+        with self.assertRaisesRegex(skills.SkillError, "pass --dest"):
+            skills.destination("antigravity", "project", "/repo", {}, Path("/home/me"))
 
 
 class InstallationTests(unittest.TestCase):
@@ -244,7 +245,7 @@ class SkillCommandTests(unittest.TestCase):
         for arguments, expected in (
             (("install",), "--provider or --dest"),
             (("install", "nope", "--dest", str(self.directory)), "not in the bundle"),
-            (("install", "--provider", "grok"), "pass --dest"),
+            (("install", "--provider", "antigravity", "--scope", "project"), "pass --dest"),
         ):
             with self.subTest(arguments=arguments):
                 status, _, errors = self.run_cli(*arguments)

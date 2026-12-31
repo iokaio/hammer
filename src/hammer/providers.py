@@ -35,6 +35,9 @@ class Provider:
     name: str
     executables: tuple[str, ...]
     help_args: tuple[str, ...] = ("--help",)
+    # Further help texts by name, for a subcommand that documents its own
+    # options. A capability named "<name>/<capability>" is looked for there.
+    more_help: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Capability name -> pattern its help text must match.
     capabilities: dict[str, str] = field(default_factory=dict)
     # Capabilities a headless turn cannot do without.
@@ -44,6 +47,9 @@ class Provider:
     # Environment applied to every invocation, probes included, so that the
     # version probed is the version that later runs turns.
     environment: dict[str, str] = field(default_factory=dict)
+    # What has not been observed working for this provider, shown wherever
+    # hammer calls it ready.
+    unverified: str | None = None
 
     @property
     def executable(self):
@@ -56,15 +62,26 @@ PROVIDERS = (
         "Codex",
         ("codex",),
         help_args=("exec", "--help"),
+        # Resuming is a subcommand with a narrower option list of its own.
+        more_help={"resume": ("exec", "resume", "--help")},
         capabilities={
             "json-output": flag("--json"),
             "model": flag("--model"),
+            "effort": flag("--effort"),
             "working-directory": flag("--cd"),
-            "sandbox": flag("--sandbox"),
-            "final-message-file": flag("--output-last-message"),
+            "approve-all": flag("--dangerously-bypass-approvals-and-sandbox"),
+            "add-directory": flag("--add-dir"),
+            "skip-repository-check": flag("--skip-git-repo-check"),
             "resume": subcommand("resume"),
+            "resume/json-output": flag("--json"),
+            "resume/model": flag("--model"),
+            "resume/effort": flag("--effort"),
+            "resume/approve-all": flag("--dangerously-bypass-approvals-and-sandbox"),
+            "resume/add-directory": flag("--add-dir"),
+            "resume/skip-repository-check": flag("--skip-git-repo-check"),
         },
-        required=("json-output", "model", "resume"),
+        required=("json-output", "resume", "resume/json-output"),
+        baseline="0.180.0",
     ),
     Provider(
         "copilot",
@@ -95,6 +112,7 @@ PROVIDERS = (
         capabilities={
             "prompt": flag("--print"),
             "json-output": flag("--output-format"),
+            "verbose": flag("--verbose"),
             "model": flag("--model"),
             "effort": flag("--effort"),
             "session-id": flag("--session-id"),
@@ -102,7 +120,8 @@ PROVIDERS = (
             "permission-mode": flag("--permission-mode"),
             "add-directory": flag("--add-dir"),
         },
-        required=("prompt", "json-output", "resume"),
+        required=("prompt", "json-output", "verbose", "resume"),
+        baseline="2.1.358",
     ),
     Provider(
         "antigravity",
@@ -113,9 +132,12 @@ PROVIDERS = (
             "json-output": flag("--output-format"),
             "model": flag("--model"),
             "effort": flag("--effort"),
+            "resume": flag("--conversation"),
+            "approve-all": flag("--dangerously-skip-permissions"),
             "add-directory": flag("--add-dir"),
         },
-        required=("prompt", "json-output"),
+        required=("prompt", "json-output", "resume"),
+        baseline="1.6.5",
     ),
     Provider(
         "grok",
@@ -126,11 +148,14 @@ PROVIDERS = (
             "json-output": flag("--output-format"),
             "model": flag("--model"),
             "effort": flag("--reasoning-effort"),
+            "session-id": flag("--session-id"),
             "resume": flag("--resume"),
             "approve-all": flag("--always-approve"),
+            "add-directory": flag("--add-dir"),
             "working-directory": flag("--cwd"),
         },
         required=("prompt", "json-output", "resume"),
+        unverified="no successful turn has been observed yet",
     ),
 )
 
@@ -229,15 +254,20 @@ def probe(item, run=_run):
     version_output, problem = run([path, "--version"], item.environment)
     if problem:
         problems.append(problem)
-    help_output, problem = run([path, *item.help_args], item.environment)
-    if problem:
-        problems.append(problem)
+    helps = {}
+    for name, arguments in (("", item.help_args), *item.more_help.items()):
+        helps[name], problem = run([path, *arguments], item.environment)
+        if problem:
+            problems.append(problem)
     version_text = (version_output.strip().splitlines() or [None])[0]
     return Probe(
         item,
         path=path,
         version_text=version_text,
         version=parse_version(version_output),
-        capabilities={name: bool(re.search(pattern, help_output)) for name, pattern in item.capabilities.items()},
+        capabilities={
+            name: bool(re.search(pattern, helps.get(name.rpartition("/")[0], "")))
+            for name, pattern in item.capabilities.items()
+        },
         problems=tuple(problems),
     )

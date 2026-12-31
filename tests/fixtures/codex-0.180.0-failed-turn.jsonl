@@ -1,0 +1,5 @@
+{"thread_id": "01a2cd6a-579c-72c3-a08c-5a948a00046c", "type": "thread.started"}
+{"item": {"id": "item_0", "message": "Model metadata for `no-such-model-xyz` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.", "severity": "warning", "type": "error"}, "type": "item.completed"}
+{"type": "turn.started"}
+{"message": "The 'no-such-model-xyz' model is not supported when using Codex with a ChatGPT account.", "type": "error"}
+{"error": {"message": "The 'no-such-model-xyz' model is not supported when using Codex with a ChatGPT account."}, "type": "turn.failed"}
