@@ -1,0 +1,10 @@
+flowchart TD
+    a{{"Executable on PATH?"}}
+    a -- "no" --> nf["not found"]
+    a -- "yes" --> c{{"Help text documents every<br/>required capability?"}}
+    c -- "no" --> na["not available<br/>names each missing capability"]
+    c -- "yes" --> b{{"Every probe command<br/>exited with status 0?"}}
+    b -- "no" --> ne["not established<br/>the probe did not complete"]
+    b -- "yes" --> d{{"Has a successful turn been<br/>observed for this tool?"}}
+    d -- "yes" --> r["ready"]
+    d -- "no" --> ru["ready, marked unverified"]

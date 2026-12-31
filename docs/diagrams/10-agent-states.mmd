@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> idle
+    idle --> queued: input arrives
+    queued --> running: the engine starts a turn
+    running --> idle: completed
+    running --> queued: completed, and input arrived meanwhile
+    running --> blocked: failed, timed out, interrupted or refused
+    blocked --> queued: the operator retries
+    blocked --> [*]: the operator cancels

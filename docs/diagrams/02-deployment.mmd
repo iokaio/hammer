@@ -1,0 +1,15 @@
+flowchart TB
+    subgraph dev["Development machine"]
+        source["src/hammer<br/>program and bundled skills"]
+        build["python tools/build_pyz.py"]
+        pyz["dist/hammer.pyz<br/>one file"]
+        source --> build --> pyz
+    end
+    subgraph target["Locked-down machine: Python and an AI tool"]
+        copy["hammer.pyz"]
+        doctor["python hammer.pyz doctor"]
+        install["python hammer.pyz skills install --provider copilot"]
+        dir[("the tool's skill directory")]
+        copy --> doctor --> install --> dir
+    end
+    pyz -->|"copy the file"| copy

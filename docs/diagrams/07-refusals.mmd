@@ -1,0 +1,14 @@
+flowchart TD
+    req(["A turn request"]) --> i{{"Tool installed?"}}
+    i -- "no" --> x["Refused"]
+    i -- "yes" --> m{{"Documents every required capability?"}}
+    m -- "no" --> x
+    m -- "yes" --> s{{"Resuming without a session?"}}
+    s -- "yes" --> x
+    s -- "no" --> p{{"Prompt is one printable line of at most 2,000<br/>characters that does not start with a hyphen?"}}
+    p -- "no" --> x
+    p -- "yes" --> w{{"Executable is a .cmd or .bat shim and the prompt<br/>contains a character the shim would re-parse?"}}
+    w -- "yes" --> x
+    w -- "no" --> o{{"Tool documents every option the request needs:<br/>model, effort, permission, directories?"}}
+    o -- "no" --> x
+    o -- "yes" --> ok["The command"]

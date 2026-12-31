@@ -1,0 +1,30 @@
+flowchart TB
+    subgraph built["Built and tested"]
+        entry["entry and compat<br/>interpreter check"]
+        cli["cli<br/>doctor, providers, skills, status"]
+        providers["providers<br/>find and probe AI tools"]
+        launch["launch<br/>build a turn command, read its output"]
+        skills["skills<br/>validate, install, verify, remove"]
+        bundle[("bundle<br/>3 skills, provenance, license")]
+    end
+    subgraph planned["Designed, not built"]
+        engine["engine<br/>runs turns, keeps records, names failures"]
+        pairs["messages and pairs"]
+        console["coordinator and console"]
+        succession["succession"]
+    end
+    tools(["Installed AI tools<br/>Copilot, Claude Code, Codex, Antigravity, Grok"])
+    entry --> cli
+    cli --> providers
+    cli --> skills
+    cli --> launch
+    skills --> bundle
+    providers -->|"asks for version and help text"| tools
+    launch -->|"reads the probe"| providers
+    engine -. "will run what launch builds" .-> launch
+    engine -. "will start" .-> tools
+    pairs -.-> engine
+    console -.-> pairs
+    succession -.-> engine
+    classDef notbuilt stroke-dasharray: 6 4
+    class engine,pairs,console,succession notbuilt
