@@ -352,7 +352,13 @@ before the first real task:
   files or run every command. `hammer campaign new NAME --allow-all-tools`
   lets every turn of the campaign use every tool without confirmation. Use
   it only for a workspace you are willing to let an agent change. A
-  campaign started from the page never has it.
+  campaign started from the page never has it. A turn that calls a tool
+  its AI tool will not run without asking cannot ask anybody, so it ends as
+  failed and its reason quotes what the AI tool said, for example
+  `permission required: ... was not run, as a headless run cannot ask for
+  approval`. Allow that tool in the AI tool's own settings, where it has
+  such a setting, or use a campaign created with `--allow-all-tools`, then
+  retry the turn.
 - **Limits.** `--time-limit MINUTES` is the longest a turn may run (120 by
   default), and `--concurrency N` is how many turns may run at once (4 by
   default).

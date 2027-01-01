@@ -62,6 +62,11 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - Grok is no longer marked unverified. hammer passes Grok no other
   directory, because a headless Grok turn refuses one, reports no model for
   it, and joins what Grok says piece by piece into whole lines.
+- A Grok turn given up because a tool call needed approval is recorded as
+  failed. It was recorded as completed, with the opening sentence as its
+  reply, because Grok exits cleanly from such a turn. The reason of every
+  failed turn now quotes the end of the tool's error output, and a failed
+  tool call of Grok says why it failed.
 
 ### The browser view
 
@@ -78,6 +83,9 @@ stays `9000.42.N` for good: each release adds one to the last number.
   shows a turn with no result or an unreadable one as such and never as
   running, keeps the newest 3,000 lines of a turn's output, and says why an
   empty pane is empty.
+- A turn offers "Show this turn's output" only while another turn's output
+  is shown. The turn whose output is shown says so instead, where the
+  button used to do nothing visible.
 - New output is announced to a screen reader only when asked. The page has
   a "Larger text" button, stronger control borders, a visible mark on each
   turn that opens, and styles for a Windows contrast theme.

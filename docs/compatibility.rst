@@ -154,7 +154,16 @@ Notes on the other tools
   its working directory without it. Grok prints what it says a few
   characters to a record, which hammer joins into one line. ``grok models``
   lists models without a session, and hammer reads the names it offers from
-  it.
+  it. A fourth was learned from a turn on 1.0.122 in which Grok called a
+  tool of an MCP server that needed approval. Grok wrote "permission
+  required: ... was not run, as a headless run cannot ask for approval" to
+  standard error, marked the call failed, ended the turn with the stop
+  reason ``cancelled`` and exited with status 0. A turn that finishes ends
+  with the stop reason ``end_turn``. hammer therefore records an ``end``
+  with any other stop reason as a failed turn and quotes the end of
+  standard error in its reason. The recorded turn is a fixture of the
+  suite; the corrected reading was checked against that record and was not
+  repeated as a live turn through the engine.
 
 The engine
 ----------
@@ -465,6 +474,16 @@ without the token, asked the server for nothing but itself, ran no script,
 showed the version, each of its eight contents links reached its section,
 and nothing scrolled sideways at 1500 or at 375 pixels. Captures of it in
 the dark theme and with forced colors emulated were read by eye.
+
+A fifth script made 11 checks on which turn's output is shown, against a
+stand-in campaign of three turns whose last the tool gave up, and each
+passed. The turn whose output was shown said so and offered no button, and
+the other turns offered theirs. Pressing the button on the first turn
+showed that turn's output under the notice of an older turn, moved the
+keyboard to the output and exchanged the button and the sentence between
+the turns, which held across refreshes and was undone by returning to the
+newest turn. The strip at the top gave the blocked agent's reason with the
+sentence the tool had written to standard error.
 
 ``hammer`` with no command was also run from the single file: ``python
 hammer.pyz start --no-browser`` in a folder of its own, with Codex set as

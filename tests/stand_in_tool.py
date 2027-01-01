@@ -2,7 +2,8 @@
 
 It prints the same JSON lines as a headless Copilot turn or, when started with
 ``--format codex``, as a headless Codex turn. A line in the brief
-of the form ``stand-in: <directive>`` makes it fail, print nothing, hang,
+of the form ``stand-in: <directive>`` makes it fail, give the turn up while
+exiting cleanly, print nothing, hang,
 pause, wait until other turns have started, report compactions, report
 another model, report another session or report no session. A line of the
 form ``run: <command>`` makes it report a tool call with that command.
@@ -130,6 +131,11 @@ def main():
     if "fail" in directives:
         emit(*records["fail"](session, "the stand-in was told to fail"))
         return 1
+    if "give-up" in directives:
+        # As a tool does that cannot ask for an approval: the cause is on standard error and the exit is clean.
+        print("permission required: a tool was not run, as a headless run cannot ask for approval", file=sys.stderr)
+        emit(*records["fail"](session, "the stand-in gave the turn up"))
+        return 0
 
     reply = f"turn {turns}: {' | '.join(inputs)}"
     emit(*records["reply"](reply, directives.get("model") or args.model))

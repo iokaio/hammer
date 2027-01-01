@@ -353,6 +353,23 @@ def _read_antigravity(output):
     return TurnResult(session, reply, None, None, exit_code, tuple(errors))
 
 
+def grok_unfinished(record):
+    """Say why an ``end`` record of Grok does not stand for a finished turn, or return None.
+
+    A hook can stop a run, which still ends with "end" but carries the
+    reason. A turn Grok gives up, as when a tool call needs an approval that
+    a headless run cannot ask for, also ends with "end" and the process exits
+    with status 0: only the stop reason tells it from a finished turn, which
+    ends with "end_turn". Observed on 1.0.122.
+    """
+    if record.get("error"):
+        return str(record["error"])
+    reason = record.get("stopReason")
+    if reason is None or reason == "end_turn":
+        return None
+    return f"the tool ended the turn before it was finished, with the stop reason {reason}"
+
+
 def _read_grok(output):
     # Grok names no model that can be compared with the one asked for. Its
     # usage record names what the turn was billed under: on 1.0.122 a turn
@@ -366,10 +383,10 @@ def _read_grok(output):
             chunks.append(record["data"])
         elif kind == "end":
             session = record.get("sessionId") or session
-            # A hook can stop a run, which still ends with "end" but carries the reason.
-            exit_code = 1 if record.get("error") else 0
-            if record.get("error"):
-                errors.append(str(record["error"]))
+            unfinished = grok_unfinished(record)
+            exit_code = 1 if unfinished else 0
+            if unfinished:
+                errors.append(unfinished)
         elif kind == "error":
             exit_code = 1
             errors.append(str(record.get("message") or "the turn failed"))

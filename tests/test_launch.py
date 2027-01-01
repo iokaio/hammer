@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -343,6 +344,28 @@ class OtherProviderOutputTests(unittest.TestCase):
         # grok-4.7; the usage record names what it was billed under, which is not a name to compare with it.
         result = self.read("grok", "grok-1.0.122-new-turn.jsonl")
         self.assertEqual(result, launch.TurnResult("01a2ce51-0000-7000-8000-000000000001", "persimmon", None, None, 0, ()))
+
+    def test_a_grok_turn_given_up_for_want_of_an_approval_is_not_a_finished_turn(self):
+        # Recorded on 1.0.122, with paths, identifiers, signatures and the tool's name replaced. The process
+        # exited with status 0 and printed no error: only the stop reason says the turn was given up.
+        result = self.read("grok", "grok-1.0.122-cancelled-turn.jsonl")
+        self.assertEqual(
+            result,
+            launch.TurnResult(
+                "01a2ce51-0000-7000-8000-000000000002",
+                "I'll read the brief.",
+                None,
+                None,
+                1,
+                ("the tool ended the turn before it was finished, with the stop reason cancelled",),
+            ),
+        )
+        for reason in ("max_tokens", "refusal", ""):
+            with self.subTest(reason=reason):
+                ended = launch.read_turn("grok", json.dumps({"type": "end", "stopReason": reason, "sessionId": "abc123"}))
+                self.assertEqual((ended.exit_code, len(ended.errors)), (1, 1))
+        # An end that names no stop reason is read as before: only what was observed is judged.
+        self.assertEqual(launch.read_turn("grok", '{"type": "end", "sessionId": "abc123"}'), launch.TurnResult("abc123", None, None, None, 0, ()))
 
     def test_grok_output_as_its_headless_guide_documents_it(self):
         # These lines follow the streaming-json examples in Grok's own headless-mode guide.

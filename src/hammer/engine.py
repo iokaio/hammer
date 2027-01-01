@@ -501,8 +501,10 @@ class Engine:
         else:
             said = "printed no result" if turn.exit_code is None else f"reported status {turn.exit_code}"
             parts = [f"the tool exited with status {status} and {said}", *turn.errors]
-            excerpt = "" if turn.errors else _error_excerpt(directory / "stderr.txt")
-            if excerpt:
+            # What the tool printed to standard error can hold the cause that its
+            # records leave out, such as a tool call that needed an approval.
+            excerpt = _error_excerpt(directory / "stderr.txt")
+            if excerpt and not any(excerpt in error or error in excerpt for error in turn.errors):
                 parts.append(f"its error output, kept whole in {directory / 'stderr.txt'}, ends: {excerpt}")
             outcome, reason = "failed", "; ".join(parts)
 

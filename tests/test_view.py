@@ -581,6 +581,17 @@ class RecordTests(unittest.TestCase):
         )
         refused = records.read("grok", FIXTURES / "grok-1.0.122-refused-turn.jsonl")[0]
         self.assertTrue(any(event["kind"] in ("error", "failed") and "usage balance exhausted" in event["text"] for event in refused))
+        # A turn Grok gave up says which call failed, why, and that the turn did not finish.
+        given_up = records.read("grok", FIXTURES / "grok-1.0.122-cancelled-turn.jsonl")[0]
+        self.assertEqual(
+            [(event["kind"], event["text"]) for event in given_up if event["kind"] != "other"][-3:],
+            [
+                ("tool", 'use_tool {"tool_name": "notes__overview", "tool_input": {"brief": true}}'),
+                ("error", "the tool call failed: User cancelled the execution for tool `use_tool`"),
+                ("failed", "the tool ended the turn before it was finished, with the stop reason cancelled"),
+            ],
+        )
+        self.assertEqual(self.events("grok", '{"type": "tool_call_update", "status": "failed", "content": []}'), [("error", "the tool call failed")])
 
     def test_copilot_tool_calls_and_failures_are_shown_with_their_times(self):
         events = records.read

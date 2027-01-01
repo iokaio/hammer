@@ -263,6 +263,15 @@ class FailureTests(EngineCase):
         self.assertIn("to resume", reason)
         self.assertIn(str(store.turn_directory(campaign, "alpha", 2) / "stderr.txt"), reason)
 
+    def test_a_turn_the_tool_gave_up_fails_although_it_exits_cleanly_and_its_error_output_says_why(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.send_and_run(campaign, "stand-in: give-up\nsay: hi")
+
+        reason = self.blocked(campaign)["reason"]
+        self.assertIn("the tool exited with status 0 and reported status 1; the stand-in gave the turn up; its error output, kept whole in ", reason)
+        self.assertTrue(reason.endswith("ends: permission required: a tool was not run, as a headless run cannot ask for approval"), reason)
+
     def test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine(self):
         campaign = self.campaign()
         store.add_agent(campaign, "alpha", "main")

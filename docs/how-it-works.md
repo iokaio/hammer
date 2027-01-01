@@ -176,13 +176,21 @@ model from what the tool reported, never from what was requested.
 | Claude Code | `session_id` on its records | `result` text, else the last top-level assistant text | Named in the opening `system` record | `result` record's `is_error` |
 | Codex | `thread.started` | The last completed `agent_message` | Not reported | `turn.completed`, or `turn.failed` and `error` |
 | Antigravity | `init`, `result` | `result` record's `response` | Not reported | `result` record's `status` |
-| Grok | `end` | The `text` records joined | Not reported: the `end` record names what the turn was billed under, which is not the name `--model` accepts | `end` without an error, or `end` with one and `error` |
+| Grok | `end` | The `text` records joined | Not reported: the `end` record names what the turn was billed under, which is not the name `--model` accepts | `end` whose stop reason is `end_turn`, or `end` with an error or another stop reason, and `error` |
 
 The outcome hammer reports is 0 when the tool said the turn finished, nonzero
 when it said the turn failed, and absent when it said neither, which is what
 output cut short looks like. A result record whose status is missing or is
 not of the expected kind says neither. Lines that are not JSON objects are
 skipped.
+
+A tool can give a turn up and still exit cleanly. Grok does when a tool call
+needs an approval that a headless turn has nobody to give: the process exits
+with status 0 and prints no error, and only the stop reason `cancelled` on
+its `end` record says the turn did not finish. hammer records such a turn as
+failed. The reason of any failed turn quotes the end of what the tool
+printed to standard error, which for this turn names the tool that was not
+run.
 
 Two consequences matter for the engine. Codex and Antigravity do not say
 which model answered, so hammer cannot confirm the model on those tools. And
@@ -529,7 +537,8 @@ words the page uses, and what the page is. It ends with the version, as
 - **Tool output** follows the running turn line by line: what the agent said,
   which tool it called and what failed. "Show this turn's output" on an
   earlier turn shows that turn instead, under a notice that says which turn
-  it is, with a button that returns to the newest. With "Scroll to each new
+  it is, with a button that returns to the newest. The turn whose output is
+  shown says so in place of the button. With "Scroll to each new
   line" unticked the pane stays where you are reading and counts the lines
   that arrive below. "Show raw tool records too" adds the records hammer has no
   words for, each as one line naming its type, so nothing is hidden. An
@@ -967,7 +976,8 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 305 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 307 tests on Python 3.12.10 and on Python 3.13.12 |
+| A turn the tool gave up is recorded as failed, with the cause | `tests/fixtures/grok-1.0.122-cancelled-turn.jsonl`, recorded on Grok 1.0.122 from a turn whose tool call needed approval, read by `tests/test_launch.py` and `tests/test_view.py`; the engine's reason by `tests/test_engine.py` with the stand-in tool. Not repeated as a live turn through the engine |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |

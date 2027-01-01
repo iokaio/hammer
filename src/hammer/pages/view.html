@@ -1014,11 +1014,21 @@
     facts.push("records in " + turn.directory);
     body.append(make("p", "facts", facts.join(" · ")));
     if (turn.has_output) {
+      // A turn offers its output only while another turn's is shown: a button
+      // that brings up what is already there would seem to do nothing.
       const look = make("button", "", "Show this turn's output");
       look.addEventListener("click", () => { shown.pinned = turn.number !== newestTurn().number; showOutput(agent, turn.number); $("log").focus(); });
       const row = make("div", "row");
+      row.dataset.output = turn.number;
       row.append(look);
       body.append(row);
+      // A running turn already says where its output is.
+      if (turn.outcome !== "running") {
+        const there = make("p", "facts there", "This turn's output is the one shown under Tool output.");
+        there.dataset.output = turn.number;
+        body.append(there);
+      }
+      markShown(body);
     }
     details.append(summary, body);
     return details;
@@ -1132,7 +1142,16 @@
     drawOutputHead();
   }
 
+  // Each turn either offers its output or says that its output is the one shown.
+  function markShown(within) {
+    within.querySelectorAll("[data-output]").forEach((node) => {
+      const on = shown.agent === selected && String(shown.turn) === node.dataset.output;
+      node.hidden = node.classList.contains("there") ? !on : on;
+    });
+  }
+
   function drawOutputHead() {
+    markShown($("turns"));
     const newest = newestTurn();
     const old = shown.agent === selected && shown.turn !== null && !!newest && shown.turn !== newest.number;
     $("older").hidden = !old;

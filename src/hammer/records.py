@@ -15,6 +15,8 @@ import json
 import os
 from pathlib import Path
 
+from .launch import grok_unfinished
+
 # The kinds of event, in the words the operator sees.
 SAYS, TOOL, OK, ERROR, NOTE, DONE, FAILED, OTHER = "says", "tool", "ok", "error", "note", "done", "failed", "other"
 TEXT_LIMIT = 4000
@@ -176,9 +178,18 @@ def _grok(record):
     if kind == "tool_call_update":
         # One update names the files and carries no status; the next carries the outcome.
         status = record.get("status")
-        return [_event(OK if status == "completed" else ERROR, status)] if status in ("completed", "failed") else []
+        if status == "completed":
+            return [_event(OK, status)]
+        if status == "failed":
+            # A failed call says why in its content, as "User cancelled the execution" for one that needed approval.
+            blocks = record.get("content") if isinstance(record.get("content"), list) else []
+            said = [_part(block, "content").get("text") for block in blocks if isinstance(block, dict)]
+            why = next((text for text in said if isinstance(text, str) and text.strip()), None)
+            return [_event(ERROR, _one_line(f"the tool call failed: {why}") if why else "the tool call failed")]
+        return []
     if kind == "end":
-        return [_event(FAILED, _one_line(record["error"]))] if record.get("error") else [_event(DONE, "the tool reported that the turn finished")]
+        unfinished = grok_unfinished(record)
+        return [_event(FAILED, _one_line(unfinished))] if unfinished else [_event(DONE, "the tool reported that the turn finished")]
     if kind == "error":
         return [_event(ERROR, record.get("message") or "the turn failed")]
     return [_event(OTHER, kind or "a record with no type")]
