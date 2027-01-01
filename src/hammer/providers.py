@@ -101,6 +101,8 @@ PROVIDERS = (
             "effort": flag("--effort"),
             "working-directory": flag("--cd"),
             "approve-all": flag("--dangerously-bypass-approvals-and-sandbox"),
+            "mcp": flag("--config"),
+            "resume/mcp": flag("--config"),
             "add-directory": flag("--add-dir"),
             "skip-repository-check": flag("--skip-git-repo-check"),
             "resume": subcommand("resume"),
@@ -130,6 +132,8 @@ PROVIDERS = (
             "resume": flag("--resume"),
             "allow-all-tools": flag("--allow-all-tools"),
             "allow-tool": flag("--allow-tool"),
+            "mcp": flag("--additional-mcp-config"),
+            "mcp-allow": flag("--allow-tool"),
             "no-ask-user": flag("--no-ask-user"),
             "add-directory": flag("--add-dir"),
         },
@@ -178,6 +182,8 @@ PROVIDERS = (
             "session-id": flag("--session-id"),
             "resume": flag("--resume"),
             "permission-mode": flag("--permission-mode"),
+            "mcp": flag("--mcp-config"),
+            "mcp-allow": flag("--allowedTools"),
             "add-directory": flag("--add-dir"),
         },
         required=("prompt", "json-output", "verbose", "resume"),
@@ -199,6 +205,7 @@ PROVIDERS = (
             "model": flag("--model"),
             "effort": flag("--effort"),
             "resume": flag("--conversation"),
+            "mcp": flag("--settings"),
             "approve-all": flag("--dangerously-skip-permissions"),
             "add-directory": flag("--add-dir"),
         },
@@ -229,6 +236,8 @@ PROVIDERS = (
             "session-id": flag("--session-id"),
             "resume": flag("--resume"),
             "approve-all": flag("--always-approve"),
+            "mcp": flag("--agent"),
+            "mcp-allow": flag("--allow"),
             # No "add-directory": Grok's help documents --add-dir, but a
             # headless turn given it is refused before it starts. Observed on
             # 1.0.122: "additionalDirectories is not supported: a session

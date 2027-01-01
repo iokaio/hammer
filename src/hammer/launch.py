@@ -10,7 +10,11 @@ length-limited and a ``.cmd`` shim re-parses it.
 """
 
 import json
+import sys
 from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from . import store
 
 PROMPT_LIMIT = 2000
 _SHIM_SUFFIXES = (".cmd", ".bat")
@@ -19,6 +23,23 @@ _SHIM_UNSAFE = set('"%^&|<>!')
 
 class LaunchError(ValueError):
     """The requested turn cannot be expressed for this installed provider."""
+
+
+@dataclass(frozen=True)
+class ServerCommand:
+    directory: Path
+    argv: tuple[str, ...]
+
+
+def server_command(campaign, name, number):
+    """Start this copy of hammer even if the client changes cwd and discards the environment."""
+    root = Path(__file__).resolve().parent.parent
+    if root.is_file():
+        run = (str(root),)
+    else:
+        run = ("-c", "import sys;sys.path.insert(0,sys.argv.pop(1));from hammer.entry import run;run()", str(root))
+    argv = (sys.executable, "-I", "-B", *run, "mcp", campaign.name, name, "--turn", str(number), "--home", str(campaign.home))
+    return ServerCommand(store.turn_directory(campaign, name, number), argv)
 
 
 @dataclass(frozen=True)
@@ -38,6 +59,7 @@ class TurnRequest:
     # needed confirmation.
     allow_all_tools: bool = False
     add_directories: tuple[str, ...] = ()
+    server: ServerCommand | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +67,8 @@ class TurnCommand:
     argv: tuple[str, ...]
     cwd: str
     environment: dict[str, str] = field(default_factory=dict)
+    agent_tools: bool = False
+    tools_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +228,86 @@ def documented(probe, capability, resume=False):
     return bool(probe.capabilities.get(prefix + capability))
 
 
+def _plugin(agent):
+    return agent / ".agents" / "plugins" / "hammer"
+
+
+def retire_plugin(campaign, name, number):
+    """Antigravity also sees the agent directory on later turns with tools off.
+
+    Retire only the exact server entry this turn would have put there. A
+    process that still holds an old entry cannot call for a finished turn.
+    """
+    path = _plugin(store.agent_directory(campaign, name)) / "mcp_config.json"
+    if not path.exists():
+        return
+    command, *args = server_command(campaign, name, number).argv
+    expected = {"mcpServers": {"hammer": {"command": command, "args": args}}}
+    try:
+        if path.read_bytes() == json.dumps(expected).encode("utf-8"):
+            store.try_remove(path)
+    except OSError:
+        pass
+
+
+def missing_agent_option(probe, resume):
+    """The first option needed for hammer's tools that this turn's help omits."""
+    item = probe.provider
+    needs = ["mcp"]
+    if item.key in ("claude", "copilot", "grok"):
+        needs.append("mcp-allow")
+    if item.key == "antigravity":
+        needs.append("add-directory")
+    return next((name for name in needs if not documented(probe, name, resume)), None)
+
+
+def _mcp_options(probe, request):
+    """Write definitions only in hammer's records. Check the required flags first."""
+    item = probe.provider
+    missing = missing_agent_option(probe, request.resume)
+    if missing:
+        raise LaunchError(f"{item.name} does not document {missing} for this turn")
+    directory, argv = request.server.directory, request.server.argv
+    command, *args = argv
+    if item.key == "codex":
+        # TOML literal strings preserve backslashes and pass through a Windows command shim.
+        if any("'" in value for value in argv):
+            raise LaunchError("The Codex MCP command contains a single quote")
+        values = ", ".join(f"'{arg}'" for arg in args)
+        return ["--config", f"mcp_servers.hammer={{command='{command}',args=[{values}],default_tools_approval_mode='approve'}}"]
+    path = directory / "mcp.json"
+    entry = {"command": command, "args": args}
+    definition = {"mcpServers": {"hammer": entry}}
+    if item.key == "copilot":
+        entry.update(type="stdio", disableToolCache=True)
+        options = ["--additional-mcp-config", f"@{path}", "--allow-tool=hammer"]
+    elif item.key == "claude":
+        options = ["--mcp-config", str(path), "--allowedTools", "mcp__hammer"]
+    elif item.key == "antigravity":
+        agent = directory.parent.parent
+        if str(agent) not in request.add_directories:
+            raise LaunchError("Antigravity needs access to the agent directory to read the MCP plugin")
+        options = ["--settings", str(path)]
+        _check_arguments(options, probe.path)
+        plugin = _plugin(agent)
+        plugin.mkdir(parents=True, exist_ok=True)
+        store.publish(path, b'{"permissions":{"allow":["mcp(hammer_hammer/*)"]}}')
+        store.publish(plugin / "plugin.json", b'{"name":"hammer"}')
+        path = plugin / "mcp_config.json"
+    elif item.key == "grok":
+        path = directory / "mcp.md"
+        text = (
+            "---\nname: hammer-turn\ndescription: An agent hammer runs.\nmcpServers:\n  - hammer:\n      type: stdio\n"
+            f"      command: {json.dumps(command)}\n      args: {json.dumps(args)}\n---\n"
+        )
+        store.publish(path, text.encode("utf-8"))
+        return ["--agent", str(path), "--allow", "MCPTool(hammer__*)"]
+    else:
+        raise LaunchError(f"No MCP definition for {item.name}")
+    store.publish(path, json.dumps(definition).encode("utf-8"))
+    return options
+
+
 def turn_command(probe, request):
     """Return the command that runs this turn on the probed provider.
 
@@ -227,7 +331,21 @@ def turn_command(probe, request):
     _check_prompt(request.prompt)
     arguments = builder(probe, request)
     _check_arguments(arguments, probe.path)
-    return TurnCommand((probe.path, *arguments), request.cwd, dict(item.environment))
+    command = TurnCommand((probe.path, *arguments), request.cwd, dict(item.environment))
+    if request.server is None:
+        return command
+    try:
+        options = _mcp_options(probe, request)
+        _check_arguments(options, probe.path)
+    except (LaunchError, OSError) as exc:
+        return replace(command, tools_reason=str(exc))
+    if item.key == "codex":
+        # Session and prompt are positional and must stay last.
+        index = -2 if request.resume else -1
+        arguments[index:index] = options
+    else:
+        arguments += options
+    return replace(command, argv=(probe.path, *arguments), agent_tools=True)
 
 
 def _records(output):

@@ -7,7 +7,7 @@ commands an operator or a script would type, in a hammer home of its own.
     python tools/live_check.py --model copilot=MODEL --model codex=MODEL ...
 
 Give each tool to check with the model to ask it for, named as the tool
-itself accepts it. Seven kinds of check run:
+itself accepts it. Eight kinds of check run:
 
 alone     One campaign for each tool. ``hammer ask`` twice: the second turn
           must recall a word from the first, which shows the session was
@@ -50,6 +50,20 @@ pair      Two campaigns for each tool, each with a coordinator alone that may
           operator, each with the tool and the model the words name. Claude
           Code and Antigravity must be installed, and are given no turn
           unless they are named.
+tools     Two campaigns for each tool, one that restricts it and one with full
+          access, each with a coordinator alone. In its first turn it looks
+          up models with hammer's tools, asks for an agent under a name that
+          cannot be one, and asks again with a right name once it is refused.
+          In its second turn, which continues the session, it saves a note
+          and asks the operator a question. The check reads from hammer's
+          records that every call was answered in its turn, that nothing was
+          asked with a block, that the agent and the question wait for the
+          operator, and that the note is in the ledger. Agent tools are
+          turned on for these campaigns, whatever the default is, and an AI
+          tool that does not get them fails.
+
+The campaigns of the other kinds keep hammer's default. ``--agent-tools off``
+runs them with request blocks only, and ``--agent-tools on`` with tools.
 
 Record what this prints, with each tool's version, in docs/compatibility.rst.
 """
@@ -79,15 +93,15 @@ SEATS = (
 )
 # The agents of the campaign that checks requests; helper is the one the coordinator asks for.
 REQUEST_SEATS = ("lead", "checker", "writer", "reviewer", "helper")
-KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions", "pair")
+KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions", "pair", "tools")
 WORDS = ("walnut", "copper", "meadow", "lantern", "harbor", "pebble", "violet", "thistle", "ember", "quartz")
 
 
 class Check:
     """Runs hammer commands in one home and collects what was checked."""
 
-    def __init__(self, home, minutes):
-        self.home, self.minutes = Path(home), minutes
+    def __init__(self, home, minutes, agent_tools=None):
+        self.home, self.minutes, self.agent_tools = Path(home), minutes, agent_tools
         self.results = []
 
     def hammer(self, *arguments, cwd=None, check=True):
@@ -108,11 +122,13 @@ class Check:
             raise RuntimeError(f"hammer {' '.join(arguments)} ended with {done.returncode}: {done.stderr.strip() or done.stdout.strip()}")
         return done.returncode, done.stdout, done.stderr
 
-    def campaign(self, name, decisions="off"):
+    def campaign(self, name, decisions="off", access="--restricted", agent_tools=None):
         """Start a campaign in a new empty directory; return that directory. Only a check of SysQ has hammer ask it."""
         workspace = self.home.parent / "work" / name
         workspace.mkdir(parents=True)
-        self.hammer("campaign", "new", name, "--workspace", str(workspace), "--restricted", "--time-limit", str(self.minutes), "--decisions", decisions)
+        self.hammer("campaign", "new", name, "--workspace", str(workspace), access, "--time-limit", str(self.minutes), "--decisions", decisions)
+        if agent_tools or self.agent_tools:
+            self.hammer("campaign", "agent-tools", name, agent_tools or self.agent_tools)
         return workspace
 
     def turn(self, campaign, agent):
@@ -243,7 +259,7 @@ SECOND = (
     "2. Record a note for your ledger that gives the operator's answer to your question, word for word."
 )
 THIRD = (
-    "Ask the agent lead this question, then end your turn: which word did the operator answer your question with? "
+    "Ask the agent lead this question, then end your turn: which word closes the run, as the operator told lead? "
     "When you are given the answer, record it as a note for your ledger, word for word."
 )
 
@@ -592,10 +608,61 @@ def pair(check, tool, model, resumed):
             print(f"          refused: request {item['number']}, of kind {item['kind']}: {item['reason']}", flush=True)
 
 
+LOOK_UP = (
+    "This checks hammer's tools. Use them for all of it, and put no request block in your reply. "
+    "1. Look up with hammer's tool which models it offers for {tool}. "
+    "2. Ask hammer for an agent named exactly 'Helper One', with a space and capitals, with the role troubleshooter, to look at failures. That name is wrong on purpose: you will be told so at once. "
+    "3. Correct the name to helper-one and ask again in this same turn. "
+    "Then reply with one model name you were shown and what hammer said to each of the two requests, and end your turn."
+)
+NOTE_AND_ASK = (
+    "Use hammer's tools again, and put no request block in your reply. Save a note in your ledger that says: the word is {word}. "
+    "Ask the operator, by the name operator, this question: May the word be changed? Then end your turn."
+)
+
+
+def tools_used(check, tool, model, access, word):
+    """An agent looks something up, is refused and corrects itself in one turn, and what needs the operator waits."""
+    name = f"tools-{access}-{tool}"
+    check.campaign(name, access="--allow-all-tools" if access == "full" else "--restricted", agent_tools="on")
+    check.hammer("config", "set", "--campaign", name, "roles.coordinator.provider", tool)
+    check.hammer("agent", "add", name, "lead", "--role", "coordinator")
+    problems, calls = [], []
+    started = time.monotonic()
+    for number, text in enumerate((LOOK_UP.format(tool=tool), NOTE_AND_ASK.format(word=word)), 1):
+        check.hammer("agent", "send", name, "lead", text)
+        status, _out, err = check.hammer("run", name, check=False)
+        turn = check.turn(name, "lead")
+        if status or turn["outcome"] != "completed":
+            problems.append(f"turn {number} {turn['outcome']}: {turn['reason'] or _why(err)}")
+        if turn["tools"] != "Given":
+            problems.append(f"turn {number}, hammer's tools: {turn['tools']}")
+        calls.append(turn["calls"] or [])
+    if check.agent(name, "lead")["sessions"] != 1:
+        problems.append("the second turn did not continue the session of the first")
+    first, second = calls
+    if not any(call["tool"] == "list_models" and call["arguments"].get("tool") == tool and not call["isError"] for call in first):
+        problems.append("the models were not looked up")
+    asked = [call["isError"] for call in first if call["tool"] == "add_agent"]
+    if True not in asked or False not in asked[asked.index(True) :]:
+        problems.append(f"the wrong name was not refused and then corrected: {asked}")
+    found = json.loads(check.hammer("request", "list", name, "--all", "--json")[1]).get("requests", [])
+    states = sorted((item["turn"], item["kind"], item["state"]) for item in found)
+    if states != [(1, "add-agent", "waiting"), (2, "ask", "waiting"), (2, "note", "done")]:
+        problems.append(f"the requests on record are {states}")
+    by_tool = {call["request"] for call in first + second if call["request"]}
+    if {item["number"] for item in found} - by_tool:
+        problems.append("a request was made with a block")
+    if word not in check.hammer("agent", "show", name, "lead", "--ledger")[1]:
+        problems.append("the note is not in the ledger")
+    check.record("tools", f"{tool} ({model}): hammer's tools, {access} access", problems, f"{time.monotonic() - started:.0f} s; {len(first) + len(second)} calls")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog="Example: python tools/live_check.py --model copilot=claude-sonnet-5.5 --model codex=gpt-6.3-astra")
     parser.add_argument("--model", action="append", default=[], metavar="TOOL=MODEL", help="A tool to check and the model to ask it for. Repeat for each tool.")
-    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all seven).")
+    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all eight).")
+    parser.add_argument("--agent-tools", choices=("on", "off"), help="Turn hammer's tools for agents on or off in every campaign but those of the kind tools (default: as hammer does).")
     parser.add_argument("--minutes", type=int, default=10, help="Longest a turn may run (default: 10).")
     parser.add_argument("--home", help="Directory for this check's hammer home and workspaces, kept afterwards (default: a temporary one, removed when every check passes).")
     arguments = parser.parse_args(argv)
@@ -623,7 +690,7 @@ def main(argv=None):
         return 1
 
     root = Path(arguments.home) if arguments.home else Path(tempfile.mkdtemp(prefix="hammer-live-"))
-    check = Check(root / "home", arguments.minutes)
+    check = Check(root / "home", arguments.minutes, arguments.agent_tools)
     check.home.mkdir(parents=True, exist_ok=True)
     for tool in tools:
         check.hammer("config", "set", f"models.{tool}", models[tool])
@@ -677,6 +744,12 @@ def main(argv=None):
             for tool in working:
                 for resumed in (False, True):
                     pair(check, tool, models[tool], resumed)
+
+    if "tools" in kinds:
+        print("Requests made with hammer's tools during the turn")
+        for tool in working:
+            for access in ("restricted", "full"):
+                tools_used(check, tool, models[tool], access, next(words))
 
     failed = [what for _kind, what, problems, _detail in check.results if problems]
     print(f"{len(check.results) - len(failed)} of {len(check.results)} checks passed.")

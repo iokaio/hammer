@@ -40,7 +40,7 @@ DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on", "allow-tools")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on", "allow-tools", "agent-tools")
 # The actions that decide what agents asked for: each is the hammer request command of the same name.
 REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on")
 # Where a change to the configuration is written: the file for every campaign
@@ -90,6 +90,7 @@ def _when(seconds):
 
 def state(campaign):
     """Return the campaign as the page's first column and header show it."""
+    current = store.open_campaign(campaign.home, campaign.name)
     agents = []
     for agent in store.agents(campaign):
         name = agent["name"]
@@ -100,9 +101,15 @@ def state(campaign):
             tool, model, problem = None, None, str(exc)
         running = agent["running"] if isinstance(agent["running"], dict) else None
         last_output = None
+        calls_bytes = 0
         if running:
+            directory = store.turn_directory(campaign, name, running.get("turn") or 0)
             try:
-                last_output = _when((store.turn_directory(campaign, name, running.get("turn") or 0) / "output.jsonl").stat().st_mtime)
+                last_output = _when((directory / "output.jsonl").stat().st_mtime)
+            except OSError:
+                pass
+            try:
+                calls_bytes = (directory / "calls.json").stat().st_size
             except OSError:
                 pass
         ledger = store.ledger(campaign, name)
@@ -124,6 +131,7 @@ def state(campaign):
                 "running": running,
                 # When the running turn's tool last wrote anything: a long silence is the sign of a stall.
                 "last_output": last_output,
+                "calls_bytes": calls_bytes,
                 "has_session": bool(agent.get("session")),
                 "sessions": len(agent.get("sessions") or []),
                 "session_turns": agent.get("session_turns", 0),
@@ -147,7 +155,8 @@ def state(campaign):
         # What agents asked for that waits for the operator, the messages held at the limit, and the work they gave each other.
         "requests": requests.summary(campaign),
         # A command or another page may have changed access since this viewer opened.
-        "allow_all_tools": store.open_campaign(campaign.home, campaign.name).allow_all_tools,
+        "allow_all_tools": current.allow_all_tools,
+        "agent_tools": current.agent_tools,
         # What the page offers when an agent is added.
         "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.AGENT_ROLES],
         # hammer's own agent, which no other agent may be named after.
@@ -176,6 +185,7 @@ def projects(home, here=None):
                     "name": name,
                     "workspace": campaign.workspace,
                     "allow_all_tools": campaign.allow_all_tools,
+                    "agent_tools": campaign.agent_tools,
                     "agents": [agent["name"] for agent in store.agents(campaign)],
                     "engine": bool(holder and holder["running"]),
                     "here": store.place(campaign.workspace) == wanted,
@@ -289,7 +299,11 @@ def _sent(directory, command):
     # The brief may point to files hammer wrote beside the agent's turns: how to ask hammer for
     # something, and how an agent of its role works. hammer writes them again at each turn.
     files = []
-    for name, title in (("guide.md", "How to ask hammer for something"), ("method.md", "How an agent of its role works")):
+    for name, title in (
+        ("guide.md", "How to ask hammer for something"),
+        ("method.md", "How an agent of its role works"),
+        ("blocks.md", "Request blocks if hammer's tools do not answer"),
+    ):
         path = directory.parent.parent / name
         if text and str(path) in text:
             try:
@@ -305,6 +319,57 @@ def _sent(directory, command):
         "brief_file": str(brief),
         "files": files,
     }
+
+
+def _tools(command, result):
+    """Return in words whether the agent had hammer's tools in a turn, or None for a turn recorded before hammer had any."""
+    if "agent_tools" not in command:
+        return None
+    if not command["agent_tools"]:
+        return f"Not given: {command.get('tools_reason') or 'no reason was recorded'}"
+    if result and not result.get("mcp_started"):
+        return "Given, but the AI tool never started hammer's server, so the agent had request blocks only"
+    return "Given"
+
+
+def _plain(subject):
+    """Return a subject without what an agent changes to make a name acceptable."""
+    return "".join(character for character in str(subject or "").lower() if character.isalnum())
+
+
+def _correction(log, number, entry):
+    """Find the later successful call that corrects a refused one, or None.
+
+    It is for the same subject, whose spelling may be what was wrong, or it
+    changes one argument only. A repeat of an earlier success corrects nothing.
+    """
+    if not entry["isError"]:
+        return None
+    tool = entry["tool"]
+    key = {"add_agent": "name", "assign_task": "task", "report_task": "task", "answer_question": "question",
+           "ask_question": "text", "add_note": "text"}.get(tool)
+    asked = entry["arguments"]
+    subject = _plain(asked.get(key))
+    for index, later in enumerate(log[number:], number + 1):
+        if later["tool"] != tool or later["isError"] or later.get("repeat"):
+            continue
+        made = later["arguments"]
+        if not subject or _plain(made.get(key)) == subject or sum(asked.get(name) != made.get(name) for name in {*asked, *made}) == 1:
+            return index
+    return None
+
+
+def _calls(log, made):
+    """Return what the agent asked hammer's tools in a turn and what it was told, each with the request that came of it."""
+    shown = []
+    for position, entry in enumerate(log, 1):
+        first = log[entry["repeat"] - 1] if entry.get("repeat") else entry
+        index = first.get("index")
+        call = {key: entry.get(key) for key in ("tool", "arguments", "isError", "answer", "repeat")}
+        call["request"] = made[index] if index is not None and index < len(made) else None
+        call["corrected_by"] = _correction(log, position, entry)
+        shown.append(call)
+    return shown
 
 
 def _turn(campaign, record, number, whole):
@@ -328,11 +393,15 @@ def _turn(campaign, record, number, whole):
         made, cards = [], []
     if cards:
         # Each request block is shown as one line in the reply and as a card under it.
-        reply = requests.shown(reply, made)
+        reply = requests.shown(reply, requests.of_turn(campaign, name, number, blocks_only=True) or [])
     for card in cards:
         card["characters"] = len(card["text"] or "")
         if not whole:
             card["text"] = _excerpt(card["text"])
+    try:
+        called = requests.calls(directory)
+    except store.StoreError:
+        called = []
     return {
         "number": number,
         "outcome": outcome,
@@ -358,6 +427,10 @@ def _turn(campaign, record, number, whole):
         "input_characters": len(given),
         "reply_characters": len(reply),
         "requests": cards,
+        "tools": _tools(command, result),
+        # The list of turns shows how many calls were made; an opened turn shows each.
+        "call_count": len(called),
+        "calls": _calls(called, made) if whole else None,
         # What hammer gave the tool is read only when one turn is asked for in full.
         "sent": _sent(directory, command) if whole else None,
     }
@@ -728,19 +801,20 @@ class Viewer:
             self._thread = None
         self._server.server_close()
 
-    def choose(self, name, workspace=None, allow_all_tools=None):
+    def choose(self, name, workspace=None, allow_all_tools=None, agent_tools=None):
         """Bind this viewer to a campaign: an existing one, or a new one for ``workspace``. Done once."""
         with self._choice:
             if self.campaign is not None:
                 raise store.StoreError(f"this page already shows campaign {self.campaign.name}; run hammer again to open another")
             if workspace:
                 allowed = store.DEFAULT_ALLOW_ALL_TOOLS if allow_all_tools is None else allow_all_tools
-                campaign = store.create_campaign(self.home, name, whole_path(workspace), allow_all_tools=allowed)
+                campaign = store.create_campaign(self.home, name, whole_path(workspace), allow_all_tools=allowed, agent_tools=agent_tools or "on")
                 message = f"Created campaign {name}. Its agents work in {campaign.workspace}."
             else:
                 campaign = store.open_campaign(self.home, name)
-                if allow_all_tools is not None:
-                    campaign = store.change_campaign(campaign, allow_all_tools=allow_all_tools)
+                settings = {"allow_all_tools": allow_all_tools, "agent_tools": agent_tools}
+                if any(value is not None for value in settings.values()):
+                    campaign = store.change_campaign(campaign, **{key: value for key, value in settings.items() if value is not None})
                 message = f"Opened campaign {name}."
             self.campaign = campaign
             self.chosen.set()
@@ -902,10 +976,12 @@ class Viewer:
             raise Refused(400, "a change is a JSON object")
         if "allow_all_tools" in asked and type(asked["allow_all_tools"]) is not bool:
             raise Refused(400, "allow_all_tools must be true or false")
+        if "agent_tools" in asked and asked["agent_tools"] not in ("on", "off"):
+            raise Refused(400, "agent_tools must be on or off")
         if path == "/api/campaign":
             if not isinstance(asked.get("name"), str) or not isinstance(asked.get("workspace", ""), str):
                 raise Refused(400, "choosing a campaign names it, and a new one also names its directory")
-            message = self.choose(asked["name"], asked.get("workspace") or None, asked.get("allow_all_tools"))
+            message = self.choose(asked["name"], asked.get("workspace") or None, asked.get("allow_all_tools"), asked.get("agent_tools"))
             return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}
         if self.campaign is None:
             raise Refused(409, "no campaign is chosen yet; choose one on this page first")
@@ -928,6 +1004,11 @@ class Viewer:
                 store.change_campaign(self.campaign, allow_all_tools=allowed)
                 message = "Full access" if allowed else "Restricted access"
                 message += " from each agent's next turn."
+            elif action == "agent-tools":
+                if "agent_tools" not in asked:
+                    raise Refused(400, "choose on or off for agent tools")
+                store.change_campaign(self.campaign, agent_tools=asked["agent_tools"])
+                message = f"Agent tools {asked['agent_tools']} from each agent's next turn."
             elif action == "add":
                 message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""), asked.get("tool", ""), asked.get("model", ""))
             elif action == "withdraw":

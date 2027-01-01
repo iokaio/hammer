@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--session")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--model")
+    parser.add_argument("--mcp")
     parser.add_argument("--format", choices=sorted(FORMATS), default="copilot")
     parser.add_argument("prompt")
     args = parser.parse_args()
@@ -136,6 +137,22 @@ def main():
     record.write_text(json.dumps({"turns": turns}), encoding="utf-8")
 
     note(state, agent, session, "start")
+    if args.mcp and "use-tools" in directives:
+        server = json.loads(Path(args.mcp).read_text(encoding="utf-8"))["mcpServers"]["hammer"]
+        messages = [
+            ("initialize", {"protocolVersion": "2025-11-25"}),
+            ("tools/list", {}),
+            ("tools/call", {"name": "list_models", "arguments": {"tool": "copilot"}}),
+            ("tools/call", {"name": "add_agent", "arguments": {"name": "second"}}),
+            ("tools/call", {"name": "add_agent", "arguments": {"name": "second", "role": "peer-writer"}}),
+        ]
+        data = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n" for i, (method, params) in enumerate(messages))
+        env = {**os.environ, "PATH": str(Path(sys.executable).parent), "PYTHONPATH": ""}
+        child = subprocess.run([server["command"], *server["args"]], input=data, capture_output=True, timeout=30, encoding="utf-8", env=env)
+        if child.returncode:
+            print(child.stderr, file=sys.stderr)
+            return child.returncode
+        scripted = "\n".join(json.loads(line)["result"]["content"][0]["text"] for line in child.stdout.splitlines()[2:])
     if "other-session" in directives:
         session = "another-" + session
     if "await-starts" in directives:

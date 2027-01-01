@@ -101,8 +101,9 @@ the same, command by command:
   hammer agent show NAME AGENT --sent            also read everything hammer gave the tool for that turn
 
 when agents work together:
-  An agent cannot run hammer. It asks in its reply, in a block hammer reads when the turn ends: to add an
-  agent, to give another agent a task, to report on a task, to ask a question or to answer one.
+  With agent tools, an agent can look up models and correct a refused request during its turn.
+  If the tools are off or unavailable, it asks in its final reply. hammer acts after the turn completes.
+  hammer campaign agent-tools NAME on|off        offer hammer's tools or use request blocks from the next turn
   hammer request list NAME                       what waits for you: agents to add and questions to answer
   hammer request approve NAME N                  add the agent request N asks for; --tool and --model choose
   hammer request decline NAME N "why"            turn a request down; the agent is told why
@@ -135,7 +136,7 @@ the words used here:
   engine    the running "hammer run"; turns start only while one is running
   blocked   an agent whose last turn did not complete; it waits for you to retry or release it
   ledger    an agent's notes of decisions and reasons, given to each fresh session
-  request   what an agent asks hammer for in its reply; adding an agent and a question for you wait for you
+  request   what an agent asks hammer for through a tool or in its final reply
   task      work one agent gave another; it owes a report, and hammer says so when none comes
   pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
@@ -200,9 +201,9 @@ def _add_agent_argument(parser):
     _add_campaign_option(parser)
 
 
-def _add(group, name, text):
+def _add(group, name, text, aliases=()):
     """Add a command or action that says what it does in its own help as well as in the list above it."""
-    return group.add_parser(name, help=text, description=text)
+    return group.add_parser(name, help=text, description=text, aliases=aliases)
 
 
 def _parser():
@@ -233,7 +234,7 @@ def _parser():
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
     send.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
     _add_campaign_option(send)
-    show = _add(commands, "show", "Print one of an agent's turns: its input, how it ended and the reply. Short for agent show.")
+    show = _add(commands, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. Short for agent show.")
     _add_agent_argument(show)
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
     show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn.")
@@ -307,6 +308,7 @@ def _parser():
     new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
     new.add_argument("--message-limit", type=_count, default=store.DEFAULT_AGENT_MESSAGE_LIMIT, metavar="N", help=f"{MESSAGE_LIMIT_HELP} (default: {store.DEFAULT_AGENT_MESSAGE_LIMIT}).")
     new.add_argument("--decisions", choices=store.DECISIONS, default=store.DEFAULT_DECISIONS, help=f"{DECISIONS_HELP} (default: {store.DEFAULT_DECISIONS}).")
+    new.add_argument("--agent-tools", choices=("on", "off"), default="on", help="Give agents hammer's tools for requests during a turn, where their AI tool supports them (default: on).")
     _add(actions, "list", "List the campaigns in the hammer home.")
     limit = _add(actions, "limit", "Change how many messages agents may pass each other before hammer holds the next ones for you.")
     limit.add_argument("campaign", help="Campaign name.")
@@ -317,7 +319,10 @@ def _parser():
     allow = _add(actions, "allow-tools", ALLOW_TOOLS_HELP)
     allow.add_argument("campaign", help="Campaign name.")
     allow.add_argument("setting", choices=("on", "off"), help="on: tools act without asking. off: each tool keeps its own rules, and a tool that must ask cannot in a turn.")
-    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.")
+    tools = _add(actions, "agent-tools", "Choose how agents make requests from their next turn. This leaves agent access unchanged.")
+    tools.add_argument("campaign", help="Campaign name.")
+    tools.add_argument("setting", choices=("on", "off"), help="on gives agents hammer's tools where supported. off uses request blocks in replies.")
+    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.", aliases=("show",))
     shown.add_argument("campaign", help="Campaign name.")
     shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
@@ -341,7 +346,7 @@ def _parser():
     send.add_argument("name", help="Agent name.")
     send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
-    show = _add(actions, "show", "Print one of an agent's turns: its input, how it ended and the reply. The latest turn unless you name one.")
+    show = _add(actions, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. The latest turn unless you name one.")
     show.add_argument("campaign", help="Campaign name.")
     show.add_argument("name", help="Agent name.")
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
@@ -377,7 +382,7 @@ def _parser():
     request = parser.groups["request"] = _add(
         commands,
         "request",
-        f"See what agents asked hammer for in their replies, and decide what waits for you: approve or decline a new agent, answer a question, apply or keep a reading of {store.SYSQ}, or let the agents carry on.",
+        f"See requests from calls and replies. Approve or decline a new agent, answer a question, apply or keep a reading of {store.SYSQ}, or let the agents carry on.",
     )
     actions = request.add_subparsers(dest="action")
     listed = _add(actions, "list", "List the requests that wait for you, and how many messages between agents have passed and how many are held.")
@@ -417,6 +422,12 @@ def _parser():
     listed = _add(actions, "list", "List the campaign's tasks: who gave each, who has it, and its state.")
     listed.add_argument("campaign", help="Campaign name.")
     listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+
+    server = _add(commands, "mcp", "Serve hammer's tools for one agent turn over standard input and output. The AI tool starts this command.")
+    server.add_argument("campaign", help="Campaign name.")
+    server.add_argument("agent", help="Name of the agent making the calls.")
+    server.add_argument("--turn", type=_positive_count, metavar="N", required=True, help="Number of the running turn.")
+    server.add_argument("--home", type=Path, metavar="DIR", required=True, help="The hammer home that holds this campaign.")
 
     run = _add(commands, "run", "Run a campaign's agents through their turns.")
     run.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
@@ -470,6 +481,7 @@ def _print_probe(result):
     item = result.provider
     if not result.path:
         print(f"{item.name}: not found")
+        print("  agent tools: unavailable")
         return
     print(f"{item.name}: {result.path}")
     print(f"  version: {result.version_text or 'not reported'} ({result.standing})")
@@ -486,6 +498,11 @@ def _print_probe(result):
     absent = [name for name, present in result.capabilities.items() if not present and name not in item.required]
     if absent:
         print(f"  not documented: {', '.join(absent)}")
+    turns = []
+    if result.ready and launch.implemented(item.key):
+        turns = [label for resume, label in ((False, "new"), (True, "resumed")) if not launch.missing_agent_option(result, resume)]
+    offered = " and ".join(turns) + (" turns only" if len(turns) == 1 else " turns") if turns else "unavailable"
+    print(f"  agent tools: {offered}")
 
 
 def _doctor():
@@ -606,8 +623,10 @@ def _print_status(campaign):
         print(f"{reading} reading{'' if reading == 1 else 's'} of {store.SYSQ} wait{'s' if reading == 1 else ''} for you: hammer request list {campaign.name}")
     if found["deciding"]:
         print(f"{store.SYSQ} is asked how to read {len(found['deciding'])} request{'' if len(found['deciding']) == 1 else 's'}.")
-    allowed = store.open_campaign(campaign.home, campaign.name).allow_all_tools
+    current = store.open_campaign(campaign.home, campaign.name)
+    allowed = current.allow_all_tools
     print(f"Tools act without asking: {'yes' if allowed else 'no'}   (hammer campaign allow-tools {campaign.name} {'off' if allowed else 'on'})")
+    print(f"Agent tools: {current.agent_tools}   (hammer campaign agent-tools {campaign.name} on | off)")
     print(f"Requests hammer cannot read by its rules: {DECISIONS_SAID[found['decisions']]}   (hammer campaign decisions {campaign.name} {' | '.join(store.DECISIONS)})")
     if any(agent["turns"] for agent in agents):
         print(f"Read a turn and its reply: hammer agent show {campaign.name} AGENT")
@@ -699,11 +718,12 @@ def _campaign(args):
     home = store.home()
     if args.action == "new":
         campaign = store.create_campaign(
-            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions, args.message_limit, args.decisions
+            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions, args.message_limit, args.decisions, args.agent_tools
         )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
         print(f"Its agents work in {campaign.workspace}")
         print(_access(campaign))
+        print(f"Agent tools: {campaign.agent_tools}")
         try:
             store.settle_role(store.configuration_files(home, campaign), store.ROLES[0])
         except store.StoreError as exc:
@@ -734,6 +754,10 @@ def _campaign(args):
                 print(f"{store.SYSQ} runs on {_chosen(store.settle_role(store.configuration_files(home, campaign), store.SYS))}. Change it: hammer config set roles.{store.SYS}.model MODEL")
             except store.StoreError as exc:
                 print(f"{store.SYSQ} cannot be asked yet: {exc}")
+        return 0
+    if args.action == "agent-tools":
+        store.change_campaign(campaign, agent_tools=args.setting)
+        print(f"Campaign {campaign.name}: agent tools {args.setting} from each agent's next turn.")
         return 0
     if args.action == "allow-tools":
         allowed = args.setting == "on"
@@ -924,6 +948,22 @@ def _show(campaign, args):
     print(f"{args.name}, turn {number} of {numbers[-1]}: {turn['outcome']}{f' ({asked})' if asked else ''}")
     if turn["reason"]:
         print(f"Reason: {turn['reason']}")
+    if turn["tools"]:
+        print(f"Agent tools: {turn['tools']}")
+    if turn["calls"]:
+        print("\n--- calls to hammer ---")
+        for index, call in enumerate(turn["calls"], 1):
+            outcome = ""
+            if call["isError"]:
+                correction = f"corrected by call {call['corrected_by']}" if call["corrected_by"] else "not corrected"
+                outcome = f", refused, {correction}"
+            if call["repeat"]:
+                outcome += f", repeat of call {call['repeat']}"
+            if call["request"]:
+                outcome += f", request {call['request']}"
+            print(f"Call {index}, {call['tool']}{outcome}")
+            print(json.dumps(call["arguments"], ensure_ascii=False))
+            print(call["answer"])
     print("\n--- input ---")
     print(turn["input"] or "(none on record)")
     if args.sent:
@@ -974,7 +1014,7 @@ def _show(campaign, args):
     else:
         print("(no reply on record)")
     if turn["requests"]:
-        print("\n--- what this reply asked hammer for ---")
+        print("\n--- what this turn asked hammer for ---" if turn["calls"] else "\n--- what this reply asked hammer for ---")
         for request in turn["requests"]:
             print(f"request {request['number']}, {request['title']}: {request['line']}")
             print(f"  {_became(campaign, request)}")
@@ -1488,6 +1528,11 @@ def main(argv=None):
         return _providers(args)
     if args.command == "models":
         return _models(args)
+    if args.command == "mcp":
+        from .mcp import Server
+
+        Server(args.home, args.campaign, args.agent, args.turn).serve(sys.stdin.buffer, sys.stdout.buffer)
+        return 0
     if args.command == "skills":
         try:
             return _skills(args)

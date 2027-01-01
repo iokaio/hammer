@@ -30,6 +30,7 @@
   header h1 { font-size: 1.15rem; margin: 0; font-weight: 600; }
   header .meta { color: #c7cedb; font-size: .9rem; overflow-wrap: anywhere; }
   header .engine { margin-left: auto; font-size: .9rem; }
+  #agent-tools { max-width: 100%; padding: .25rem; font: inherit; font-size: .9rem; }
   a { color: var(--accent); }
   header a { color: var(--bar-ink); font-weight: 600; font-size: .9rem; }
   header .engine.on { color: #9fe6ab; } header .engine.off { color: #ffd27a; }
@@ -230,6 +231,7 @@
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
   <button id="tools" aria-haspopup="dialog" hidden></button>
+  <label id="agent-tools-label" hidden>Agent tools <select id="agent-tools" title="Change how agents make requests from their next turn"></select></label>
   <span class="meta" id="decisions"></span>
   <span class="engine" id="engine" role="status"></span>
   <span class="meta" id="updated"></span>
@@ -270,6 +272,10 @@
       <label class="field short"><span>Agent access</span><select id="place-access" aria-describedby="access-meaning">
         <option value="full" selected>Full access</option>
         <option value="restricted">Restricted</option>
+      </select></label>
+      <label class="field"><span>Agent tools</span><select id="place-agent-tools">
+        <option value="on" selected>On · use hammer's tools where supported</option>
+        <option value="off">Off · use request blocks only</option>
       </select></label>
     </div>
     <p class="row"><button class="primary" id="place-create">Start a campaign in this directory</button></p>
@@ -404,9 +410,10 @@
       <p>A turn can fail, run out of time, be refused or be stopped, by you or with its engine. Its agent is then blocked: it takes no new turn until you decide. A strip at the top of the page names the agent and the reason.</p>
       <p><strong>Retry</strong> gives the agent the same input again in a new turn. <strong>Retry in a fresh session</strong> does that in a new session built from the agent's records. <strong>Release</strong> drops that input, so the agent goes on to what is queued next. <strong>Stop</strong> ends a running turn. Whatever you choose, the turn that ended stays on record.</p>
       <h3>When agents work together</h3>
-      <p>An agent cannot run hammer. It asks in its reply, in a block that hammer reads when the turn ends: to add an agent, to give another agent a task, to report on a task, to ask a question or to answer one. Each request is shown under the reply it came in, with what became of it. <code data-command="request list NAME"></code> lists them in a terminal.</p>
-      <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer carries out every other request itself, by queueing input for the agent it names, and refuses one that is malformed or not that agent's to make. The agent is told what was refused, declined and decided in a later turn.</p>
-      <p>A request that does not fit hammer's rules need not be lost. hammer has an agent of its own, <strong>SysQ</strong>, and asks it what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
+      <p>With <strong>Agent tools</strong>, an agent can look up models and tasks and correct a refused request during its turn. Open a turn to see each call and answer. hammer acts only after the turn completes. The cards under the reply show what became of each request. <code data-command="request list NAME"></code> lists what waits for you.</p>
+      <p>Set <strong>Agent tools</strong> to <strong>Off</strong> at the top of the page or run <code data-command="campaign agent-tools NAME off"></code> to use request blocks in final replies. Agents also use blocks if the tools are unavailable. Choose <strong>On</strong> or run <code data-command="campaign agent-tools NAME on"></code> to offer the tools again. Changes apply from the next turn and leave agent access unchanged.</p>
+      <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer delivers work and answers to the agents named and saves notes in the sender's ledger. It explains a refused call at once and tells the agent about a refused block or your decision in a later turn.</p>
+      <p>An unclear request block or a report in plain words need not be lost. hammer has an agent of its own, <strong>SysQ</strong>, and asks it what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. An agent that ends a turn without one is reminded once; after that the task is marked silent and whoever gave it is told. <strong>Work</strong>, under Agents, lists the tasks. So that agents never spend turns on each other without end, hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
       <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
       <h3>The words used here</h3>
@@ -422,7 +429,7 @@
         <dt>Compaction</dt><dd>What a tool does when a session grows long: it shortens what it remembers, and detail can be lost.</dd>
         <dt>Fresh session</dt><dd>A new session that hammer starts from the agent's records and ledger: after a set number of turns or compactions, when the role's tool changes, or when you ask. Nothing on record is lost.</dd>
         <dt>Ledger</dt><dd>An agent's notes of decisions and their reasons. Every fresh session is given them, so save here what must not be forgotten.</dd>
-        <dt>Request</dt><dd>What an agent asks hammer for in its reply. Adding an agent and a question for you wait for you; hammer does the rest.</dd>
+        <dt>Request</dt><dd>What an agent asks hammer for through a tool or in a final reply. A new agent and a question for you wait for your decision.</dd>
         <dt>Task</dt><dd>Work one agent gave another. It owes a report, and hammer says so when none comes.</dd>
         <dt>Pair</dt><dd>A peer writer and a peer reviewer in one pair set. Given a task, the reviewer is sent what the writer reports, and the writer what the reviewer wants changed, for up to three rounds.</dd>
       </dl>
@@ -470,6 +477,7 @@
   // Before a campaign is chosen: the campaigns there are, and a directory to start a new one in.
   const chooser = { path: null, named: false, busy: false, drawn: "", asked: 0, pending: null };
   const accessChoices = new Map();
+  const toolChoices = new Map();
   const chooseSaid = (text, bad) => { $("choose-said").className = bad ? "bad" : ""; $("choose-said").textContent = text || ""; };
   // Only the answer to the newest request is shown: an older one that arrives late is dropped,
   // and a directory that is already being asked for is not asked for twice.
@@ -565,15 +573,29 @@
           remember();
           access.addEventListener("change", remember);
           label.append(access);
+          const toolsLabel = make("label", "field", "Agent tools");
+          const tools = $("place-agent-tools").cloneNode(true);
+          tools.removeAttribute("id");
+          tools.setAttribute("aria-label", "Agent tools for " + project.name);
+          tools.dataset.name = project.name + ":tools";
+          const savedTools = project.agent_tools;
+          tools.value = toolChoices.get(project.name) || savedTools;
+          if (tools.value === savedTools) toolChoices.delete(project.name);
+          tools.addEventListener("change", () => {
+            if (tools.value === savedTools) toolChoices.delete(project.name);
+            else toolChoices.set(project.name, tools.value);
+          });
+          toolsLabel.append(tools);
           const open = make("button", project.here ? "primary" : "", "Open " + project.name);
           open.dataset.name = project.name;
           open.addEventListener("click", () => {
             const change = { name: project.name };
             const full = access.value === "full";
             if (full !== project.allow_all_tools) change.allow_all_tools = full;
+            if (tools.value !== savedTools) change.agent_tools = tools.value;
             chooseCampaign(change, open);
           });
-          item.append(label, open);
+          item.append(label, toolsLabel, open);
         }
         $("projects").append(item);
       });
@@ -593,7 +615,8 @@
     if (typed !== chooser.path && !(await browse(typed))) return;
     const name = $("place-name").value.trim();
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) { chooseSaid("A campaign's name is lower-case words joined by single hyphens, for example " + ($("place-name").placeholder || "orders-service") + ".", true); $("place-name").focus(); return; }
-    chooseCampaign({ name: name, workspace: chooser.path, allow_all_tools: $("place-access").value === "full" }, $("place-create"));
+    chooseCampaign({ name: name, workspace: chooser.path, allow_all_tools: $("place-access").value === "full",
+                     agent_tools: $("place-agent-tools").value }, $("place-create"));
   });
 
   let campaign = null;       // the latest /api/state
@@ -686,6 +709,18 @@
   });
   $("access-cancel").addEventListener("click", () => $("access").close());
 
+  const agentTools = $("agent-tools");
+  agentTools.append(...Array.from($("place-agent-tools").options, (option) => option.cloneNode(true)));
+  agentTools.addEventListener("change", async () => {
+    agentTools.disabled = true;
+    try {
+      const result = await ask("/api/action", { action: "agent-tools", agent_tools: agentTools.value });
+      say(result.message);
+      await refresh();
+    } catch (error) { say(error.message, true); }
+    finally { agentTools.disabled = false; drawHeader(); }
+  });
+
   function drawHeader() {
     document.title = "hammer · " + campaign.campaign;
     setText($("title"), "hammer · " + campaign.campaign);
@@ -701,6 +736,8 @@
     $("updated").textContent = "updated " + clock(campaign.time);
     $("tools").hidden = false;
     setText($("tools"), campaign.allow_all_tools ? "Full access · Change" : "Restricted · Change");
+    $("agent-tools-label").hidden = false;
+    if (!agentTools.disabled) agentTools.value = campaign.agent_tools;
     setText($("decisions"), DECISIONS[requestsNow().decisions] || "");
     setText($("version"), campaign.version);
     setText($("help-version"), campaign.version);
@@ -1452,6 +1489,7 @@
       : request.kind === "ask" ? "a question for " + (fields.to === "operator" ? "you" : fields.to)
       : request.kind === "answer" ? "an answer to request " + fields.question : request.title;
     head.append(make("strong", "", "Request " + number), make("span", "", what), make("span", "pill " + request.state, BECAME[request.state] || request.state));
+    if (request.tool) head.append(make("span", "soft", "from tool " + request.tool));
     box.append(head);
     if (request.text) {
       foldText(box, key + "/request/" + number, "What it says", request.text, "", request.characters > request.text.length && {
@@ -1558,6 +1596,37 @@
     return box;
   }
 
+  function showCalls(details, body, turn, whole) {
+    if (turn.tools) body.append(make("p", "facts", "Agent tools · " + turn.tools));
+    if (!turn.call_count) return;
+    const calls = make("div");
+    body.append(calls);
+    let loaded = false;
+    const read = async () => {
+      if (loaded || !details.open) return;
+      loaded = true;
+      try {
+        const all = await whole();
+        calls.replaceChildren(make("p", "label", "Calls to hammer"));
+        all.calls.forEach((call, index) => {
+          const box = make("div", "sent");
+          const heading = make("p", "label", "Call " + (index + 1) + " · " + call.tool);
+          if (call.isError) heading.append(make("span", "bad", call.corrected_by
+            ? " · refused, corrected by call " + call.corrected_by : " · refused, not corrected"));
+          if (call.repeat) heading.append(" · repeat of call " + call.repeat);
+          if (call.request) heading.append(" · request " + call.request);
+          box.append(heading, make("pre", "", JSON.stringify(call.arguments, null, 2)), make("p", "text", call.answer));
+          calls.append(box);
+        });
+      } catch (error) {
+        loaded = false;
+        setText(calls, error.message + " Close and reopen this turn to try again.");
+      }
+    };
+    details.addEventListener("toggle", read);
+    read();
+  }
+
   function turnNode(turn) {
     const agent = selected;
     const key = agent + "/" + turn.number;
@@ -1568,6 +1637,7 @@
     const summary = make("summary");
     const when = turn.outcome === "running" ? "started " + clock(turn.started) : [clock(turn.started), turn.finished && turn.started ? span(turn.started, turn.finished) : ""].filter(Boolean).join(" · ");
     summary.append(make("span", "", "Turn " + turn.number), make("span", "pill " + turn.outcome, turn.outcome), make("span", "when", when));
+    if (turn.call_count) summary.append(make("span", "when", plural(turn.call_count, "call")));
     const body = make("div", "body");
     const whole = () => ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number);
     // The input's button is always there: however short the input, hammer gave the tool more than it.
@@ -1577,6 +1647,7 @@
       whole: async () => { const all = await whole(); return { text: all.input, sent: all.sent, outcome: all.outcome, long: turn.input_truncated || ((all.sent || {}).brief || "").length > LONG_CHARACTERS || ((all.sent || {}).files || []).length > 0 }; },
       extra: sentNodes,
     });
+    showCalls(details, body, turn, whole);
     if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running."));
     else foldText(body, key + "/reply", "Reply", turn.reply, "reply", turn.reply_truncated && {
       more: "All of it · " + characters(turn.reply_characters),
@@ -1584,7 +1655,7 @@
       whole: async () => ({ text: (await whole()).reply, long: true }),
     });
     if ((turn.requests || []).length) {
-      body.append(make("p", "label", "What this reply asked hammer for"));
+      body.append(make("p", "label", "What this turn asked hammer for"));
       turn.requests.forEach((request) => body.append(requestNode(request, key, whole)));
     }
     if (turn.reason) {
@@ -1671,7 +1742,7 @@
       return;
     }
     const on = !!(campaign.engine && campaign.engine.running);
-    const wanted = [agent.name, agent.turns, agent.status, (agent.inbox || []).join(","), agent.blocked && agent.blocked.turn, agent.running && agent.running.turn, agent.ledger_bytes, on, requestsNow().stamp, campaign.allow_all_tools].join("|");
+    const wanted = [agent.name, agent.turns, agent.status, (agent.inbox || []).join(","), agent.blocked && agent.blocked.turn, agent.running && agent.running.turn, agent.calls_bytes, agent.ledger_bytes, on, requestsNow().stamp, campaign.allow_all_tools].join("|");
     if (wanted === listed) return;
     let view;
     try { view = await ask("/api/agent?name=" + encodeURIComponent(agent.name)); problem("turns", null); }

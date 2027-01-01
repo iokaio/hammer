@@ -369,6 +369,23 @@ class ReadingTests(CommandCase):
         self.made = self.campaign()
         store.add_agent(self.made, "lead", role="coordinator")
 
+    def test_both_show_commands_list_agent_calls_and_the_request_they_made(self):
+        store.queue(self.made, "lead", "stand-in: use-tools")
+        runner = stand_in.make_engine(self.made, self.state)
+        runner._command = stand_in.command(self.state, mcp=True)
+        self.assertEqual(runner.run(), [])
+        turn = view.turn(self.made, "lead", 1)
+        for command in (("agent", "show", "orders", "lead"), ("show", "lead")):
+            status, said, errors = self.run_cli(*command)
+            self.assertEqual(status, 0, errors)
+            for words in ("Agent tools: Given", "add_agent", '"name": "second"', "refused, corrected by call 3", "request 1"):
+                self.assertIn(words, said)
+            for call in turn["calls"]:
+                self.assertIn(call["answer"], said)
+        for text in ("turn.call_count", "call.answer", "call.arguments", "call.corrected_by", "call.request", "request.tool"):
+            self.assertTrue(text in view.page(), text)
+        self.assertFalse("innerHTML" in view.page())
+
     def test_show_prints_everything_hammer_gave_the_tool_when_asked(self):
         self.run_cli("ask", "say: one")
         directory = store.turn_directory(self.made, "lead", 1)
@@ -486,7 +503,7 @@ class ReadingTests(CommandCase):
         request_actions = set(parser.groups["request"]._subparsers._group_actions[0].choices)
         for action in view.ACTIONS:
             with self.subTest(action=action):
-                if action == "allow-tools":
+                if action in ("allow-tools", "agent-tools"):
                     self.assertIn(action, parser.groups["campaign"]._subparsers._group_actions[0].choices)
                     continue
                 # Retrying in a fresh session is the retry command with --new-session.
@@ -628,6 +645,36 @@ class RequestCommandTests(CommandCase):
 
         self.assertEqual(store.open_campaign(self.home, "orders").agent_message_limit, 0)
 
+    def test_probe_reports_agent_tools_for_new_and_resumed_turns(self):
+        missing = {"codex": ("resume/mcp",), "claude": ("mcp-allow",), "antigravity": ("add-directory",)}
+        with mock.patch.object(cli.providers, "probe", lambda item: stand_in.probe(item.key, missing.get(item.key, ()))):
+            status, said, errors = self.run_cli("providers", "--probe")
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(said.count("agent tools: "), 5)
+        self.assertIn("agent tools: new turns only", said)
+        self.assertIn("agent tools: new and resumed turns", said)
+        self.assertIn("agent tools: unavailable", said)
+
+    def test_agent_tools_are_on_unless_the_operator_turns_them_off(self):
+        self.run_cli("campaign", "new", "orders", "--restricted")
+        self.assertEqual(json.loads(self.run_cli("campaign", "show", "orders", "--json")[1])["agent_tools"], "on")
+        self.assertIn("Agent tools: on ", self.run_cli("campaign", "show", "orders")[1])
+        # A campaign made before hammer had agent tools has no setting for them.
+        path = store.open_campaign(self.home, "orders").directory / "campaign.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        del record["settings"]["agent_tools"]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(store.open_campaign(self.home, "orders").agent_tools, "on")
+        for setting in ("off", "on"):
+            self.assertEqual(self.run_cli("campaign", "new", setting, "--agent-tools", setting)[0], 0)
+            self.assertEqual(store.open_campaign(self.home, setting).agent_tools, setting)
+            status, said, errors = self.run_cli("campaign", "agent-tools", "orders", setting)
+            self.assertEqual(status, 0, errors)
+            self.assertIn("next turn", said)
+            self.assertIn("Agent tools: " + setting, self.run_cli("campaign", "show", "orders")[1])
+            data = json.loads(self.run_cli("status", "orders", "--json")[1])
+            self.assertEqual((data["agent_tools"], data["allow_all_tools"]), (setting, False))
+
     def test_campaign_new_defaults_to_full_access_and_accepts_both_explicit_choices(self):
         for name, flags, allowed in (("orders", [], True), ("old-script", ["--allow-all-tools"], True), ("limited", ["--restricted"], False)):
             with self.subTest(name=name):
@@ -742,7 +789,7 @@ class StartTests(CommandCase):
         self.assertEqual(view.state(store.open_campaign(self.home, "billing"))["version"], state["version"])
         self.assertEqual(
             state["projects"],
-            [{"name": "billing", "workspace": str(self.other), "agents": ["lead"], "engine": False, "here": False, "allow_all_tools": True, "problem": None}],
+            [{"name": "billing", "workspace": str(self.other), "agents": ["lead"], "engine": False, "here": False, "allow_all_tools": True, "agent_tools": "on", "problem": None}],
         )
         status, place = self.request("/api/places")
         self.assertEqual((status, place["path"], place["directories"], place["suggested"]), (200, str(self.workspace), ["api", "web"], "orders-service"))
@@ -776,6 +823,17 @@ class StartTests(CommandCase):
         self.assertEqual(self.request("/api/places")[0], 404)
         status, answer = self.request("/api/campaign", {"name": "billing"})
         self.assertEqual((status, answer["error"]), (400, "this page already shows campaign orders; run hammer again to open another"))
+
+    def test_agent_tools_on_the_page_before_and_after_the_engine_starts(self):
+        for value in (True, "yes", None):
+            self.assertEqual(self.request("/api/campaign", {"name": "billing", "agent_tools": value})[0], 400)
+        self.assertEqual(self.request("/api/campaign", {"name": "billing", "agent_tools": "off"})[0], 200)
+        self.assertEqual(self.request("/api/state")[1]["agent_tools"], "off")
+        self.assertEqual(self.request("/api/action", {"action": "agent-tools"})[0], 400)
+        self.assertEqual(self.request("/api/action", {"action": "agent-tools", "agent_tools": "on"})[0], 200)
+        self.assertEqual(self.request("/api/state")[1]["agent_tools"], "on")
+        for part in ('id="place-agent-tools"', 'action: "agent-tools"', "project.agent_tools", "campaign.agent_tools"):
+            self.assertTrue(part in view.page(), part)
 
     def test_access_can_be_restricted_at_creation_and_changed_while_open(self):
         creating = {"name": "limited", "workspace": str(self.workspace)}

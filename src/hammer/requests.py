@@ -1,9 +1,9 @@
 """What agents ask hammer to do, and the work they pass to each other.
 
-An agent cannot run hammer: a headless turn has nobody to approve a command.
-So an agent asks in its reply, in a fenced block tagged ``hammer-request``.
-When the turn ends the engine hands the reply to ``take``, which records
-each block as a request, refuses one that is malformed or not the sender's
+An agent can ask with a tool during its turn or in a fenced block tagged
+``hammer-request`` in its final reply. A tool checks the request immediately
+and keeps it with the turn. On completion ``take`` checks the tool requests
+and blocks in order, refuses one that is malformed or not the sender's
 to make, holds for the operator one that adds an agent or asks the operator
 a question, and carries out the rest: it queues the text as input for the
 agent the request names, exactly as ``hammer agent send`` would.
@@ -34,12 +34,17 @@ REQUEST_FORMAT = "hammer request"
 TASK_FORMAT = "hammer task"
 STATE_FORMAT = "hammer requests state"
 TURN_FORMAT = "hammer turn requests"
+CALLS_FORMAT = "hammer tool calls"
 # The record of a turn's result, which the engine writes. It is named here because the engine uses this module.
 RESULT_FORMAT = "hammer turn result"
 TAG = "hammer-request"
 DECISION_TAG = "hammer-decision"
 OPERATOR = "operator"
 KINDS = ("add-agent", "assign", "report", "ask", "answer", "note")
+TOOL_KINDS = {
+    "add_agent": "add-agent", "assign_task": "assign", "report_task": "report",
+    "ask_question": "ask", "answer_question": "answer", "add_note": "note",
+}
 # What any agent may ask; a coordinator may ask everything.
 ANYONE = ("report", "ask", "answer", "note")
 # For each kind: the headers it must have, and the ones it may have.
@@ -228,12 +233,19 @@ def _write_state(campaign, state):
     store.write_state(directory / "state.json", STATE_FORMAT, state)
 
 
-def of_turn(campaign, name, number):
+def calls(directory):
+    """Return the calls in arrival order, including refusals and repeats."""
+    path = directory / "calls.json"
+    return store.read_state(path, CALLS_FORMAT)["calls"] if path.exists() else []
+
+
+def of_turn(campaign, name, number, blocks_only=False):
     """Return the numbers of the requests made from one turn's reply, or None when the reply was not read yet."""
     path = store.turn_directory(campaign, name, number) / "requests.json"
     if not path.exists():
         return None
-    return list(store.read_state(path, TURN_FORMAT).get("requests") or [])
+    data = store.read_state(path, TURN_FORMAT)
+    return list(data.get("blocks", data["requests"]) if blocks_only else data["requests"])
 
 
 def looked_for(campaign, name, number):
@@ -370,8 +382,12 @@ def _check(campaign, sender, block):
         )
     missing = [name for name in required if not headers.get(name)]
     if missing:
+        if block.get("tool"):
+            raise Unclear(f"{block['tool']} needs a value for {', '.join(missing)}")
         raise Unclear(f"a request of kind {kind} needs the header {', '.join(missing)}")
     if kind in NEEDS_TEXT and not text:
+        if block.get("tool"):
+            raise Unclear(f"Give {block['tool']} a nonempty text argument")
         raise Unclear(f"a request of kind {kind} needs text under its headers, after an empty line")
     fields = {name: value for name, value in headers.items() if value}
     name = sender["name"]
@@ -390,6 +406,8 @@ def _check(campaign, sender, block):
         except store.StoreError as exc:
             raise Unclear(str(exc)) from None
         if bool(fields.get("to")) == bool(fields.get("pair")):
+            if block.get("tool"):
+                raise Unclear("Give assign_task either to (agent name) or pair (pair set), never both")
             raise Unclear("a request of kind assign needs one of the headers to, naming an agent, and pair, naming a pair set")
         if fields.get("to"):
             _agent_named(campaign, fields["to"], name, "work")
@@ -400,6 +418,7 @@ def _check(campaign, sender, block):
         if task and task["state"] == OPEN:
             raise store.StoreError(f"task {fields['task']} is open and {task['with']} has it; wait for its report, or give this work another task name")
     elif kind == "report":
+        store.check_name("task", fields["task"])
         task = _task(campaign, fields["task"])
         if not task:
             raise Unclear(f"there is no task named {fields['task']!r}; the tasks you have: {', '.join(item['name'] for item in tasks(campaign) if item['with'] == name and item['state'] in (OPEN, SILENT)) or 'none'}")
@@ -454,7 +473,7 @@ def _work(campaign, request, task, to, opening, closing=""):
     form = REPORT_FORM.format(task=task["name"], outcome="agree" if reviewer else "done", words="What you found and how you checked it." if reviewer else "What you did and how you checked it.")
     others = "Use outcome changes, with what must change, to send it back to the writer" if reviewer else "Use outcome failed or blocked when that is the case"
     text = (
-        f"{opening}\n\nThis task owes a report. When you have finished, end your final reply with this block, then end your turn:\n\n{form}\n\n"
+        f"{opening}\n\nThis task owes a report. Follow this turn's guide. Only if it calls for blocks, use this form:\n\n{form}\n\n"
         f"{others}, and a request of kind ask when you need an answer first.{closing}"
     )
     task.update({"with": to, "tag": f"hammer request {request['number']}", "seen": None, "reminded": None})
@@ -536,7 +555,7 @@ def _carry_out(campaign, request):
     if kind == "ask":
         there = _deliver(
             campaign, fields["to"], tag,
-            f"{sender} asks you a question and waits for the answer:\n\n{text}\n\nAnswer in your final reply with this block:\n\n```hammer-request\nkind: answer\nquestion: {number}\n\nYour answer.\n```",
+            f"{sender} asks you a question and waits for the answer:\n\n{text}\n\nAnswer question {number} as this turn's guide says. Only if it calls for blocks, use this form:\n\n```hammer-request\nkind: answer\nquestion: {number}\n\nYour answer.\n```",
             True, number,
         )
         return f"put to {fields['to']}" + ("" if there else "; its message waits at the limit")
@@ -619,10 +638,13 @@ def _add_agent(campaign, fields, tool, model):
 # What the engine calls when a turn ends
 
 
+def _initial_state(kind, fields):
+    return WAITING if kind == "add-agent" or (kind == "ask" and fields["to"] == OPERATOR) else "accepted"
+
+
 def _act(campaign, request):
     """Hold a request that passed the checks for the operator, or carry it out."""
-    held = request["kind"] == "add-agent" or (request["kind"] == "ask" and request["fields"]["to"] == OPERATOR)
-    request["state"] = WAITING if held else "accepted"
+    request["state"] = _initial_state(request["kind"], request["fields"])
     _write(campaign, request)
     _finish(campaign, request)
 
@@ -650,6 +672,60 @@ def _outcome(request):
     }.get(request["state"], request["state"])
 
 
+def _evaluate(campaign, sender, block, index):
+    """One check for an immediate answer and for recording any request at turn end."""
+    if index >= REQUESTS_PER_REPLY:
+        raise store.StoreError(f"a reply may hold {REQUESTS_PER_REPLY} requests, and this is one more")
+    kind, fields = _check(campaign, sender, block)
+    return kind, fields, _initial_state(kind, fields)
+
+
+def _subject(block):
+    """What a single request can settle, independent of its wording."""
+    headers = block["headers"]
+    kind = headers.get("kind")
+    key = {"add-agent": "name", "assign": "task", "report": "task", "answer": "question"}.get(kind)
+    if key:
+        value = headers.get(key, "")
+        return kind, value.lstrip("0") if key == "question" else value
+    return kind, headers.get("to"), "\n".join(block["text"].strip().splitlines())
+
+
+def stage(campaign, sender, block, earlier):
+    """Check without acting. Earlier calls have reserved tasks, questions and agent names."""
+    kind, fields, state = _evaluate(campaign, sender, block, len(earlier))
+    # Preserve the resolved destination of a question if the campaign changes.
+    block["headers"] = {"kind": kind, **{key: str(value) for key, value in fields.items()}}
+    if kind in ("assign", "report", "add-agent", "answer"):
+        subject = _subject(block)
+        if any(_subject(other) == subject for other in earlier):
+            raise store.StoreError(f"You already made a {kind} request for {subject[1]} in this turn")
+    if state == WAITING:
+        return "Request accepted. It will wait for the operator when this turn completes."
+    return "Request accepted for processing when this turn completes. Do not repeat it in your reply."
+
+
+def _merge(campaign, sender, staged, reply):
+    """Return stable request order for recovery and the request index of each reply block."""
+    found, indexes = list(staged), []
+    subjects = {_subject(block): i for i, block in enumerate(staged)}
+    for block in blocks(reply):
+        headers = block["headers"]
+        if staged and headers.get("kind") == "ask" and not headers.get("to") and not block["problem"]:
+            try:
+                _, fields = _check(campaign, sender, block)
+            except store.StoreError:
+                pass
+            else:
+                headers["to"] = fields["to"]
+        index = subjects.get(_subject(block)) if not block["problem"] else None
+        if index is None:
+            index = len(found)
+            found.append(block)
+        indexes.append(index)
+    return found, indexes
+
+
 def take(campaign, name, number, result, decide=True):
     """Read the requests of a turn that has ended and act on them; return lines for the engine to print.
 
@@ -671,7 +747,8 @@ def take(campaign, name, number, result, decide=True):
         completed = result.get("outcome") == "completed" and sender["status"] != "blocked"
         mine = [request for request in listing(campaign) if request["from"] == name and request["turn"] == number]
         existing = {request["index"]: request for request in mine if request["index"] is not None}
-        found = blocks(result.get("reply")) if completed else []
+        staged = [entry["block"] for entry in calls(directory) if "block" in entry] if completed else []
+        found, indexes = _merge(campaign, sender, staged, result.get("reply") if completed else "")
         asks = _Asks(campaign, decide)
         for index, block in enumerate(found):
             request = existing.get(index)
@@ -681,18 +758,18 @@ def take(campaign, name, number, result, decide=True):
                     "kind": block["headers"].get("kind"), "fields": {key: value for key, value in block["headers"].items() if key != "kind"},
                     "text": block["text"], "state": None, "reason": None, "result": None, "decided": None, "told": False,
                 }
+                if index < len(staged):
+                    request["tool"] = block["tool"]
                 try:
-                    if index >= REQUESTS_PER_REPLY:
-                        raise store.StoreError(f"a reply may hold {REQUESTS_PER_REPLY} requests, and this is one more")
-                    request["kind"], request["fields"] = _check(campaign, sender, block)
+                    request["kind"], request["fields"], request["state"] = _evaluate(campaign, sender, block, index)
                 except Unclear as exc:
                     # The block as it was written is kept: it is what sys-q is shown, and what the operator compares a reading with.
-                    request.update(state=DECIDING if asks() else REFUSED, reason=str(exc), written=block["written"])
+                    if index < len(staged):
+                        request.update(state=REFUSED, reason=str(exc))
+                    else:
+                        request.update(state=DECIDING if asks() else REFUSED, reason=str(exc), written=block["written"])
                 except store.StoreError as exc:
                     request.update(state=REFUSED, reason=str(exc))
-                else:
-                    held = request["kind"] == "add-agent" or (request["kind"] == "ask" and request["fields"]["to"] == OPERATOR)
-                    request["state"] = WAITING if held else "accepted"
                 _write(campaign, request)
             _finish(campaign, request)
             made.append(request["number"])
@@ -710,7 +787,9 @@ def take(campaign, name, number, result, decide=True):
         if asks.problem:
             said.append(f"{name}: {asks.problem}")
         _tell(campaign, name, number)
-        store.write_state(directory / "requests.json", TURN_FORMAT, {"requests": made, "looked_for": [request["number"] for request in looked_for]})
+        store.write_state(directory / "requests.json", TURN_FORMAT, {
+            "requests": made, "blocks": [made[i] for i in indexes], "looked_for": [request["number"] for request in looked_for],
+        })
         if any(read(campaign, item)["state"] == WAITING for item in made):
             said.append(f"{name} waits for you: hammer request list {campaign.name}")
         return said
@@ -766,14 +845,14 @@ def _owed(campaign, name, number, completed, result, kinds):
         _deliver(
             campaign, name, f"hammer reminder, turn {number}",
             f"Your turn {number} ended without a report on the task {task['name']}, which {task['by']} gave you. A task owes a report. "
-            f"If it is finished, or cannot be, end your reply with a request of kind report for the task {task['name']}; if you need an answer first, use kind ask. "
+            f"Follow this turn's guide to report on {task['name']} or ask a question if you need an answer first. "
             "hammer reminds you once: after another turn without either, whoever gave you the task is told that you went silent.",
         )
     elif reminded:
         _deliver(
             campaign, name, f"hammer reminder, turn {number}",
             f"Your turn {number} ended without a report on these tasks: {_listed(f'{task['name']} (from {task['by']})' for task in reminded)}. A task owes a report. "
-            "For each one that is finished, or cannot be, end your reply with a request of kind report that names it; if you need an answer first, use kind ask. "
+            "Follow this turn's guide to report on each task or ask a question if you need an answer first. "
             "hammer reminds you once: after another turn without either, whoever gave you a task is told that you went silent on it.",
         )
     for by, names in unfinished.items():
@@ -1311,6 +1390,8 @@ def card(campaign, request):
         for key in ("number", "from", "turn", "kind", "fields", "text", "state", "reason", "result", "answer", "answered", "decided", "created", "written", "missing", "interpreted")
     }
     shown_request["title"] = TITLES.get(request["kind"], "a request hammer refused")
+    if request.get("tool"):
+        shown_request["tool"] = request["tool"]
     shown_request["line"] = line(request)
     if request["kind"] == "add-agent" and request["state"] == WAITING:
         fields = request["fields"]
@@ -1389,6 +1470,33 @@ def _tools(offers):
     return lines
 
 
+def tool_guide(agent, provider):
+    """Give the names the client exposes, even on a resumed turn."""
+    prefix = {"claude": "mcp__hammer__", "codex": "mcp__hammer__", "copilot": "hammer-", "grok": "hammer__", "antigravity": ""}[provider]
+    coordinator = agent.get("role") == "coordinator"
+    server = "hammer_hammer" if provider == "antigravity" else "hammer"
+    lines = [
+        "## How to ask hammer for something",
+        "",
+        f"In this turn use the MCP tools on server {server}. Use these exact names even if an earlier turn used another method.",
+        f"- {prefix}show_campaign lists agents, your tasks and open questions.",
+        f"- {prefix}list_models lists accepted tools. Pass tool to see model suggestions.",
+        *(f"- For {kind} use {prefix}{tool}." for tool, kind in TOOL_KINDS.items() if coordinator or kind in ANYONE),
+        "",
+        "Correct a refused call now. Hammer acts on accepted requests only when your turn completes. "
+        "Never repeat an accepted request in the reply. End your turn after asking. Do not wait or run a command to contact hammer.",
+    ]
+    if coordinator:
+        lines += [
+            f"For a pair call {prefix}add_agent twice with different names and the same set, one peer-writer and one peer-reviewer. "
+            "Assign work in a later turn after the operator approves both.",
+            "Keep exact tool and model names the operator gave you, even if a model is unlisted. For a description, "
+            "copy the matching model name. If several variants fit, suggest one and say which in the text: the operator confirms or changes it. "
+            "If none fits, put the description in text and omit model. Leave unspecified choices to the operator.",
+        ]
+    return "\n".join(lines)
+
+
 def guide(campaign, agent, offers=None):
     """Return how this agent asks hammer for things: the form, and the kinds it may use."""
     coordinator = agent.get("role") == "coordinator"
@@ -1421,11 +1529,11 @@ def guide(campaign, agent, offers=None):
     return "\n".join(lines)
 
 
-def standing(campaign, agent):
+def standing(campaign, agent, lookup=False):
     """Return what this agent should know of the campaign now: for a coordinator the agents and the work, for another its own tasks."""
     name, lines = agent["name"], []
     every = tasks(campaign)
-    if agent.get("role") == "coordinator":
+    if lookup or agent.get("role") == "coordinator":
         lines += ["## The campaign now", "", "Agents:"]
         for other in store.agents(campaign):
             if store.is_system(other):
@@ -1438,12 +1546,20 @@ def standing(campaign, agent):
         waiting = [request for request in listing(campaign) if request["state"] in (WAITING, SUGGESTED) and request["from"] == name]
         if waiting:
             lines += ["", "Waiting for the operator: " + ", ".join(f"request {request['number']} ({TITLES[request['kind']]})" for request in waiting) + ". You are told when they are decided."]
+        elif lookup:
+            lines.append("Waiting for the operator: none.")
     held = [task for task in every if task["with"] == name and task["state"] in (OPEN, SILENT)]
     if held:
         lines += ["" if lines else "## Your tasks", *([] if lines else [""]), "Tasks you have, each of which owes a report: " + ", ".join(f"{task['name']} (from {task['by']})" for task in held) + "."]
+    elif lookup:
+        lines.append("Tasks you have: none.")
     asked = [request for request in listing(campaign) if request["kind"] == "ask" and request["state"] == DONE and not request.get("answered") and request["fields"].get("to") == name]
     if asked:
         lines += ["", "Questions put to you and not answered: " + ", ".join(f"request {request['number']} from {request['from']}" for request in asked) + "."]
+    elif lookup:
+        lines.append("Questions put to you and not answered: none.")
+    if lookup:
+        return "\n".join(lines)
     corrected = _corrected(campaign, name)
     if corrected:
         lines += [*([""] if lines else ["## Your requests", ""]), corrected]
@@ -1465,5 +1581,5 @@ def _corrected(campaign, name):
             parts.append(f"request {request['number']} did not fit the form ({request['reason']}) and was read as {TITLES[request['kind']]}: {line(request)}")
     return (
         f"hammer could not read by its rules what you asked in turn {latest}, and took it as its own agent {store.SYSQ} read it: " + "; ".join(parts) + ". "
-        "It will not always be read for you. Ask with a request block that has exactly the headers listed for its kind, and end work on a task with a report block."
+        "It will not always be read for you. Follow this turn's guide and report when you finish a task."
     )

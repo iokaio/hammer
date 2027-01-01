@@ -286,6 +286,8 @@ class Campaign:
     agent_message_limit: int = DEFAULT_AGENT_MESSAGE_LIMIT
     # What hammer does with a request it cannot read by its rules: one of DECISIONS.
     decisions: str = DEFAULT_DECISIONS
+    # Whether agents get hammer's tools, where their AI tool supports them, or request blocks only.
+    agent_tools: str = "on"
 
     @property
     def directory(self):
@@ -330,6 +332,7 @@ def create_campaign(
     renew_after_compactions=DEFAULT_RENEW_AFTER_COMPACTIONS,
     agent_message_limit=DEFAULT_AGENT_MESSAGE_LIMIT,
     decisions=DEFAULT_DECISIONS,
+    agent_tools="on",
 ):
     check_name("campaign", name)
     workspace = Path(workspace).resolve()
@@ -345,6 +348,8 @@ def create_campaign(
         raise StoreError("the limit on messages between agents cannot be less than 0")
     if decisions not in DECISIONS:
         raise StoreError(f"what {SYSQ} does with an unclear request must be one of: {', '.join(DECISIONS)}")
+    if agent_tools not in ("on", "off"):
+        raise StoreError("agent tools must be on or off")
     campaign = Campaign(
         Path(os.path.abspath(home_directory)),
         name,
@@ -356,6 +361,7 @@ def create_campaign(
         renew_after_compactions,
         agent_message_limit,
         decisions,
+        agent_tools,
     )
     campaign.home.mkdir(parents=True, exist_ok=True)
     with _held(campaign.home / "campaigns.guard", f"the campaigns of {campaign.home}"):
@@ -381,6 +387,7 @@ def _write_campaign(campaign, name, concurrency, allow_all_tools, renew_after_tu
                 "renew_after_compactions": renew_after_compactions,
                 "agent_message_limit": agent_message_limit,
                 "decisions": decisions,
+                "agent_tools": campaign.agent_tools,
             },
         },
     )
@@ -474,6 +481,7 @@ def open_campaign(home_directory, name):
         _setting(path, settings, "agent_message_limit", lambda value: type(value) is int and value >= 0, "a whole number of at least 0", DEFAULT_AGENT_MESSAGE_LIMIT),
         # A campaign made before hammer had an agent of its own has no setting for it.
         _setting(path, settings, "decisions", lambda value: value in DECISIONS, f"one of {', '.join(DECISIONS)}", DEFAULT_DECISIONS),
+        _setting(path, settings, "agent_tools", lambda value: value in ("on", "off"), "on or off", "on"),
     )
 
 
@@ -486,6 +494,7 @@ def change_campaign(campaign, **settings):
         "allow_all_tools": lambda value: type(value) is bool,
         "agent_message_limit": lambda value: type(value) is int and value >= 0,
         "decisions": lambda value: value in DECISIONS,
+        "agent_tools": lambda value: value in ("on", "off"),
     }
     for key, value in settings.items():
         if key not in accepted or not accepted[key](value):

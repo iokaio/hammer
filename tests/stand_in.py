@@ -1,6 +1,7 @@
 """Wire the stand-in tool into an engine in place of an installed AI tool."""
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from hammer import engine, launch, providers, store
@@ -19,7 +20,7 @@ def probe(key=None, without=()):
     return providers.Probe(item, sys.executable, "stand-in 1.0.0", (1, 0, 0), {name: name not in without for name in item.capabilities})
 
 
-def command(state):
+def command(state, mcp=False):
     """Return a replacement for ``launch.turn_command`` that runs the stand-in tool."""
 
     def build(probe, request):
@@ -30,6 +31,11 @@ def command(state):
             argv.append("--resume")
         if request.model:
             argv += ["--model", request.model]
+        if mcp:
+            built = launch.turn_command(probe, request)
+            if built.agent_tools:
+                argv.extend(["--mcp", str(request.server.directory / "mcp.json")])
+            return replace(built, argv=(*argv, request.prompt))
         return launch.TurnCommand((*argv, request.prompt), request.cwd, {})
 
     return build

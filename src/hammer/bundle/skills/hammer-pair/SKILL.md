@@ -1,6 +1,6 @@
 ---
 name: hammer-pair
-description: Work as the writer or the reviewer of a hammer pair. The writer does a task and reports it, the reviewer checks what was reported and agrees or sends it back, for up to three rounds, through request blocks in the reply. Use when hammer runs you as an agent with the role peer-writer or peer-reviewer. Not for the coordinator, and not for an agent that works alone.
+description: Work as the writer or reviewer of a hammer pair. The writer reports on a task and the reviewer agrees or sends it back for up to three rounds. Use when hammer runs you as peer-writer or peer-reviewer.
 ---
 
 # Work in a hammer pair
@@ -12,16 +12,13 @@ or the operator gave the pair its task and is told how it ends.
 
 ## What you can and cannot do
 
-You cannot run hammer, and no command reaches your peer. You act through
-request blocks in your final reply. The section "How to ask hammer for
-something" of your brief gives the exact form; follow it to the letter,
-because hammer refuses a block it cannot read.
+Use the request method in this turn's brief, even if the previous turn
+used another one. Run no command to contact hammer or your peer.
 
-- hammer reads only the blocks in your final reply, when your turn ends.
+- hammer acts on accepted requests when your turn completes. Send each once.
 - After reporting or asking, end your turn. Do not wait or look for your
   peer's answer in files: hammer starts your next turn when it is there.
-- You report with a request of kind report. Each input that gives you the
-  task ends with the block to use. Copy its task name exactly.
+- Make a request of kind report with the exact task name.
 
 A task owes a report. If your turn ends without one, hammer reminds you once.
 After another such turn the task is marked silent and whoever gave it is told.

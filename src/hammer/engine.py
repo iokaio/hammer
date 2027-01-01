@@ -112,6 +112,7 @@ class _Running:
     session: str | None
     resume: bool
     started: str | None
+    agent_tools: bool = False
     # Set to end this turn's tool: by the operator for one turn, or by the
     # engine for every turn when it stops.
     stop: threading.Event = field(default_factory=threading.Event)
@@ -341,6 +342,7 @@ class Engine:
         self._stop = threading.Event()
         self._threads = {}
         self._stopped_by_operator = set()
+        self._unread = {}
 
     def run(self, watch=False, until=None):
         """Run turns until no agent has input left; with ``watch``, keep waiting for more.
@@ -428,6 +430,12 @@ class Engine:
                 continue
             if name in self._running or agent["status"] != "idle" or not store.inbox(self.campaign, name):
                 continue
+            # Recovery reads the latest result. Keep it latest until its
+            # requests have been recorded, even if more input has arrived.
+            if name in self._unread:
+                self._requests(name, *self._unread[name])
+                if name in self._unread:
+                    continue
             # Only a coordinator can ask for an agent. Ask the tools together, once per run,
             # before taking the agent lock so the operator can still withdraw input.
             if agent.get("role") == "coordinator" and self._offers is None:
@@ -436,6 +444,33 @@ class Engine:
                     self._offers = dict(zip(keys, pool.map(self._models, keys)))
             started += self._start(name)
         return started
+
+    def _instructions(self, agent, resume, provider):
+        """Name one request method for this turn, after the launch options are known."""
+        home = store.agent_directory(self.campaign, agent["name"])
+        guide_file = home / "guide.md"
+        method, method_file = requests.METHODS.get(agent.get("role")), home / "method.md"
+        if method:
+            store.publish(method_file, skills.text(method).encode("utf-8"))
+
+        blocks = requests.guide(self.campaign, agent, self._offers)
+        if provider:
+            fallback = home / "blocks.md"
+            store.publish(fallback, (blocks + "\n").encode("utf-8"))
+            guide = requests.tool_guide(agent, provider)
+            guide += f"\n\nOnly if the tools are missing or do not answer, read {fallback} and use its blocks for outstanding requests."
+        else:
+            guide = blocks
+        store.publish(guide_file, (guide + "\n").encode("utf-8"))
+        if resume and not provider:
+            guide = f"How to ask hammer for something, with a request block in your final reply, is in {guide_file}" + (
+                f", and how you work in your role in {method_file}. Read them again if you are not sure." if method else ". Read it again if you are not sure of the form."
+            )
+            if agent.get("role") == "coordinator":
+                guide += " " + requests.ADD_AGENT_REMINDER
+        elif method:
+            guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
+        return guide
 
     def _start(self, name):
         """Start the agent's next turn; return whether a turn was begun."""
@@ -451,7 +486,8 @@ class Engine:
             own = store.is_system(agent)
             try:
                 profile, unusable = store.assignment(self.campaign, agent), None
-                allow_all_tools = not own and store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools
+                current = store.open_campaign(self.campaign.home, self.campaign.name)
+                allow_all_tools = not own and current.allow_all_tools
             except store.StoreError as exc:
                 profile, unusable, allow_all_tools = None, str(exc), False
             warning = SHELL_WARNING if profile and not allow_all_tools and providers.provider(profile.provider).approval_ends_turn else ""
@@ -461,30 +497,7 @@ class Engine:
             resume = bool(agent.get("session")) and not renewing and not own
             brief = directory / "brief.md"
             context = renewal_context(self.campaign, name, number) if renewing else ""
-            # How to ask hammer for things is kept beside the agent's turns, and
-            # given whole whenever a session starts; a continued session is told where it is.
-            guide_file = store.agent_directory(self.campaign, name) / "guide.md"
-            guide = requests.guide(self.campaign, agent, self._offers)
-            if not own:
-                store.publish(guide_file, (guide + "\n").encode("utf-8"))
-            # How an agent of this role works is a bundled skill. It is written beside the guide, so that
-            # the agent has it whether or not the skill is installed where its tool looks for skills.
-            method, method_file = requests.METHODS.get(agent.get("role")), store.agent_directory(self.campaign, name) / "method.md"
-            if method:
-                store.publish(method_file, skills.text(method).encode("utf-8"))
-            if resume:
-                guide = f"How to ask hammer for something, with a request block in your final reply, is in {guide_file}" + (
-                    f", and how you work in your role in {method_file}. Read them again if you are not sure." if method else ". Read it again if you are not sure of the form."
-                )
-                if agent.get("role") == "coordinator":
-                    guide += " " + requests.ADD_AGENT_REMINDER
-            elif method:
-                guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
-            if own:
-                text = requests.decision_brief(self.campaign, number, items, warning)
-            else:
-                text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning)
-            brief.write_text(text, encoding="utf-8", newline="\n")
+
             started = store.now()
             agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
             store.write_agent(self.campaign, agent)
@@ -498,6 +511,11 @@ class Engine:
             # to be granted another directory runs without the grant, and the
             # record says so.
             granted = not own and launch.documented(probe, "add-directory", resume)
+            disabled = None
+            if own:
+                disabled = f"{store.SYSQ} gets no tools"
+            elif current.agent_tools == "off":
+                disabled = "Agent tools are off for this campaign"
             request = launch.TurnRequest(
                 prompt=f"Read the file {brief} and follow the instructions in it.",
                 # The brief of hammer's own agent is inside the directory it runs in, and it has no business in the workspace.
@@ -508,10 +526,20 @@ class Engine:
                 resume=resume,
                 allow_all_tools=allow_all_tools,
                 add_directories=(str(home),) if granted else (),
+                server=None if disabled else launch.server_command(self.campaign, name, number),
             )
             command = self._command(probe, request)
         except (launch.LaunchError, store.StoreError, ValueError) as exc:
-            self._record(name, number, "refused", str(exc), started=started)
+            command, unusable = None, str(exc)
+        if own:
+            text = requests.decision_brief(self.campaign, number, items, warning)
+        else:
+            using = profile.provider if command and command.agent_tools else None
+            guide = self._instructions(agent, resume, using)
+            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning)
+        brief.write_text(text, encoding="utf-8", newline="\n")
+        if command is None:
+            self._record(name, number, "refused", unusable, started=started)
             return True
         if store.stop_requested(self.campaign, name, number):
             # Asked for while the tool was being probed: the tool never starts.
@@ -527,16 +555,24 @@ class Engine:
                 "requested": {"provider": profile.provider, "model": profile.model, "effort": profile.effort, "session": session, "resume": resume, "allow_all_tools": request.allow_all_tools},
                 "chosen_by": store.assigned(agent),
                 "agent_directory_granted": granted,
+                "agent_tools": command.agent_tools,
+                "tools_reason": disabled or command.tools_reason,
+                "model_offers": {
+                    key: {"names": offer.names, "source": offer.source} if offer else None
+                    for key, offer in (self._offers or {}).items() if command.agent_tools
+                },
                 "renewed_because": renewing,
                 "probed": {"path": probe.path, "version": probe.version_text},
             },
         )
-        running = _Running(number, profile.provider, profile.model, session, resume, started)
+        running = _Running(number, profile.provider, profile.model, session, resume, started, command.agent_tools)
         self._running[name] = running
         thread = threading.Thread(target=self._work, args=(name, command, directory, running.stop), daemon=True)
         self._threads[name] = thread
         thread.start()
         self._report(f"{name}: turn {number} started on {profile.provider} with model {profile.model}{f' in a fresh session: {renewing}' if renewing else ''}")
+        if not disabled and command.tools_reason:
+            self._report(f"{name}: turn {number} without agent tools. {command.tools_reason}")
         return True
 
     def _probe_once(self, key):
@@ -593,6 +629,8 @@ class Engine:
     def _conclude(self, name, running, status, how, problem, containment=None):
         """Decide a turn's outcome from how its tool ended and what it printed, and record it."""
         directory = store.turn_directory(self.campaign, name, running.number)
+        if running.agent_tools and not (directory / "mcp.started").exists():
+            self._report(f"{name}: turn {running.number} had request blocks only. {running.provider} never started hammer's server for agent tools.")
         output = directory / "output.jsonl"
         turn = self._read(running.provider, output.read_text(encoding="utf-8", errors="replace") if output.exists() else "")
         if how == "stopped" and name in self._stopped_by_operator:
@@ -650,7 +688,10 @@ class Engine:
         """Write a turn's result, which closes its directory, then bring the agent's state in line with it."""
         directory = store.turn_directory(self.campaign, name, number)
         result = {"outcome": outcome, "reason": reason, "started": started, "finished": store.now(), **(details or {})}
-        store.write_state(directory / "result.json", RESULT_FORMAT, result)
+        # A late call must either finish staging before the result or see that the turn is over.
+        with store.agent_lock(self.campaign, name):
+            result["mcp_started"] = (directory / "mcp.started").exists()
+            store.write_state(directory / "result.json", RESULT_FORMAT, result)
         self._settle(name, number, result)
         # A request to stop this turn has been met or has no turn left to stop.
         self._stopped_by_operator.discard(name)
@@ -667,9 +708,12 @@ class Engine:
             decide = self._only is None or store.SYS in self._only
             for line in requests.take(self.campaign, name, number, result, decide):
                 self._report(line)
+            self._unread.pop(name, None)
         except store.StoreError as exc:
-            # The turn is recorded whatever is wrong with its requests; they are read again when the engine next starts.
-            self._report(f"{name}: the requests of turn {number} could not be read: {exc}")
+            # A lasting problem is met at every scan; say it once.
+            if name not in self._unread:
+                self._report(f"{name}: the requests of turn {number} could not be read, and {name} gets no other turn until they are: {exc}")
+            self._unread[name] = number, result
 
     def _settle(self, name, number, result):
         """Make an agent's state what its latest recorded result says it is.
@@ -679,6 +723,7 @@ class Engine:
         loses neither a block nor a session. With no result, an agent wrongly
         marked running becomes idle.
         """
+        launch.retire_plugin(self.campaign, name, number)
         with store.agent_lock(self.campaign, name):
             agent = store.read_agent(self.campaign, name)
             if result is None:
