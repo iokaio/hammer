@@ -110,6 +110,7 @@ when agents work together:
   hammer request answer NAME N "the answer"      answer a question an agent put to you
   hammer request carry-on NAME                   deliver the messages hammer held at the limit
   hammer task list NAME                          the work agents gave each other, and what was reported
+  hammer task withdraw NAME N                    withdraw shared work that waits or has an idle writer
   hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
@@ -422,6 +423,9 @@ def _parser():
     listed = _add(actions, "list", "List the campaign's tasks: who gave each, who has it, and its state.")
     listed.add_argument("campaign", help="Campaign name.")
     listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+    withdraw = _add(actions, "withdraw", "Withdraw a waiting shared task, or an open or silent one once its writer is idle, the inbox is empty and hammer has read the last reply. Its coordinator is told.")
+    withdraw.add_argument("campaign", help="Campaign name.")
+    withdraw.add_argument("number", type=_positive_count, metavar="N", help="Assignment request number from task list.")
 
     server = _add(commands, "mcp", "Serve hammer's tools for one agent turn over standard input and output. The AI tool starts this command.")
     server.add_argument("campaign", help="Campaign name.")
@@ -875,6 +879,9 @@ def _request(args):
 
 def _task(args):
     campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "withdraw":
+        print(requests.withdraw_task(campaign, args.number))
+        return 0
     found = requests.summary(campaign)["tasks"]
     if args.json:
         print(json.dumps(found, indent=2))
@@ -887,6 +894,12 @@ def _task(args):
         pair = task["pair"]
         who = f"pair {pair['set']} ({pair['writer']} writes, {pair['reviewer']} reviews), round {task['rounds']} of {requests.ROUNDS}" if pair else f"for {task['agent']}"
         holder = f", with {task['with']}" if task["with"] else ""
+        if task.get("role"):
+            who = "shared, " + ("parallel" if task["parallel"] else "alone")
+            if task.get("reason"):
+                who += f", {task['reason']}"
+            if task["agent"] and not holder:
+                who += f", given to {task['agent']}"
         print(f"  {task['name']}: {task['state']}{holder}; {who}; given by {task['by']} in request {task['request']}")
     return 0
 
@@ -1096,7 +1109,7 @@ def _agent(args):
     elif args.action == "show":
         return _show(campaign, args)
     elif args.action == "withdraw":
-        number, text = store.withdraw(campaign, args.name, args.input)
+        number, text = requests.withdraw_input(campaign, args.name, args.input)
         print(f"Took back input {store.ordinal(number)} from {args.name}; no turn will be given it. It said:")
         print(text.rstrip())
     elif args.action in ("send", "note"):
@@ -1122,10 +1135,10 @@ def _agent(args):
         store.renew(campaign, args.name)
         print(f"{args.name} will start its next turn in a fresh session built from its records")
     elif args.action == "retry":
-        store.retry(campaign, args.name, args.new_session, args.turn)
+        requests.retry(campaign, args.name, args.new_session, args.turn)
         print(f"{args.name} will receive its unfinished input again in a new turn")
     elif args.action == "release":
-        store.release(campaign, args.name, args.turn)
+        requests.release(campaign, args.name, args.turn)
         print(f"{args.name} is no longer blocked; its unfinished input was not queued again")
     return 0
 

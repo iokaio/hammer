@@ -6,7 +6,7 @@ and keeps it with the turn. On completion ``take`` checks the tool requests
 and blocks in order, refuses one that is malformed or not the sender's
 to make, holds for the operator one that adds an agent or asks the operator
 a question, and carries out the rest: it queues the text as input for the
-agent the request names, exactly as ``hammer agent send`` would.
+agent the request names, or holds a shared assignment for the next free writer.
 
 Work given to an agent is a task, and a task owes a report. A turn that
 ends without one is reminded once; after that the task is marked silent and
@@ -26,6 +26,7 @@ wrote, names nothing the agent did not write and holds no text that is not
 in the agent's reply. Anything else ends as it would without ``sys-q``.
 """
 
+import contextlib
 import re
 
 from . import providers, store
@@ -50,7 +51,7 @@ ANYONE = ("report", "ask", "answer", "note")
 # For each kind: the headers it must have, and the ones it may have.
 HEADERS = {
     "add-agent": (("name", "role"), ("set", "tool", "model")),
-    "assign": (("task",), ("to", "pair")),
+    "assign": (("task",), ("to", "pair", "role", "parallel")),
     "report": (("task", "outcome"), ()),
     "ask": ((), ("to",)),
     "answer": (("question",), ()),
@@ -300,7 +301,11 @@ def _state(campaign):
     if not path.exists():
         return {"passed": 0, "held": []}
     data = store.read_state(path, STATE_FORMAT)
-    return {"passed": int(data.get("passed") or 0), "held": list(data.get("held") or [])}
+    state = {"passed": int(data.get("passed") or 0), "held": list(data.get("held") or [])}
+    for key in ("handoff", "ending"):
+        if key in data:
+            state[key] = data[key]
+    return state
 
 
 def _write_state(campaign, state):
@@ -373,7 +378,7 @@ def _seen(campaign, name, tag, turn=None):
     return False
 
 
-def _deliver(campaign, to, tag, text, counted=True, request=None):
+def _deliver(campaign, to, tag, text, counted=True, request=None, *, shared=None, remainder=None):
     """Queue text as input for an agent, once; return whether it is there or waits at the limit.
 
     The tag opens the input and says what it answers. An input that counts
@@ -387,7 +392,10 @@ def _deliver(campaign, to, tag, text, counted=True, request=None):
         return False
     limit = store.open_campaign(campaign.home, campaign.name).agent_message_limit
     if counted and state["passed"] >= limit:
-        state["held"].append({"to": to, "tag": tag, "text": text, "request": request})
+        item = {"to": to, "tag": tag, "text": text, "request": request}
+        if shared is not None:
+            item.update(shared=shared, remainder=remainder)
+        state["held"].append(item)
         _write_state(campaign, state)
         return False
     store.queue(campaign, to, f"[{tag}] {text}")
@@ -397,10 +405,26 @@ def _deliver(campaign, to, tag, text, counted=True, request=None):
     return True
 
 
+def _retire_messages(state, number):
+    """Drop undelivered work for this assignment only. A combined reminder may still owe other tasks."""
+    changed = False
+    for item in list(state["held"]):
+        if item.get("shared") != number:
+            continue
+        changed = True
+        if item.get("remainder"):
+            item["text"] = item.pop("remainder")
+            del item["shared"]
+        else:
+            state["held"].remove(item)
+    return changed
+
+
 def carry_on(campaign):
     """Start the count of passed messages again and deliver what waited; return what to tell the operator."""
     limit = store.open_campaign(campaign.home, campaign.name).agent_message_limit
     with store.requests_lock(campaign):
+        recover_shared(campaign)
         state = _state(campaign)
         state["passed"] = 0
         _write_state(campaign, state)
@@ -451,6 +475,10 @@ def _agent_named(campaign, name, sender, what):
     return name
 
 
+def _writers(campaign):
+    return [agent for agent in store.agents(campaign) if agent.get("role") == "peer-writer"]
+
+
 def _check(campaign, sender, block):
     """Return (kind, fields) of a block the sender may make, or raise why hammer refuses it.
 
@@ -494,20 +522,24 @@ def _check(campaign, sender, block):
         if fields.get("tool") and fields["tool"] not in [item.key for item in providers.PROVIDERS]:
             raise store.StoreError(f"the tool {fields['tool']!r} is not one hammer knows; the tools are: {', '.join(item.key for item in providers.PROVIDERS)}")
     elif kind == "assign":
+        if "role" in headers and headers["role"] != "peer-writer":
+            raise store.StoreError("only role peer-writer can take shared tasks")
+        if "parallel" in headers and ("role" not in headers or headers["parallel"] not in ("yes", "no")):
+            raise store.StoreError("parallel must be yes or no and goes only with role peer-writer")
         try:
             store.check_name("task", fields["task"])
         except store.StoreError as exc:
             raise Unclear(str(exc)) from None
-        if bool(fields.get("to")) == bool(fields.get("pair")):
-            if block.get("tool"):
-                raise Unclear("Give assign_task either to (agent name) or pair (pair set), never both")
-            raise Unclear("a request of kind assign needs one of the headers to, naming an agent, and pair, naming a pair set")
+        if sum(key in fields for key in ("to", "pair", "role")) != 1:
+            raise Unclear("Give exactly one of to (agent name), pair (pair set) or role (peer-writer)")
         if fields.get("to"):
             _agent_named(campaign, fields["to"], name, "work")
-        else:
+        elif fields.get("pair"):
             store.check_name("pair set", fields["pair"])
             _pair(campaign, fields["pair"])
         task = _task(campaign, fields["task"])
+        if task and task.get("role") and task["state"] in (WAITING, SILENT):
+            raise store.StoreError(f"shared task {task['name']} is {task['state']}. Its name is still in use")
         if task and task["state"] == OPEN:
             raise store.StoreError(f"task {fields['task']} is open and {task['with']} has it; wait for its report, or give this work another task name")
     elif kind == "report":
@@ -560,18 +592,160 @@ outcome: {outcome}
 ```"""
 
 
-def _work(campaign, request, task, to, opening, closing=""):
-    """Give a task's present holder its work, with the form of the report the work owes."""
+def _work_text(task, to, opening, closing):
     reviewer = bool(task.get("pair")) and task["pair"]["reviewer"] == to
     form = REPORT_FORM.format(task=task["name"], outcome="agree" if reviewer else "done", words="What you found and how you checked it." if reviewer else "What you did and how you checked it.")
     others = "Use outcome changes, with what must change, to send it back to the writer" if reviewer else "Use outcome failed or blocked when that is the case"
-    text = (
+    return (
         f"{opening}\n\nThis task owes a report. Follow this turn's guide. Only if it calls for blocks, use this form:\n\n{form}\n\n"
         f"{others}, and a request of kind ask when you need an answer first.{closing}"
     )
+
+
+def _work(campaign, request, task, to, opening, closing=""):
+    """Give a task's present holder its work, with the form of the report the work owes."""
+    text = _work_text(task, to, opening, closing)
     task.update({"with": to, "tag": f"hammer request {request['number']}", "seen": None, "reminded": None})
     _write_task(campaign, task)
     return _deliver(campaign, to, task["tag"], text, True, request["number"])
+
+
+def _shared_queue(campaign, work, state, records):
+    """Return the list, free writers and the same explanation for the engine, agents and operator."""
+    waiting = [task for task in work if task["state"] == WAITING]
+    if not waiting:
+        return [], [], None
+    writers = _writers(campaign)
+    if not writers:
+        return waiting, [], "the campaign has no peer writer yet"
+    busy = {writer["name"]: [] for writer in writers}
+    reasons = []
+    blocking = set()
+    for writer in writers:
+        name = writer["name"]
+        status = store.status(campaign, writer)
+        if status == "queued":
+            busy[name].append("has queued input")
+        elif status != "idle":
+            busy[name].append(f"is {status}")
+        elif writer["turns"] and turn_record(campaign, name, writer["turns"]) is None:
+            busy[name].append("has an unread reply")
+    for item in state["held"]:
+        if item["to"] in busy:
+            busy[item["to"]].append("has input held at the message limit")
+    for task in work:
+        if task["state"] not in (OPEN, SILENT):
+            continue
+        if task.get("role") and not (task["parallel"] and waiting[0]["parallel"]):
+            reasons.append(f"shared task {task['name']} is {task['state']} with {task['with']}")
+            blocking.add(task["with"])
+        pair = task.get("pair")
+        members = (pair["writer"], pair["reviewer"]) if pair else (task["with"],)
+        for name in members:
+            if name in busy:
+                busy[name].append(f"has {task['state']} task {task['name']}")
+    for item in records:
+        sender, number = item["from"], item["number"]
+        if _unanswered(item):
+            to = item["fields"]["to"]
+            if sender in busy:
+                busy[sender].append(f"waits because {to} owes the answer to question {number}")
+            if to in busy:
+                busy[to].append(f"owes the answer to question {number} from {sender}")
+        elif sender in busy and item["state"] == WAITING and item["kind"] == "ask":
+            busy[sender].append(f'waits for the operator to answer question {number} with hammer request answer {campaign.name} {number} "..."')
+        elif sender in busy and item["state"] in (WAITING, *UNREAD, "accepted"):
+            busy[sender].append(f"has pending request {number} ({item['state']})")
+    if not campaign.agent_message_limit:
+        reasons.append(f"message limit is zero. Set a positive limit with hammer campaign limit {campaign.name} N")
+    elif state["passed"] >= campaign.agent_message_limit:
+        reasons.append(f"message limit reached. Use hammer request carry-on {campaign.name}")
+    available = [name for name, why in busy.items() if not why]
+    if not available:
+        reasons.append("no peer writer is free")
+    for name, why in busy.items():
+        if not available or name in blocking:
+            reasons.append(f"{name} {_listed(dict.fromkeys(why))}")
+    if reasons:
+        return waiting, [], ". ".join(reasons)
+    return waiting, available, None
+
+
+def _wait_reasons(campaign, work, state, records):
+    waiting, _, reason = _shared_queue(campaign, work, state, records)
+    return {
+        task["request"]: (reason or "ready for the engine") if not index
+        else f"behind {waiting[0]['name']}" + (f". {reason}" if reason else "")
+        for index, task in enumerate(waiting)
+    }
+
+
+def _publish_handoff(campaign, state):
+    """Finish a charged handoff under both locks, before a turn or withdrawal can take the input."""
+    item = state["handoff"]
+    task = _task(campaign, item["task"])
+    name, number = item["agent"], item["request"]
+    if not task or task["request"] != number:
+        raise store.StoreError(f"cannot finish the handoff for request {number}. Its shared task has changed")
+    task.update({"state": OPEN, "with": name, "agent": name, "input": item["input"],
+                 "tag": f"hammer request {number}", "seen": None, "reminded": None})
+    _write_task(campaign, task)
+    text = _work_text(task, name, f"{task['by']} gives you the shared task {task['name']}.", f"\n\nThe task:\n\n{task['brief']}")
+    store.put_input(campaign, name, item["input"], f"[{task['tag']}] {text}")
+    del state["handoff"]
+    _write_state(campaign, state)
+
+
+def recover_shared(campaign):
+    """Finish interrupted changes under the requests lock before any agent takes or removes input."""
+    state = _state(campaign)
+    if "handoff" in state:
+        with store.agent_lock(campaign, state["handoff"]["agent"]):
+            _publish_handoff(campaign, state)
+    if "ending" in state:
+        _finish_ending(campaign, state)
+
+
+@contextlib.contextmanager
+def turn_lock(campaign, name):
+    """Finish a handoff or withdrawal before the turn can take the input."""
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+        with store.agent_lock(campaign, name):
+            yield
+
+
+def dispatch(campaign, limited=False, stopping=False):
+    """Reserve the oldest shared task for one free writer or explain why the list waits."""
+    if not any(task["state"] == WAITING for task in tasks(campaign)):
+        return None, None
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+        current = store.open_campaign(campaign.home, campaign.name)
+        state = _state(campaign)
+        waiting, writers, reason = _shared_queue(current, tasks(campaign), state, listing(campaign))
+        if not waiting:
+            return None, None
+        if limited:
+            reason = "this engine runs only selected agents"
+        elif stopping:
+            reason = reason or "the engine is stopping"
+        else:
+            task = waiting[0]
+            for name in writers:
+                with store.agent_lock(campaign, name):
+                    agent = store.read_agent(campaign, name)
+                    if store.status(campaign, agent) != "idle":
+                        continue
+                    # One atomic replacement commits both the recipient and the charge.
+                    number = store.reserve_input(campaign, agent, alone=True)
+                    state["handoff"] = {"task": task["name"], "request": task["request"], "agent": name, "input": number}
+                    state["passed"] += 1
+                    _write_state(campaign, state)
+                    _publish_handoff(campaign, state)
+                    return name, None
+        count = len(waiting)
+        return None, f"{count} shared task{' waits' if count == 1 else 's wait'}: {reason or 'no peer writer is free'}."
 
 
 def _carry_out(campaign, request):
@@ -594,9 +768,14 @@ def _carry_out(campaign, request):
                 writer, reviewer = _pair(campaign, fields["pair"])
                 pair = {"set": fields["pair"], "writer": writer, "reviewer": reviewer}
             task = {
-                "name": fields["task"], "by": sender, "agent": pair["writer"] if pair else fields["to"], "pair": pair, "state": OPEN,
+                "name": fields["task"], "by": sender, "agent": pair["writer"] if pair else fields.get("to"), "pair": pair, "state": OPEN,
                 "brief": text, "created": store.now(), "request": number, "rounds": 0, "reports": [], "positions": {},
             }
+            if fields.get("role"):
+                task.update({"role": fields["role"], "parallel": fields.get("parallel") == "yes", "state": WAITING, "with": None})
+                _write_task(campaign, task)
+        if fields.get("role"):
+            return f"added task {task['name']} to the shared list" + ("" if _writers(campaign) else ". The campaign has no peer writer yet")
         to = task["agent"]
         if task["pair"]:
             there = _work(campaign, request, task, to, f"{sender} gives the pair {task['pair']['set']} the task {task['name']}. You write; {task['pair']['reviewer']} reviews what you report.", f"\n\nThe task:\n\n{text}")
@@ -636,6 +815,10 @@ def _carry_out(campaign, request):
             state, words = "done", f"The pair {pair['set']} finished the task {task['name']}: {pair['writer']} wrote and {sender} agrees."
         else:
             state, words = outcome, f"{sender} reports the task {task['name']} as {outcome}."
+        if task.get("role"):
+            messages = _state(campaign)
+            if _retire_messages(messages, task["request"]):
+                _write_state(campaign, messages)
         task.update({"state": state, "with": None, "reminded": None})
         _write_task(campaign, task)
         if pair:
@@ -646,6 +829,10 @@ def _carry_out(campaign, request):
         there = _deliver(campaign, by, tag, words, True, number) if by != OPERATOR else True
         return f"task {task['name']} is {state}, and {by} was told" + ("" if there else "; its message waits at the limit")
     if kind == "ask":
+        # A question has no task field. Attribute its answer only when the writer owes just this shared task.
+        owed = _owing(campaign, sender, request["turn"], mark=False)
+        if len(owed) == 1 and owed[0].get("role"):
+            request["shared"] = owed[0]["request"]
         there = _deliver(
             campaign, fields["to"], tag,
             f"{sender} asks you a question and waits for the answer:\n\n{text}\n\nAnswer question {number} as this turn's guide says. Only if it calls for blocks, use this form:\n\n```hammer-request\nkind: answer\nquestion: {number}\n\nYour answer.\n```",
@@ -656,7 +843,8 @@ def _carry_out(campaign, request):
         question = read(campaign, fields["question"])
         question["answered"] = number
         _write(campaign, question)
-        there = _deliver(campaign, question["from"], tag, f"{sender} answers your question, request {question['number']}:\n\n{text}", True, number)
+        there = _deliver(campaign, question["from"], tag, f"{sender} answers your question, request {question['number']}:\n\n{text}", True, number,
+                         shared=question.get("shared"))
         return f"given to {question['from']}" + ("" if there else "; its message waits at the limit")
     raise store.StoreError(f"hammer cannot carry out a request of kind {kind}")
 
@@ -795,6 +983,8 @@ def stage(campaign, sender, block, earlier):
             raise store.StoreError(f"You already made a {kind} request for {subject[1]} in this turn")
     if state == WAITING:
         return "Request accepted. It will wait for the operator when this turn completes."
+    if kind == "assign" and fields.get("role") and not _writers(campaign):
+        return "Request accepted for processing when this turn completes. The campaign has no peer writer yet. The task will wait for one. Do not repeat it."
     return "Request accepted for processing when this turn completes. Do not repeat it in your reply."
 
 
@@ -828,6 +1018,7 @@ def take(campaign, name, number, result, decide=True):
     the rules is refused as it is when the campaign asks ``sys-q`` nothing.
     """
     with store.requests_lock(campaign):
+        recover_shared(campaign)
         if of_turn(campaign, name, number) is not None:
             return []
         directory = store.turn_directory(campaign, name, number)
@@ -857,7 +1048,7 @@ def take(campaign, name, number, result, decide=True):
                     request["kind"], request["fields"], request["state"] = _evaluate(campaign, sender, block, index)
                 except Unclear as exc:
                     # The block as it was written is kept: it is what sys-q is shown, and what the operator compares a reading with.
-                    if index < len(staged):
+                    if index < len(staged) or (request["kind"] == "assign" and ("role" in request["fields"] or "parallel" in request["fields"])):
                         request.update(state=REFUSED, reason=str(exc))
                     else:
                         request.update(state=DECIDING if asks() else REFUSED, reason=str(exc), written=block["written"])
@@ -919,8 +1110,8 @@ def _follow_up(campaign, name, number, reply, record):
     )
 
 
-def _owing(campaign, name, number):
-    """Return the open tasks the agent has and was given by the end of this turn, marking each as seen."""
+def _owing(campaign, name, number, mark=True):
+    """Return the open tasks the agent was given by the end of this turn, normally marking each as seen."""
     found = []
     for task in tasks(campaign):
         if task["state"] != OPEN or task["with"] != name:
@@ -928,10 +1119,26 @@ def _owing(campaign, name, number):
         if task["seen"] is None:
             if not _seen(campaign, name, task["tag"], number):
                 continue  # The agent has not been given this task yet.
-            task["seen"] = number
-            _write_task(campaign, task)
+            if mark:
+                task["seen"] = number
+                _write_task(campaign, task)
         found.append(task)
     return found
+
+
+def _reminder(number, reminded):
+    if len(reminded) == 1:
+        task = reminded[0]
+        return (
+            f"Your turn {number} ended without a report on the task {task['name']}, which {task['by']} gave you. A task owes a report. "
+            f"Follow this turn's guide to report on {task['name']} or ask a question if you need an answer first. "
+            "hammer reminds you once: after another turn without either, whoever gave you the task is told that you went silent."
+        )
+    return (
+        f"Your turn {number} ended without a report on these tasks: {_listed(f'{task['name']} (from {task['by']})' for task in reminded)}. A task owes a report. "
+        "Follow this turn's guide to report on each task or ask a question if you need an answer first. "
+        "hammer reminds you once: after another turn without either, whoever gave you a task is told that you went silent on it."
+    )
 
 
 def _owed(campaign, name, number, completed, result, kinds):
@@ -964,38 +1171,40 @@ def _owed(campaign, name, number, completed, result, kinds):
                 silent.setdefault(by, []).append(task["name"])
             said.append(f"{name}: silent on the task {task['name']} after a reminder; {by} was told")
         changed.append(task)
-    if len(reminded) == 1:
-        task = reminded[0]
-        _deliver(
-            campaign, name, f"hammer reminder, turn {number}",
-            f"Your turn {number} ended without a report on the task {task['name']}, which {task['by']} gave you. A task owes a report. "
-            f"Follow this turn's guide to report on {task['name']} or ask a question if you need an answer first. "
-            "hammer reminds you once: after another turn without either, whoever gave you the task is told that you went silent.",
-        )
-    elif reminded:
-        _deliver(
-            campaign, name, f"hammer reminder, turn {number}",
-            f"Your turn {number} ended without a report on these tasks: {_listed(f'{task['name']} (from {task['by']})' for task in reminded)}. A task owes a report. "
-            "Follow this turn's guide to report on each task or ask a question if you need an answer first. "
-            "hammer reminds you once: after another turn without either, whoever gave you a task is told that you went silent on it.",
-        )
+    if reminded:
+        shared = next((task["request"] for task in reminded if task.get("role")), None)
+        others = [task for task in reminded if not task.get("role")]
+        _deliver(campaign, name, f"hammer reminder, turn {number}", _reminder(number, reminded),
+                 shared=shared, remainder=_reminder(number, others) if shared and others else None)
+
+    def shared_notice(by, names):
+        for task in changed:
+            if task.get("role") and task["by"] == by and task["name"] in names:
+                effect = "holds the shared list" if not task["parallel"] else "holds up tasks that must run alone"
+                return (
+                    f"Shared task {task['name']} {effect} until {name} reports or the operator withdraws the task. "
+                    "Releasing the blocked writer also ends the task. Do not assign it again while it is still held."
+                )
+        return None
+
     for by, names in unfinished.items():
         one = len(names) == 1
         _deliver(
             campaign, by, f"hammer notice, {name} turn {number}",
             f"Turn {number} of {name} ended as {result.get('outcome')} while it had the {'task' if one else 'tasks'} {_listed(names)}: {result.get('reason') or 'no reason was recorded'}. "
-            f"{name} is blocked until the operator retries or releases it. You need not act, unless you want to give {'the task' if one else 'a task'} to another agent under a new task name.",
+            f"{name} is blocked until the operator retries or releases it. "
+            + (shared_notice(by, names) or f"You need not act, unless you want to give {'the task' if one else 'a task'} to another agent under a new task name."),
         )
     for by, names in silent.items():
         one = len(names) == 1
         _deliver(
             campaign, by, f"hammer notice, {name} turn {number}",
             f"{name} ended turn {number} without a report on the {'task' if one else 'tasks'} {_listed(names)}, after one reminder. Its last reply began:\n\n{_said(result.get('reply')) or '(no reply)'}\n\n"
-            + (
+            + (shared_notice(by, names) or (
                 f"The task is marked silent. {name} may still report on it. You can give the work again under a new task name, or ask the operator."
                 if one
                 else f"The tasks are marked silent. {name} may still report on them. You can give the work again under new task names, or ask the operator."
-            ),
+            )),
         )
     for task in changed:
         _write_task(campaign, task)
@@ -1201,7 +1410,8 @@ def decision_brief(campaign, number, items, warning=""):
         "",
         "hammer holds your answer to these rules, and sets aside an answer that breaks one:",
         "",
-        "1. Correct the form, never the meaning. When the agent wrote one of the kinds hammer knows, keep that kind. Give no request the agent did not make.",
+        "1. Correct the form, never the meaning. When the agent wrote one of the kinds hammer knows, keep that kind. Give no request the agent did not make. "
+        "Answer none for shared assignments. Never supply a role or parallel mark for an assignment.",
         "2. Every line of your text must be copied from the agent's reply, word for word. Leave out lines that do not belong; add none and reword none.",
         "3. Every name in a header (an agent, a task, a pair set, the number of a question) must be one from the campaign's names below and one the agent wrote, unless hammer itself names it to you. "
         "The name of a new task is the one exception to the first half: give it the agent's own words for it, in lower case and joined by hyphens, as a task name must be.",
@@ -1242,6 +1452,8 @@ def _reading(campaign, sender, request, decision, reply):
     if decision["problem"]:
         raise store.StoreError(f"the answer of {store.SYSQ} could not be read: {decision['problem']}")
     headers = {key: value for key, value in decision["headers"].items() if key not in _DECISION_HEADERS}
+    if headers.get("kind") == "assign" and any(key in headers or key in request["fields"] for key in ("role", "parallel")):
+        raise store.StoreError(f"{store.SYSQ} cannot supply or redirect shared work or decide which tasks may run in parallel")
     verdict, why = decision["headers"].get("verdict"), decision["headers"].get("why") or ""
     if verdict == "none":
         raise store.StoreError(f"{store.SYSQ} found nothing it could be sure of" + (f": {why}" if why else ""))
@@ -1369,6 +1581,107 @@ def _resolved(campaign, name, turn, by_operator=False):
 # What the operator does
 
 
+def _begin_ending(campaign, task, outcome, **action):
+    """Record an operator action before removing input or clearing a block."""
+    state = _state(campaign)
+    _retire_messages(state, task["request"])
+    state["ending"] = {"task": task["name"], "request": task["request"], "outcome": outcome, **action}
+    _write_state(campaign, state)
+
+
+def _finish_ending(campaign, state):
+    item = state["ending"]
+    task = _task(campaign, item["task"])
+    number, outcome = item["request"], item["outcome"]
+    if not task or task["request"] != number:
+        raise store.StoreError(f"cannot finish {outcome} task for request {number}. Its shared task has changed")
+    # A stop may have left the agent change unfinished. No retry, withdrawal
+    # or new turn can have intervened while this action was outstanding.
+    name = task["agent"]
+    if "input" in item and item["input"] in store.inbox(campaign, name):
+        store.withdraw(campaign, name, item["input"])
+    if "turn" in item and store.read_agent(campaign, name)["status"] == "blocked":
+        store.release(campaign, name, item["turn"])
+    task.update({"state": outcome, "with": None, "reminded": None})
+    _write_task(campaign, task)
+    _deliver(campaign, task["by"], f"hammer task {number}", f"Shared task {task['name']} was {outcome} by the operator. It will not be given again.", counted=False)
+    del state["ending"]
+    _write_state(campaign, state)
+
+
+def _withdraw_problem(campaign, name):
+    """Explain the next safe action. Check again under both locks when withdrawing."""
+    writer = store.read_agent(campaign, name)
+    target = f"{campaign.name} {name}"
+    if writer["status"] == "running":
+        turn = writer["running"]["turn"]
+        return f"writer {name} is running turn {turn}. Wait for it to end or use hammer agent stop {target} --turn {turn}"
+    if writer["status"] == "blocked":
+        return f"writer {name} is blocked. To end the task use hammer agent release {target} --turn {writer['blocked']['turn']}"
+    queued = store.inbox(campaign, name)
+    if queued:
+        return f"writer {name} has queued input. Let it run or take the input back with hammer agent withdraw {target} --input {queued[0]}"
+    if not writer["turns"] or turn_record(campaign, name, writer["turns"]) is None:
+        return f"the last reply of {name} is unread. Wait for the engine or start it with hammer run {campaign.name}"
+    return None
+
+
+def withdraw_task(campaign, number):
+    """Withdraw by assignment number so that a stale button cannot withdraw another task of the same name."""
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+        task = next((t for t in tasks(campaign) if t["request"] == number and t.get("role")), None)
+        if not task or task["state"] not in (WAITING, OPEN, SILENT):
+            raise store.StoreError(f"request {number} has no unfinished shared task. See hammer task list {campaign.name}")
+        if task["state"] in (OPEN, SILENT):
+            name = task["with"]
+            with store.agent_lock(campaign, name):
+                problem = _withdraw_problem(campaign, name)
+                if problem:
+                    raise store.StoreError(problem)
+                _begin_ending(campaign, task, "withdrawn")
+        else:
+            _begin_ending(campaign, task, "withdrawn")
+        recover_shared(campaign)
+        return f"Shared task {task['name']} was withdrawn. {task['by']} will be told."
+
+
+def withdraw_input(campaign, name, number=None):
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+
+        def before(taken):
+            for task in tasks(campaign):
+                if task.get("role") and task["with"] == name and task.get("input") == taken:
+                    if store.read_agent(campaign, name)["status"] == "blocked":
+                        raise store.StoreError(f"release {name} first. A partial retry could restore this input")
+                    _begin_ending(campaign, task, "withdrawn", input=taken)
+
+        result = store.withdraw(campaign, name, number, before=before)
+        recover_shared(campaign)
+        return result
+
+
+def retry(campaign, name, new_session=False, turn=None):
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+        return store.retry(campaign, name, new_session, turn)
+
+
+def release(campaign, name, turn=None):
+    with store.requests_lock(campaign):
+        recover_shared(campaign)
+
+        def before(blocked):
+            for task in tasks(campaign):
+                if task.get("role") and task["with"] == name:
+                    _begin_ending(campaign, task, "released", turn=blocked)
+
+        result = store.release(campaign, name, turn, before=before)
+        recover_shared(campaign)
+        return result
+
+
 def _waiting(campaign, number, kinds, verb):
     request = read(campaign, number)
     if request["state"] == SUGGESTED:
@@ -1422,6 +1735,7 @@ def answer(campaign, number, text):
 def apply(campaign, number):
     """Take a reading by sys-q that waited for the operator, and act on it; return what to tell them."""
     with store.requests_lock(campaign):
+        recover_shared(campaign)
         request = _suggested(campaign, number)
         headers = {"kind": request["kind"], **{key: str(value) for key, value in request["fields"].items()}}
         try:
@@ -1463,21 +1777,31 @@ def summary(campaign):
     """Return what the page and the commands show of requests and tasks: what waits, what is held back, and the work."""
     found = listing(campaign)
     state = _state(campaign)
+    current = store.open_campaign(campaign.home, campaign.name)
+    work = tasks(campaign)
+    reasons = _wait_reasons(current, work, state, found)
+    shown = []
+    for task in work:
+        row = {key: task.get(key) for key in ("name", "by", "agent", "pair", "with", "state", "rounds", "reminded", "request")}
+        if task.get("role"):
+            row.update(role=task["role"], parallel=task["parallel"])
+            if task["state"] in (OPEN, SILENT):
+                row["withdraw_problem"] = _withdraw_problem(campaign, task["with"])
+            if task["state"] == WAITING:
+                row["reason"] = reasons[task["request"]]
+        shown.append(row)
     return {
         "waiting": [card(campaign, request) for request in found if request["state"] == WAITING],
         # Readings by sys-q that the operator applies or sets aside, and what sys-q is being asked about now.
         "suggested": [card(campaign, request) for request in found if request["state"] == SUGGESTED],
         "deciding": [card(campaign, request) for request in found if request["state"] == DECIDING],
-        "decisions": store.open_campaign(campaign.home, campaign.name).decisions,
+        "decisions": current.decisions,
         "held": len(state["held"]),
         # Whom each held message is for, and the request it came from.
         "holding": [{"to": item["to"], "request": item.get("request")} for item in state["held"]],
         "passed": state["passed"],
-        "limit": store.open_campaign(campaign.home, campaign.name).agent_message_limit,
-        "tasks": [
-            {key: task.get(key) for key in ("name", "by", "agent", "pair", "with", "state", "rounds", "reminded", "request")}
-            for task in tasks(campaign)
-        ],
+        "limit": current.agent_message_limit,
+        "tasks": shown,
         "questions": [request["number"] for request in found if _unanswered(request)],
         # Changes whenever a request is made or decided, so the page knows to read the turns again.
         "stamp": "/".join(str(sum(1 for request in found if request["state"] == state)) for state in STATES),
@@ -1497,6 +1821,8 @@ def line(request):
     if kind == "add-agent":
         return f"add {fields['name']} as {fields['role']}" + (f" of pair set {fields['set']}" if fields.get("set") else "")
     if kind == "assign":
+        if fields.get("role"):
+            return f"shared task {fields['task']} for a free peer writer" + (" (parallel)" if fields.get("parallel") == "yes" else " (alone)")
         return f"task {fields['task']} for " + (f"the pair {fields['pair']}" if fields.get("pair") else fields["to"])
     if kind == "report":
         return f"task {fields['task']}: {fields['outcome']}"
@@ -1539,7 +1865,7 @@ Free text.
 
 GUIDE = {
     "add-agent": "kind: add-agent. Headers: name and role, and set for a peer role; tool and model may be added as suggestions, which the operator may change. Text: what the agent is for. It waits for the operator's approval.",
-    "assign": "kind: assign. Headers: task, a short name of lower-case words joined by hyphens, and either to, naming an agent, or pair, naming a pair set. Text: the whole brief, because the agent sees nothing else of yours.",
+    "assign": "kind: assign. Headers: task, a short name of lower-case words joined by hyphens, and exactly one of to (agent), pair (pair set) or role: peer-writer (next free writer). Only with role, add parallel: yes for independent tasks safe to run together in one directory. Otherwise each runs alone among shared tasks. Text: the whole brief.",
     "report": "kind: report. Headers: task and outcome (done, failed or blocked; a pair's reviewer uses agree or changes). Text: what you did and how you checked it.",
     "ask": "kind: ask. Headers: none, or to, naming an agent or operator; without it the question goes to {asked}. Text: the question. You are given the answer in a later turn.",
     "answer": "kind: answer. Headers: question, the number of the request that asked you. Text: the answer.",
@@ -1612,6 +1938,7 @@ def tool_guide(agent, provider):
     ]
     if coordinator:
         lines += [
+            f"For a shared task call {prefix}assign_task with role peer-writer instead of to or pair. Only mark parallel yes when the task can safely overlap other marked work in the same directory.",
             f"For a pair call {prefix}add_agent twice with different names and the same set, one peer-writer and one peer-reviewer. "
             "Assign work in a later turn after the operator approves both.",
             "Keep exact tool and model names the operator gave you, even if a model is unlisted. For a description, "
@@ -1657,6 +1984,7 @@ def standing(campaign, agent, lookup=False):
     """Return what this agent should know of the campaign now: for a coordinator the agents and the work, for another its own tasks."""
     name, lines = agent["name"], []
     every = tasks(campaign)
+    records = listing(campaign)
     if lookup or agent.get("role") == "coordinator":
         lines += ["## The campaign now", "", "Agents:"]
         for other in store.agents(campaign):
@@ -1665,9 +1993,20 @@ def standing(campaign, agent, lookup=False):
             lines.append(f"- {other['name']}: {store.assigned(other)}" + (" (you)" if other["name"] == name else f", {store.status(campaign, other)}"))
         mine = [task for task in every if task["by"] == name]
         if mine:
+            reasons = {}
+            if any(task["state"] == WAITING for task in mine):
+                reasons = _wait_reasons(store.open_campaign(campaign.home, campaign.name), every, _state(campaign), records)
             lines += ["", "Tasks you gave:"]
-            lines += [f"- {task['name']}: {task['state']}" + (f", with {task['with']}" if task["with"] else "") + (f", pair {task['pair']['set']}, round {task['rounds']} of {ROUNDS}" if task["pair"] else "") for task in mine]
-        waiting = [request for request in listing(campaign) if request["state"] in (WAITING, SUGGESTED) and request["from"] == name]
+            for task in mine:
+                detail = f", with {task['with']}" if task["with"] else ""
+                if task["pair"]:
+                    detail += f", pair {task['pair']['set']}, round {task['rounds']} of {ROUNDS}"
+                if task.get("role"):
+                    detail += ", shared, " + ("parallel" if task["parallel"] else "alone")
+                    if task["state"] == WAITING:
+                        detail += f", {reasons[task['request']]}"
+                lines.append(f"- {task['name']}: {task['state']}{detail}")
+        waiting = [request for request in records if request["state"] in (WAITING, SUGGESTED) and request["from"] == name]
         if waiting:
             lines += ["", "Waiting for the operator: " + ", ".join(f"request {request['number']} ({TITLES[request['kind']]})" for request in waiting) + ". You are told when they are decided."]
         elif lookup:
@@ -1677,7 +2016,7 @@ def standing(campaign, agent, lookup=False):
         lines += ["" if lines else "## Your tasks", *([] if lines else [""]), "Tasks you have, each of which owes a report: " + ", ".join(f"{task['name']} (from {task['by']})" for task in held) + "."]
     elif lookup:
         lines.append("Tasks you have: none.")
-    asked = [request for request in listing(campaign) if request["kind"] == "ask" and request["state"] == DONE and not request.get("answered") and request["fields"].get("to") == name]
+    asked = [request for request in records if request["kind"] == "ask" and request["state"] == DONE and not request.get("answered") and request["fields"].get("to") == name]
     if asked:
         lines += ["", "Questions put to you and not answered: " + ", ".join(f"request {request['number']} from {request['from']}" for request in asked) + "."]
     elif lookup:

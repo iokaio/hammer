@@ -384,8 +384,16 @@ There are six kinds of request. A coordinator may ask for a new agent
 (`add-agent`) and give work to an agent or a pair (`assign`). Any agent may
 report on a task (`report`), ask an agent or you a question (`ask`), answer
 one (`answer`) and record a decision in its own ledger (`note`). hammer
-queues each as input for the agent it names, checks that every task is
+queues work for the agent it names, checks that every task is
 reported, and tells an agent what it refused and why.
+
+For a list of tasks any peer writer can do, ask the coordinator to use
+`role: peer-writer` in place of `to` or `pair`. hammer gives each task a
+turn of its own, in order, as writers become free. Only tasks marked
+`parallel: yes` can run beside other marked tasks. Work given by name can
+still overlap them. All agents use the same directory, so check which
+files each may touch. [Managing shared tasks](docs/how-to-use.md#shared-tasks)
+explains what to do when the list stops moving.
 
 A new agent and a question for you wait until you decide, on the page or
 with `hammer request approve`, `decline` or `answer`. No request can change
@@ -531,6 +539,7 @@ hammer request apply CAMPAIGN N                # act on a request as SysQ read i
 hammer request keep CAMPAIGN N                 # set SysQ's reading aside; the request ends as written
 hammer request carry-on CAMPAIGN               # deliver the messages held at the limit
 hammer task list CAMPAIGN [--json]             # the tasks agents gave each other
+hammer task withdraw CAMPAIGN N                # shared work still waiting or with an idle writer, by request number
 hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input
 hammer view CAMPAIGN [--port N] [--no-browser] # the campaign in your browser
 hammer status examples/plan.json               # show a plan status file

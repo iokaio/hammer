@@ -506,6 +506,10 @@ class ReadingTests(CommandCase):
                 if action in ("allow-tools", "agent-tools"):
                     self.assertIn(action, parser.groups["campaign"]._subparsers._group_actions[0].choices)
                     continue
+                if action == "withdraw-task":
+                    parsed = parser.parse_args(["task", "withdraw", "work", "7"])
+                    self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("withdraw", "work", 7))
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)

@@ -50,11 +50,13 @@ TOOLS = [
     ),
     _tool(
         "assign_task",
-        "Coordinator only. Give work to one agent or a pair after this turn. Supply exactly one of to and pair.",
+        "Coordinator only. Supply exactly one of to, pair or role. A shared task waits for a free peer writer.",
         ("task", "text"),
         task=_string("A task name in lower-case words joined by hyphens."),
         to=_string("The agent to do the work."),
         pair=_string("The set of a writer and reviewer."),
+        role={"type": "string", "enum": ["peer-writer"]},
+        parallel={"type": "string", "enum": ["yes", "no"], "description": "Only with role. Use yes only for independent work that may overlap other marked tasks in the same workspace. Default no."},
         text=_string("The complete brief for the task."),
     ),
     _tool(

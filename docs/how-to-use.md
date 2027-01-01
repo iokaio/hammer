@@ -504,6 +504,7 @@ while the engine runs:
 | Choose what hammer does with a request it cannot read | `hammer campaign decisions notes off`, `suggest` or `apply` |
 | Tell SysQ how you want unclear requests read | `hammer agent note notes sys-q "..."` |
 | See the tasks agents gave each other | `hammer task list notes` |
+| Withdraw shared work by assignment request number | `hammer task withdraw notes N` |
 | Give agents hammer's tools or use request blocks only | `hammer campaign agent-tools notes on` or `off` |
 
 ### 7. Let agents work together
@@ -542,7 +543,7 @@ request work either way.
 | Kind | What it asks | Who may use it | What hammer does |
 | --- | --- | --- | --- |
 | `add-agent` | A new agent with a name and a role | A coordinator | Waits for you to approve or decline |
-| `assign` | Work for an agent or a pair, as a named task | A coordinator | Queues it as the agent's input; the task owes a report |
+| `assign` | Work for an agent, a pair or the next free peer writer | A coordinator | Queues named work or adds a shared task to the list. Each task owes a report. |
 | `report` | The outcome of a task | Any agent | Queues it for whoever gave the task |
 | `ask` | A question for an agent or for you | Any agent | Queues it for the agent, or waits for your answer |
 | `answer` | The answer to another agent's question | Any agent | Queues it for the agent that asked |
@@ -691,7 +692,46 @@ hammer agent add notes reviewer --role peer-reviewer --set default
 All agents work in the one workspace, so a coordinator is told to give
 writers work on different files.
 
-**The limit.** Agents may pass each other 30 messages in a campaign.
+#### Shared tasks
+
+Tell the coordinator which work any writer can do and what may run
+together. For example, “Give the next free peer writers the two chapters
+to check, one task each. They may run in parallel. Then have one writer
+check the index alone.” The coordinator can give all three tasks in one
+turn. Each shared task goes to one writer without a pair review.
+
+Open **Work** or run `hammer task list notes`. Read down the list in
+request order. **Parallel** means the task may run alongside other
+marked tasks. **Alone** means it waits for earlier shared work to end
+and keeps later shared tasks waiting. hammer cannot tell which files
+overlap. Named and operator input can run alongside either kind.
+
+The coordinator uses `role: peer-writer` and marks independent work
+with `parallel: yes`. See [the request block](how-it-works.md#how-a-free-writer-gets-the-next-task)
+or [the tool call](mcp.md#giving-work-to-the-next-free-writer).
+
+| What you see | What to do |
+| --- | --- |
+| No peer writer | Add a peer writer or approve a request for one. Start `hammer run notes` if no engine is running. |
+| No free writer | Read the reason beside each writer's name. For an unanswered question, the list names the agent who owes the answer or gives you the command to answer it yourself. |
+| Message limit | Choose **Let the agents carry on** or run `hammer request carry-on notes`. A zero limit must first be raised. |
+| Writer blocked | **Retry** keeps the task with that writer. **Release** drops the failed input and ends the shared task, even if the failure came in a later turn. |
+| Open or silent | Ask the writer to report or withdraw the task once the writer is idle. |
+
+Choose **Withdraw task** or run `hammer task withdraw notes 7` if the
+assignment request is 7. You can withdraw waiting work at once. For an
+open or silent task, the writer must be idle with an empty inbox and
+hammer must have read its last reply. Taking back the queued assignment
+itself also ends the task. The coordinator hears of withdrawal or release
+without using a message. Neither reverses edits or reassigns the task.
+
+An unanswered question still keeps the writer busy after the task ends.
+If an agent owes the answer, ask it to answer by request number. If you
+owe it, use the answer box or the command in the list.
+
+#### The limit
+
+Agents may pass each other 30 messages in a campaign.
 Tasks, reports, questions, answers, reminders, notices and follow-ups
 on promises count. hammer holds the ones after that
 and says so in the status and on the page, so that two agents cannot

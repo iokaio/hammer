@@ -343,6 +343,7 @@ class Engine:
         self._threads = {}
         self._stopped_by_operator = set()
         self._unread = {}
+        self._waiting = None
 
     def run(self, watch=False, until=None):
         """Run turns until no agent has input left; with ``watch``, keep waiting for more.
@@ -354,6 +355,9 @@ class Engine:
         with Lock(self.campaign):
             self._stop.clear()
             self._offers = None
+            self._waiting = None
+            with store.requests_lock(self.campaign):
+                requests.recover_shared(self.campaign)
             self._recover()
             try:
                 while True:
@@ -378,6 +382,7 @@ class Engine:
                 # stopped before its tool started, gets its outcome now.
                 self._running.clear()
                 self._recover()
+            self._shared(stopping=True)
             return [agent["name"] for agent in store.agents(self.campaign) if agent["status"] == "blocked"]
 
     def _recover(self):
@@ -443,7 +448,20 @@ class Engine:
                 with concurrent.futures.ThreadPoolExecutor(len(keys)) as pool:
                     self._offers = dict(zip(keys, pool.map(self._models, keys)))
             started += self._start(name)
+        # Earlier input takes priority. Assign only as many shared tasks as can start now.
+        while len(self._running) < self.campaign.concurrency:
+            name = self._shared()
+            if not name:
+                break
+            started += self._start(name)
         return started
+
+    def _shared(self, stopping=False):
+        name, reason = requests.dispatch(self.campaign, limited=self._only is not None, stopping=stopping)
+        if reason and reason != self._waiting:
+            self._report(reason)
+        self._waiting = reason
+        return name
 
     def _instructions(self, agent, resume, provider):
         """Name one request method for this turn, after the launch options are known."""
@@ -474,7 +492,7 @@ class Engine:
 
     def _start(self, name):
         """Start the agent's next turn; return whether a turn was begun."""
-        with store.agent_lock(self.campaign, name):
+        with requests.turn_lock(self.campaign, name):
             # Read again under the lock: a command may have changed the agent.
             agent = store.read_agent(self.campaign, name)
             if agent["status"] != "idle" or not store.inbox(self.campaign, name):

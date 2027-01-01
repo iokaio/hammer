@@ -61,7 +61,7 @@ What exists
       the name or the role.
     - A **profile** is the operator's named choice of tool, model and effort
       for an agent that has none of the roles.
-    - A **turn** is one run of the agent's tool on everything queued for it,
+    - A **turn** is one run of the agent's tool on queued input,
       from start to exit. The first turn starts a session and later turns
       resume it.
     - An **outcome** is how a turn ended: ``completed``, ``failed``,
@@ -142,7 +142,7 @@ What exists
     Checks requests from calls and from blocks tagged ``hammer-request``
     in the final reply. When the turn ends it records the requests, holds
     new agents and questions for the operator, adds notes to the sender's
-    ledger and queues work for the agent named. It keeps the tasks, checks
+    ledger and queues named work or records a shared task. It keeps the tasks, checks
     what each turn owed for them, passes a pair's reports between writer
     and reviewer, and holds messages between agents at the campaign's
     limit. It also writes the part of a brief that tells an agent how to
@@ -353,7 +353,7 @@ file, recovery finds existing requests by sender, turn and index. An
 unread result must be processed before that agent starts another turn.
 
 What a request may do is narrow. Adding an agent, and a question put to the
-operator, wait for the operator. A task, a report, a question to another
+operator, wait for the operator. A named task, a report, a question to another
 agent and an answer are carried out by queueing input for the agent named,
 exactly as ``hammer agent send`` would, and a note is added to the sender's
 own ledger. No request changes what tools may do, another agent's tool or
@@ -362,6 +362,32 @@ queued because an agent asked counts against the campaign's limit, 30 by
 default; at the limit such inputs wait until the operator lets the agents
 carry on. Reading a turn's requests twice changes nothing, so an engine
 stopped between recording a turn and reading its reply loses none.
+
+An assignment with ``role: peer-writer`` creates a waiting task in request
+order. After scheduling queued input, a campaign engine uses free slots
+to give each waiting task its own turn. Engines restricted to selected
+agents make no new assignments. Only tasks explicitly marked
+``parallel: yes`` can overlap other marked tasks. A failed turn or silence
+keeps the writer and the restriction until resolution. Named work is
+independent. The coordinator must check for workspace conflicts.
+
+Under the requests lock, then the writer's lock, the engine checks for
+an empty inbox and reserves an input number. One atomic replacement of
+``requests/state.json`` saves the assignment request, writer and input
+number together with the message charge. The engine writes the task,
+publishes that input and clears the handoff. Recovery finishes the same
+handoff before taking or withdrawing input. The input number isolates
+the task from later input, even on retry. Release and withdrawal also
+record their intent before changing the writer, then close the task
+and notify the giver. Withdrawing open or silent work requires an idle
+writer, an empty inbox and a recorded reading of the latest reply.
+At the message limit a waiting task stays unassigned. A held reminder
+or answer for a shared assignment carries its request number so that
+ending the task removes only its part of held input. An answer is tied
+to the assignment only if the writer owed that task alone when asking.
+Outstanding questions still prevent a handoff. The engine, operator
+and coordinator see the same reasons for waiting. Earlier campaigns
+need no conversion.
 
 A task owes a report. The engine checks this when the holder's turn ends:
 a turn that ends with neither a report nor a question is reminded once,
@@ -415,7 +441,8 @@ completed turn that owed a report and held neither a report nor a
 question, where hammer would otherwise send its one reminder. A request
 refused for what it asks (a kind the sender may not use, a taken name, a
 task that is open, a question already answered) is refused as before and
-never reaches SysQ.
+never reaches SysQ. A malformed shared assignment is refused directly.
+SysQ cannot supply a shared assignment or mark work for parallel execution.
 
 SysQ answers with a fenced block tagged ``hammer-decision`` for each
 request: its number, a verdict ``repair`` or ``none``, a reason, and for

@@ -416,6 +416,8 @@
       <p>An unclear request block or a report in plain words need not be lost. hammer has an agent of its own, <strong>SysQ</strong>, and asks it what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. An agent that ends a turn without one is reminded once; after that the task is marked silent and whoever gave it is told. <strong>Work</strong>, under Agents, lists the tasks. So that agents never spend turns on each other without end, hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
       <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
+      <p>A coordinator can give work to the next free peer writer. Each shared task gets its own turn. Only shared tasks marked <strong>parallel</strong> may run together. Work sent by name can still overlap them. Check which files each writer may change.</p>
+      <p><strong>Work</strong> and <code data-command="task list NAME"></code> show why tasks wait and who owes each answer. Use <strong>Withdraw task</strong> or <code data-command="task withdraw NAME N"></code> with the assignment request number. You can withdraw waiting work, or an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Taking back the task input or releasing the blocked writer ends the task too. Retry keeps it with that writer. Outstanding questions still need answers.</p>
       <h3>The words used here</h3>
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
@@ -795,7 +797,7 @@
       add("release", "Release without retrying", (button) => act("release", agent.name, button));
       region.append(item);
     });
-    if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input, so the agent goes on to what is queued next. Either way the turn that ended stays on record."));
+    if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input and ends any shared task the writer holds. Either way the turn that ended stays on record."));
     // What agents asked for that only the operator can decide. The request itself, under its turn, has the buttons.
     asked.waiting.forEach((request) => {
       const item = make("div", "item");
@@ -953,15 +955,37 @@
     box.dataset.drawn = wanted;
     box.hidden = !asked.tasks.length && !asked.passed && !asked.held;
     const open = asked.tasks.filter((task) => task.state === "open" || task.state === "silent").length;
-    setText($("work-title"), asked.tasks.length ? "Work: " + plural(asked.tasks.length, "task") + ", " + open + " open" : "Work");
+    const waiting = asked.tasks.filter((task) => task.state === "waiting").length;
+    setText($("work-title"), asked.tasks.length ? "Work: " + plural(asked.tasks.length, "task") + ", " + open + " open" + (waiting ? ", " + waiting + " waiting" : "") : "Work");
     const list = $("work-list");
     list.replaceChildren();
     asked.tasks.forEach((task) => {
       const row = make("p", "task");
-      const who = task.pair ? "pair " + task.pair.set + ": " + task.pair.writer + " writes, " + task.pair.reviewer + " reviews, round " + task.rounds + " of 3" : "for " + task.agent;
+      let who = task.pair ? "pair " + task.pair.set + ": " + task.pair.writer + " writes, " + task.pair.reviewer + " reviews, round " + task.rounds + " of 3" : "for " + task.agent;
+      if (task.role) {
+        who = task.parallel ? "shared, parallel" : "shared, alone";
+        if (task.agent && !task.with) who += " · given to " + task.agent;
+        if (task.reason) who += " · " + task.reason;
+      }
       row.append(make("strong", "", task.name), make("span", "pill " + task.state, task.state), make("span", "who", (task.with ? "with " + task.with + " · " : "") + who + " · given by " + task.by + ", request " + task.request));
+      if (task.role && ["waiting", "open", "silent"].includes(task.state)) {
+        const button = make("button", "", "Withdraw task");
+        button.setAttribute("aria-label", "Withdraw task " + task.name);
+        if (task.withdraw_problem) {
+          button.disabled = true;
+          button.title = task.withdraw_problem;
+        }
+        const error = make("span", "error");
+        button.addEventListener("click", () => decide("withdraw-task", task.request, {}, button, error));
+        row.append(button, error);
+      }
       list.append(row);
     });
+    if (waiting && !asked.held && asked.passed >= asked.limit && asked.limit > 0) {
+      const button = make("button", "", "Let the agents carry on");
+      button.addEventListener("click", () => carryOn(button));
+      list.append(button);
+    }
     list.append(make("p", "facts", "Messages between agents: " + asked.passed + " of " + asked.limit + " passed" + (asked.held ? ", " + asked.held + " held" : "") + ". At the limit hammer holds the next ones until you let the agents carry on."));
   }
 

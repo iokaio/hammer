@@ -49,7 +49,7 @@ positive integer. Only `text` may run to several lines.
 | `list_models` | *tool* | Names the AI tools hammer accepts and the campaign's default tool and model. With `tool`, returns suggested models and their source, or says the tool is missing. An unknown tool gets the accepted names. |
 | `show_campaign` | none | Shows the agents and pairs, the caller's tasks, the questions it must answer and its requests that wait for you. |
 | `add_agent` | name, role, *set*, *tool*, *model*, *text* | A coordinator asks you to add an agent. The tool and model are suggestions you can change. Use `text` to explain the job. An existing name or an unknown role is refused. |
-| `assign_task` | task, text, either to or pair | A coordinator gives the full brief in `text`. Name another agent in `to` or a pair set in `pair`. An open task name or a pair without exactly one writer and one reviewer is refused. |
+| `assign_task` | task, text, one of to, pair or role, *parallel* | A coordinator gives the full brief in `text`. Use `to` for an agent, `pair` for a named pair set or `role` for the next free peer writer. Only `role` accepts `parallel`. |
 | `report_task` | task, outcome, text | Reports on a task the caller holds. The outcome is `done`, `failed` or `blocked`. The reviewer of a pair uses `agree` or `changes` in place of `done`. |
 | `ask_question` | text, *to* | Set `to` to another agent's name or `operator` for you. If omitted, the question goes to you unless a non-coordinator is asking and the campaign has exactly one coordinator. Then it goes to that coordinator. |
 | `answer_question` | question, text | Gives the answer to the agent that asked. The number must identify an unanswered question put to the caller. |
@@ -62,7 +62,7 @@ with that purpose.
 Agent, task and pair set names use lower-case letters and digits, with
 single hyphens between words. The limit is 64 characters including the
 hyphens. The name `sys-q` is reserved
-for hammer's own agent. Choose `coordinator`, `coordinator-reviewer`,
+for hammer's own agent. For `add_agent`, choose `coordinator`, `coordinator-reviewer`,
 `troubleshooter`, `peer-writer` or `peer-reviewer` for the role. Only the
 last two take a `set`. Omit it to use the pair set named `default`.
 
@@ -70,12 +70,38 @@ An agent cannot address work or a question to itself or SysQ. A task
 report must name a task the caller currently holds and an outcome allowed
 for that task. A new agent awaiting approval cannot receive work yet.
 
+### Giving work to the next free writer
+
+The coordinator can call `assign_task` once per task in the same turn.
+These arguments put a task on the [shared list](how-to-use.md#shared-tasks).
+
+```json
+{"task":"check-index","role":"peer-writer","parallel":"yes","text":"Check links in index.md. Report broken links. Change no files."}
+```
+
+Only `peer-writer` is accepted for `role` in `assign_task`. A writer
+reports directly to the coordinator. If the campaign has no peer writer,
+the call says so and the task waits. New writers need approval. Use `"yes"` only
+when the task can safely overlap all other marked work. Omit `parallel`
+or use `"no"` to run alone among shared tasks. Work sent by name is
+independent of this rule. hammer cannot detect file conflicts.
+
+The assignment reserves its task name while waiting, open or silent.
+`show_campaign` shows the giver the state, who has each task and why
+shared tasks wait. An outstanding question can keep a writer busy after
+it reports. The list gives the question number and who owes the answer.
+Use `answer_question` for questions put to you. The
+handoff costs one message when a writer is chosen. At the limit the
+task waits without a writer. The engine starts a separate turn for
+each task. The writer reports with `report_task` as usual.
+
 ### What it is told
 
 | Answer | Meaning |
 | --- | --- |
 | `Request accepted for processing when this turn completes. Do not repeat it in your reply.` | It passed the checks. hammer carries it out when the turn completes. |
 | `Request accepted. It will wait for the operator when this turn completes.` | It passed the checks. You will decide. |
+| Acceptance followed by “The campaign has no peer writer yet.” | The shared task will wait for a writer. |
 | Anything else from a request | Refused. The text says why and, where it can, what would be accepted. |
 
 **Acceptance means the request is saved for the end of the turn.** hammer

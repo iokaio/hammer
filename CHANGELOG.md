@@ -52,6 +52,13 @@ stays `9000.42.N` for good: each release adds one to the last number.
   operator a question, answer one, and record a decision in its own ledger.
   hammer queues each as input for the agent it names and tells an agent
   what it refused, and why.
+- A coordinator can give a list of tasks to the next free peer writers
+  with `role: peer-writer` in `assign_task` or an `assign` block. Each
+  handoff counts as one message and gets a separate turn. Only shared
+  tasks marked `parallel: yes` may run together. **Work** and
+  `hammer task list` show why tasks wait and who owes each answer.
+  Withdraw waiting work or a task with an idle writer there or with
+  `hammer task withdraw NAME N`.
 - The coordinator's guide to request blocks lists tools and models so it
   can request a pair without running a lookup that needs approval and can
   end the turn. You still approve each agent and can change either choice.

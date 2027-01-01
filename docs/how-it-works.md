@@ -375,7 +375,8 @@ hammer keeps the session's identity and resumes it by that.
 
 ![The path from queued input through a turn to a completed turn or a blocked agent](diagrams/13-engine-turn.png)
 
-One turn takes everything queued for the agent at that moment, in order. The
+One turn normally takes everything queued for the agent in order. A shared
+task gets a turn of its own, so later input waits for the next turn. The
 prompt on the command line is one line naming the brief file. The tool runs
 in the campaign's workspace and is granted the agent's directory where it
 documents a way to grant one. Each brief names the workspace and tells
@@ -878,7 +879,7 @@ turn's `result.json`.
 | Kind | Headers it must have | Headers it may have | Who may use it | What hammer does |
 | --- | --- | --- | --- | --- |
 | `add-agent` | `name`, `role` | `set` for a peer role; `tool` and `model` as suggestions | A coordinator | Holds it until you approve or decline |
-| `assign` | `task`, and one of `to` and `pair` | | A coordinator | Makes the task and queues it for the agent, or for the writer of the pair |
+| `assign` | `task` and exactly one of `to`, `pair` or `role` | `parallel` with `role` only | A coordinator | Queues named work or puts the task on the shared list |
 | `report` | `task`, `outcome` | | The agent that has the task | Ends the task and queues the report for whoever gave it; in a pair, passes it to the other member |
 | `ask` | | `to`, naming an agent or `operator` | Any agent | Queues the question for the agent, or holds it until you answer |
 | `answer` | `question`, the number of the request that asked | | The agent the question was put to | Queues the answer for the agent that asked |
@@ -886,6 +887,55 @@ turn's `result.json`.
 
 Every kind but `add-agent` must have text under its headers. A reply may
 hold up to 20 requests.
+
+### How a free writer gets the next task
+
+A coordinator can put several blocks like this in one reply, or make
+the same requests with [assign_task](mcp.md#giving-work-to-the-next-free-writer).
+
+````text
+```hammer-request
+kind: assign
+task: check-index
+role: peer-writer
+parallel: yes
+
+Check links in index.md. Report broken links. Change no files.
+```
+````
+
+Each shared task reserves its name and waits in request order. The
+engine starts queued input first, then uses the remaining slots for
+shared tasks. An engine running only selected agents, as in `hammer ask`,
+makes no new handoffs. A writer need never ask for the next task.
+
+hammer looks across pair sets for an idle peer writer with an empty
+inbox, no held input, no unread reply or pending decision, and no
+question awaiting an answer in either direction. A writer on an open
+or silent task stays busy, including during pair review. If several
+qualify at once, the first by name gets the task. If no writer qualifies
+the list waits. A request for a new writer still waits for your approval.
+
+Only tasks marked `parallel: yes` may overlap one another. An omitted
+mark or `parallel: no` makes the task wait for earlier shared tasks and
+keeps later ones behind it. Named work and your input can still run
+alongside shared work. hammer cannot tell which files overlap.
+
+A shared handoff counts as one message. At the limit it stays on the
+list without a recipient. Once assigned, the task stays with the writer
+through questions, a failed turn, retries and silence. A report ends
+it, including a report of `failed` or `blocked`. Release, withdrawal of
+the task input or [withdrawal of the shared task](how-to-use.md#shared-tasks)
+also ends it and tells the coordinator without charging a message.
+
+You can withdraw a waiting task immediately. For an open or silent task,
+hammer checks that the writer is idle with no queued input and has had
+its last reply read. When the task ends, hammer removes its reminders
+held at the limit and any held answers to questions asked while the
+writer owed only that shared task. Other messages and parts of reminders
+for named work stay in order. Recorded answers remain in the requests.
+Unanswered questions still need answers, even after a report. The task
+list and the coordinator's brief identify who owes each answer.
 
 ### What hammer refuses in a request
 
@@ -910,6 +960,11 @@ That is a block:
 - that is addressed to hammer's own agent;
 - that is the twenty-first of a reply.
 
+hammer also refuses a malformed shared assignment directly. Only
+`role: peer-writer` and the marks `yes` and `no` are allowed. SysQ
+cannot supply a shared assignment, redirect one to an agent or decide
+which tasks may overlap.
+
 **A block whose form is wrong is refused too, unless the campaign asks
 SysQ first.** A new campaign does, and
 [When hammer cannot read a request](#when-hammer-cannot-read-a-request)
@@ -921,8 +976,8 @@ describes it. That is a block:
 - with a header its kind does not have, or without one it must have, or
   without text where its kind needs text;
 - that adds an agent whose role is unknown;
-- that gives a task under a name that is not lower-case words joined by
-  hyphens, or to both or neither of an agent and a pair;
+- that gives a named assignment under a malformed task name or names
+  both an agent and a pair, or neither.
 - that gives a task or puts a question to an agent that does not exist;
 - that reports on a task that does not exist, or with an outcome it may
   not use;

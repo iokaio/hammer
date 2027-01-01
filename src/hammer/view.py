@@ -40,9 +40,9 @@ DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on", "allow-tools", "agent-tools")
-# The actions that decide what agents asked for: each is the hammer request command of the same name.
-REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on")
+# Actions that address an assignment or another request by number, or reset the campaign count.
+REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on", "withdraw-task")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", *REQUEST_ACTIONS, "allow-tools", "agent-tools")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
 SCOPES = ("home", "campaign")
@@ -580,7 +580,7 @@ def add(campaign, name, role, pair_set=None, tool=None, model=None):
 
 def withdraw(campaign, name, number=None):
     """Take a queued input back, as ``hammer agent withdraw`` does; return what to tell the operator and the text."""
-    number, text = store.withdraw(campaign, name, number)
+    number, text = requests.withdraw_input(campaign, name, number)
     return {"message": f"Took back input {store.ordinal(number)} from {name}; no turn will be given it.", "text": text}
 
 
@@ -598,10 +598,10 @@ def act(campaign, action, name, text="", turn=None):
         store.note(campaign, name, text)
         return f"Recorded in the ledger of {name}."
     if action in ("retry", "retry-fresh"):
-        store.retry(campaign, name, new_session=action == "retry-fresh", turn=turn)
+        requests.retry(campaign, name, new_session=action == "retry-fresh", turn=turn)
         return f"{name} will receive its unfinished input again in a new turn{' of a fresh session' if action == 'retry-fresh' else ''}."
     if action == "release":
-        store.release(campaign, name, turn=turn)
+        requests.release(campaign, name, turn=turn)
         return f"{name} is no longer blocked; its unfinished input was not queued again."
     if action == "renew":
         store.renew(campaign, name)
@@ -617,6 +617,8 @@ def decide(campaign, action, number=None, text="", tool="", model=""):
         return requests.carry_on(campaign)
     if number is None:
         raise store.StoreError(f"name the request to {action}, by its number")
+    if action == "withdraw-task":
+        return requests.withdraw_task(campaign, number)
     if action == "approve":
         if tool and tool not in [item.key for item in providers.PROVIDERS]:
             raise store.StoreError(f"the tool {tool!r} is not one hammer knows; the tools are: {', '.join(item.key for item in providers.PROVIDERS)}")

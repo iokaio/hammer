@@ -147,7 +147,8 @@ hammer config set models.TOOL MODEL</pre>
     <li><strong>A request block that is written wrongly need not be lost.</strong> When a block has the wrong form or an agent reports only in plain words, hammer asks an agent of its own, <strong>SysQ</strong>, what was meant. SysQ decides nothing: hammer takes its answer only if it passes the same rules, keeps what the agent asked and uses the agent's own words. The request then says that SysQ read it, and SysQ is in the list of agents, where its turns show what hammer sent it and what it answered. A reading that gives an agent new work waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. <code>hammer campaign decisions NAME suggest</code> makes every reading wait for you, and <code>off</code> asks SysQ nothing. SysQ's name in commands is <code>sys-q</code>, which no agent of yours can have.</li>
     <li><strong>Agents cannot keep each other busy without end.</strong> After 30 messages between them, hammer holds the next ones until you press <strong>Let the agents carry on</strong>. <code>hammer campaign limit NAME N</code> changes the number, and 0 holds every message for you.</li>
   </ul>
-  <p>All agents of a campaign work in the same directory, so have the coordinator give writers different files. You can still carry work yourself: read one agent's reply and tell another what to do with it. Every request, and every message hammer passed, is on record in the turn it came in.</p>
+  <p>Ask the coordinator to give a list of tasks to the next free peer writers. Each gets a separate turn. Only tasks marked <code>parallel: yes</code> can run beside other marked tasks. An unmarked task waits for earlier shared work and keeps later tasks waiting. Named work can still overlap either kind. All agents share one directory, so check which files each may change.</p>
+  <p><strong>Work</strong> shows why tasks wait and who owes each answer. Withdraw a waiting shared task there. You can also withdraw an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Retry keeps the task with the same writer. Release ends the shared task, even if a later turn failed. Neither withdrawal nor release undoes edits or answers outstanding questions.</p>
   <h3>Give the reviewer a different model</h3>
   <p>Under <strong>Roles and models</strong>, each role has its own tool and model, and each pair set has one for its writer and one for its reviewer. A reviewer on another model checks the work with different habits than the model that wrote it. With a single tool installed, choose two of its models.</p>
 
@@ -187,7 +188,8 @@ hammer config set models.TOOL MODEL</pre>
     <tr><td><code>hammer status</code></td><td>Says what each agent is doing and what waits for you.</td></tr>
     <tr><td><code>hammer retry</code>, <code>hammer release</code></td><td>Decide about a blocked agent.</td></tr>
     <tr><td><code>hammer request list NAME</code></td><td>Lists what agents asked for that waits for you; <code>approve</code>, <code>decline</code> and <code>answer</code> decide it, and <code>apply</code> and <code>keep</code> decide a reading of SysQ.</td></tr>
-    <tr><td><code>hammer task list NAME</code></td><td>Lists the work agents gave each other and what was reported.</td></tr>
+    <tr><td><code>hammer task list NAME</code></td><td>Lists the work agents gave each other, why shared tasks wait and what was reported.</td></tr>
+    <tr><td><code>hammer task withdraw NAME N</code></td><td>Withdraws shared work by assignment request number, as in Work.</td></tr>
   </table>
   <p>For a script, name the campaign and the agent in full, as in <code>hammer agent send NAME AGENT --file PATH</code>, and read results with <code>--json</code> on <code>status</code> and <code>show</code>. <code>hammer --help</code> lists every command and says what each exit status means.</p>
 

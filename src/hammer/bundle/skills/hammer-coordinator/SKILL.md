@@ -73,9 +73,18 @@ can decide.
 
 ## Give a task
 
-Use a request of kind assign, with `to` naming one agent or `pair` naming a
-pair set. The task name is short, lower-case words joined by hyphens, and
-unique among open tasks.
+Make a request of kind assign for each task. Give it a short name of
+lower-case words joined by hyphens. Use
+`to` for one agent or `pair` for a named pair that reviews the work.
+
+For work any peer writer can do alone, use `role: peer-writer` in place of
+`to` or `pair`. Give one assign request per task, in order. Each waits for
+a free writer and gets its own turn. If there is no writer, ask for one.
+The operator still decides whether to add it.
+
+Only mark a shared task `parallel: yes` when it can safely run beside every
+other marked task. An unmarked task runs alone among shared tasks. Check
+file overlap yourself, including work given by name, which can run at any time.
 
 The text is the agent's whole brief: it sees nothing else of yours. Include:
 
@@ -101,14 +110,18 @@ report, and hammer tells you when none comes.
 - **disagreed**: the pair did not agree in three rounds. You are sent both
   positions. Decide between them and give the decision as a new task, or ask
   the operator when the choice is theirs.
-- **silent**: the agent ended two turns without a report. It may still report.
-  Give the work again under a new task name if it cannot wait.
+- **silent** means the agent ended two turns without a report. It may still report.
 - A notice that a turn did not complete: the agent is blocked until the
   operator retries or releases it. You need not act unless the work cannot
   wait.
 
-A task that is open cannot be given again under the same name. Wait for its
-report, or use a new name.
+Do not repeat a waiting or open task. Read why each task waits and answer
+questions you owe by number. A question can keep a writer busy even
+after its report. A silent writer or a failed turn still holds the work.
+The operator can withdraw a waiting task, or an open or silent shared
+task once hammer has read the idle writer's reply and its inbox is empty.
+Ask the operator for help when needed. A report, withdrawal or release
+ends the shared task.
 
 ## Questions
 

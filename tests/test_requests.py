@@ -314,6 +314,360 @@ class ChosenToolTests(RequestCase):
         self.assertIn("on codex with model model-x", requests.approve(self.campaign, 1, tool="codex"))
 
 
+def shared(task, text="Check it.", **fields):
+    return block("assign", text, role="peer-writer", task=task, **fields)
+
+
+class SharedTests(RequestCase):
+    def test_queue_without_a_writer_and_refuse_ambiguous_or_invented_assignments(self):
+        store.change_campaign(self.campaign, decisions="apply")
+        self.worker("helper", "troubleshooter")
+        self.script("sys-q", decision(8, kind="assign", task="eight", role="peer-writer", parallel="yes", text="Check it."))
+        self.send(says(
+            shared("one", parallel="yes"),
+            block("assign", "Check it.", task="one", to="helper"),
+            shared("two", parallel="maybe"),
+            shared("three", to="helper"),
+            block("assign", "Check it.", task="four", role="troubleshooter"),
+            block("assign", "Check it.", task="five", to="helper", parallel="yes"),
+            shared("Bad Name"),
+            block("assign", "Check it.", task="eight", to="unknown"),
+        ))
+        self.assertEqual([item["state"] for item in requests.listing(self.campaign)[:8]], ["done"] + ["refused"] * 7)
+        self.assertEqual([task["name"] for task in requests.tasks(self.campaign)], ["one"])
+        self.assertTrue(self.task("one")["parallel"])
+        self.assertIn("peer-writer", self.request(5)["reason"])
+        self.assertIn("no peer writer", self.request(1)["result"])
+        self.assertIn("shared", requests.line(self.request(1)))
+
+
+    def test_full_engine_fills_slots_in_order_and_unmarked_tasks_run_alone(self):
+        self.worker("b", "peer-writer")
+        self.worker("a", "peer-writer")
+        marked = [shared(name, parallel="yes") for name in ("first", "second")]
+        store.queue(self.campaign, "lead", says(*marked, shared("third"), shared("fourth", parallel="yes")))
+        stand_in.make_engine(self.campaign, self.state, only=["lead", "a"]).run()
+        self.assertEqual([t["state"] for t in requests.tasks(self.campaign)], ["waiting"] * 4)
+        self.script("a", *(block("report", "Checked.", task=t, outcome="done") for t in ("first", "third", "fourth")))
+        self.script("b", block("report", "Checked.", task="second", outcome="done"))
+        self.run_engine()
+        self.assertEqual([t["state"] for t in requests.tasks(self.campaign)], ["done"] * 4)
+        self.assertEqual([t["agent"] for t in requests.tasks(self.campaign)], ["a", "b", "a", "a"])
+        events = [line.split(" on ")[0] for line in self.said if line.startswith(("a: turn ", "b: turn "))]
+        self.assertEqual(events[:2], ["a: turn 1 started", "b: turn 1 started"])
+        self.assertEqual(events[-4:], ["a: turn 2 started", "a: turn 2 completed", "a: turn 3 started", "a: turn 3 completed"])
+        self.assertEqual(requests.summary(self.campaign)["passed"], 8)
+
+    def test_waits_for_a_writer_and_for_the_limit_without_holding_an_input(self):
+        self.send(says(shared("first")))
+        self.assertTrue(any("1 shared task" in line and "no peer writer" in line for line in self.said), self.said)
+        self.worker("a", "peer-writer")
+        store.change_campaign(self.campaign, agent_message_limit=0)
+        self.run_engine()
+        self.assertTrue(any("message limit" in line for line in self.said))
+        self.assertEqual((self.inputs("a"), requests.summary(self.campaign)["held"]), ([], 0))
+        store.change_campaign(self.campaign, agent_message_limit=1)
+        self.script("a", block("report", "Finished.", task="first", outcome="done"))
+        self.run_engine()
+        self.assertEqual((self.task("first")["state"], requests.summary(self.campaign)["held"]), ("done", 1))
+
+    def test_shared_input_gets_its_own_turn_before_later_input(self):
+        self.worker("a", "peer-writer")
+        self.script("a", block("report", "Finished.", task="first", outcome="done"))
+        start = engine.Engine._start
+
+        def race(runner, name):
+            if name == "a" and not store.turn_numbers(self.campaign, name):
+                store.queue(self.campaign, name, "Later")
+            return start(runner, name)
+
+        with mock.patch.object(engine.Engine, "_start", race):
+            self.send(says(shared("first")))
+        self.assertEqual([len(store.turn_inputs(self.campaign, "a", n)) for n in (1, 2)], [1, 1])
+        self.assertEqual(self.inputs("a")[1], "Later\n")
+
+
+    def test_stop_either_side_of_publication_recovers_same_writer_and_one_charge(self):
+        for published in (False, True):
+            with self.subTest(published=published):
+                campaign = self.make(name="after" if published else "before")
+                self.worker("b", "peer-writer", campaign=campaign)
+                store.queue(campaign, "lead", says(shared("first")))
+                publish = store._publish
+
+                def stop(path, data):
+                    if path.parent.name == "inbox" and path.parent.parent.name == "b":
+                        if published:
+                            publish(path, data)
+                        raise InterruptedError()
+                    publish(path, data)
+
+                with mock.patch.object(store, "_publish", stop), self.assertRaises(InterruptedError):
+                    self.run_engine(campaign)
+                self.worker("a", "peer-writer", campaign=campaign)
+                store.queue(campaign, "b", "Later")
+                self.script("b", block("report", "Finished.", task="first", outcome="done"))
+                self.run_engine(campaign)
+                self.assertEqual(self.inputs("a", campaign), [])
+                self.assertEqual(len(self.inputs("b", campaign)), 2)
+                self.assertEqual(requests.summary(campaign)["passed"], 2)
+
+    def test_unanswered_questions_in_either_direction_keep_writers_busy(self):
+        self.worker("a", "peer-writer", "default")
+        self.worker("b", "peer-writer", "default")
+        self.worker("c", "peer-writer")
+        self.send(says(block("ask", "Which?", to="operator")), "a")
+        self.send(says(block("ask", "Where?", to="b")))
+        self.script("c", block("report", "Checked.", task="first", outcome="done"))
+        self.send(says(shared("first")))
+        self.assertEqual(self.task("first")["agent"], "c")
+
+
+    def test_silence_holds_the_list_until_withdrawal_and_late_reports_are_refused(self):
+        self.worker("a", "peer-writer")
+        self.worker("b", "peer-writer")
+        self.send(says(shared("first"), shared("next", parallel="yes")))
+        self.assertEqual([t["state"] for t in requests.tasks(self.campaign)], ["silent", "waiting"])
+        self.assertIn("holds the shared list", self.inputs("lead")[-1])
+        self.assertIn("withdraw", self.inputs("lead")[-1])
+        self.assertIn("silent", requests.summary(self.campaign)["tasks"][1]["reason"])
+        self.assertIn("withdrawn", view.decide(self.campaign, "withdraw-task", 1))
+        self.assertEqual(self.task("first")["state"], "withdrawn")
+        self.assertEqual(requests.summary(self.campaign)["passed"], 3)
+        self.assertIn("withdrawn", self.inputs("lead")[-1])
+        with self.assertRaises(store.StoreError):
+            view.decide(self.campaign, "withdraw-task", 1)
+        with self.assertRaisesRegex(store.StoreError, "not yours"):
+            requests.stage(self.campaign, store.read_agent(self.campaign, "a"),
+                           requests.blocks(block("report", "Late.", task="first", outcome="done"))[0], [])
+
+    def test_retry_holds_the_same_task_and_withdrawing_its_input_ends_it(self):
+        self.worker("a", "peer-writer")
+        self.send(says(shared("first", "stand-in: fail"), shared("next")))
+        self.assertEqual(self.task("next")["state"], "waiting")
+        self.assertIn("holds the shared list", self.inputs("lead")[-1])
+        view.act(self.campaign, "retry", "a", turn=1)
+        store.queue(self.campaign, "a", "Later")
+        self.assertEqual(store.inbox(self.campaign, "a"), [1, 2])
+        self.assertEqual(self.task("first")["with"], "a")
+        view.withdraw(self.campaign, "a", 2)
+        self.assertEqual(self.task("first")["state"], "open")
+        view.withdraw(self.campaign, "a", 1)
+        self.assertEqual(self.task("first")["state"], "withdrawn")
+        self.assertIn("withdrawn", self.inputs("lead")[-1])
+        self.assertEqual(requests.summary(self.campaign)["passed"], 2)
+
+    def test_release_after_a_later_failure_ends_the_task_and_notifies_at_the_limit(self):
+        self.worker("a", "peer-writer")
+        store.change_campaign(self.campaign, agent_message_limit=2)
+        self.script("a", block("ask", "Which file?", to="operator"))
+        self.send(says(shared("first")))
+        self.send("stand-in: fail", "a")
+        view.act(self.campaign, "release", "a", turn=2)
+        self.assertEqual(self.task("first")["state"], "released")
+        self.assertIn("released", self.inputs("lead")[-1])
+        self.assertEqual(requests.summary(self.campaign)["passed"], 2)
+
+
+    def test_list_and_withdraw_by_request_on_the_page_and_by_command(self):
+        self.send(says(shared("one"), shared("two", parallel="yes")))
+        rows = view.state(self.campaign)["requests"]["tasks"]
+        self.assertIn("no peer writer", rows[0]["reason"])
+        self.assertIn("behind one", rows[1]["reason"])
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["task", "list", "work"]), 0)
+            self.assertIn("no peer writer", out.getvalue())
+            self.assertIn("parallel", out.getvalue())
+            self.assertEqual(cli.main(["task", "withdraw", "work", "1"]), 0)
+        self.assertEqual(self.task("one")["state"], "withdrawn")
+        self.assertIn("withdraw-task", view.page())
+        self.assertIn("withdraw-task", view.REQUEST_ACTIONS)
+        view.decide(self.campaign, "withdraw-task", 2)
+        self.assertEqual(self.task("two")["state"], "withdrawn")
+        self.assertEqual(requests.summary(self.campaign)["passed"], 0)
+
+    def test_coordinator_and_writer_are_told_what_shared_work_means(self):
+        lead = store.read_agent(self.campaign, "lead")
+        for guide in (requests.guide(self.campaign, lead), requests.tool_guide(lead, "copilot"), skills.text("hammer-coordinator")):
+            self.assertIn("peer-writer", guide)
+            self.assertIn("parallel", guide)
+        self.assertIn("shared task", skills.text("hammer-pair"))
+        self.send(says(shared("one", parallel="yes")))
+        self.assertIn("shared, parallel", requests.standing(self.campaign, lead, lookup=True))
+
+
+    def test_restricted_engine_reports_what_remains_when_its_input_finishes(self):
+        store.queue(self.campaign, "lead", says(shared("first")))
+        lines = []
+        runner = stand_in.make_engine(self.campaign, self.state, lines.append, only=["lead"])
+        runner.run(until=lambda: bool(requests.tasks(self.campaign)))
+        self.assertEqual(sum("1 shared task waits" in line and "selected agents" in line for line in lines), 1)
+        lines.clear()
+        scans = iter((False, False, False, True))
+        stand_in.make_engine(self.campaign, self.state, lines.append).run(watch=True, until=lambda: next(scans))
+        self.assertEqual(sum("1 shared task waits" in line for line in lines), 1)
+
+    def test_zero_limit_names_the_command_that_can_allow_progress(self):
+        self.worker("a", "peer-writer")
+        store.change_campaign(self.campaign, agent_message_limit=0)
+        self.send(says(shared("first")))
+        self.assertIn("campaign limit work", requests.summary(self.campaign)["tasks"][0]["reason"])
+
+    def test_pending_release_after_a_stop_can_be_finished_only_once(self):
+        self.worker("a", "peer-writer")
+        self.send(says(shared("first", "stand-in: fail")))
+        with mock.patch.object(store, "write_agent", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            view.act(self.campaign, "release", "a", turn=1)
+        self.run_engine()
+        self.run_engine()
+        self.assertEqual(self.task("first")["state"], "released")
+        self.assertEqual(sum("was released" in text for text in self.inputs("lead")), 1)
+
+    def test_shared_input_respects_earlier_named_input_and_active_pair_review(self):
+        self.worker("a", "peer-writer")
+        self.worker("review", "peer-reviewer")
+        self.script("a", block("report", "Finished.", task="pair", outcome="done"))
+        self.script("review", block("ask", "What version?", to="operator"))
+        self.send(says(block("assign", "Check it.", task="pair", pair="default")))
+        self.assertEqual(self.task("pair")["with"], "review")
+        self.worker("b", "peer-writer")
+        store.queue(self.campaign, "b", "Earlier")
+        self.script("b", "Read.", block("report", "Checked.", task="next", outcome="done"))
+        self.send(says(shared("next")))
+        self.assertEqual(self.task("next")["agent"], "b")
+        self.assertEqual(store.turn_numbers(self.campaign, "b"), [1, 2])
+
+
+    def test_sysq_cannot_turn_a_misspelled_shared_assignment_into_named_work(self):
+        store.change_campaign(self.campaign, decisions="apply")
+        self.worker("a", "peer-writer")
+        self.script("sys-q", decision(1, kind="assign", task="one", to="a", text="Check a file."))
+        self.send(says(block("asign", "Check a file.", task="one", role="peer-writer")))
+        self.assertEqual(self.request(1)["state"], "refused")
+        self.assertEqual(requests.tasks(self.campaign), [])
+
+    def test_a_failed_writer_holds_unmarked_work_until_operator_releases_it(self):
+        self.worker("a", "peer-writer")
+        self.worker("b", "peer-writer")
+        self.send(says(shared("first", "stand-in: fail"), shared("second", parallel="yes")))
+        self.assertEqual(self.task("second")["state"], "waiting")
+        self.assertIn("blocked", requests.summary(self.campaign)["tasks"][1]["reason"])
+        self.script("a", "", block("report", "Checked.", task="second", outcome="done"))
+        view.act(self.campaign, "release", "a", turn=1)
+        self.run_engine()
+        self.assertEqual([t["state"] for t in requests.tasks(self.campaign)], ["released", "done"])
+
+
+    def test_open_task_can_be_withdrawn_after_a_question_or_a_taken_back_answer(self):
+        self.worker("writer", "peer-writer")
+        self.script("writer", block("ask", "Which file?", to="operator"))
+        self.send(says(shared("one"), shared("two")))
+        self.assertEqual(self.task("one")["state"], "open")
+        requests.answer(self.campaign, 3, "Input.")
+        with self.assertRaisesRegex(store.StoreError, "hammer agent withdraw work writer --input 2"):
+            requests.withdraw_task(self.campaign, 1)
+        view.withdraw(self.campaign, "writer", 2)
+        self.assertIn("withdrawn", view.decide(self.campaign, "withdraw-task", 1))
+        self.assertEqual(self.task("one")["state"], "withdrawn")
+        self.script("writer", "", block("report", "Done.", task="two", outcome="done"))
+        self.run_engine()
+        self.assertEqual(self.task("two")["state"], "done")
+
+    def test_withdrawal_requires_a_finished_read_turn_and_an_empty_inbox(self):
+        self.worker("writer", "peer-writer")
+        self.script("writer", block("ask", "Which file?", to="lead"))
+        self.send(says(shared("one")))
+        writer = store.read_agent(self.campaign, "writer")
+        for status, fields, command in (
+            ("running", {"running": {"turn": 2}}, "hammer agent stop work writer --turn 2"),
+            ("blocked", {"blocked": {"turn": 1}}, "hammer agent release work writer --turn 1"),
+            ("idle", {"turns": 2}, "hammer run work"),
+        ):
+            with self.subTest(status=status):
+                store.write_agent(self.campaign, dict(writer, status=status, **fields))
+                with self.assertRaisesRegex(store.StoreError, command):
+                    requests.withdraw_task(self.campaign, 1)
+                self.assertEqual(self.task("one")["state"], "open")
+        store.write_agent(self.campaign, writer)
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["task", "withdraw", "work", "1"]), 0)
+        self.assertEqual(self.task("one")["state"], "withdrawn")
+        self.assertEqual(requests.summary(self.campaign)["questions"], [2])
+
+    def test_withdrawal_cancels_a_held_reminder_but_keeps_unrelated_work(self):
+        self.worker("writer", "peer-writer")
+        store.change_campaign(self.campaign, agent_message_limit=1)
+        self.send(says(shared("one")))
+        self.send(says(block("assign", "Separate.", task="named", to="writer")))
+        self.assertEqual(requests.summary(self.campaign)["held"], 2)
+        requests.withdraw_task(self.campaign, 1)
+        self.assertEqual(requests.summary(self.campaign)["holding"], [{"to": "writer", "request": 2}])
+        requests.carry_on(self.campaign)
+        self.assertIn("task named", self.inputs("writer")[-1])
+        self.assertEqual(requests.summary(self.campaign)["held"], 0)
+
+    def test_held_answer_for_shared_work_is_not_sent_after_withdrawal(self):
+        self.worker("writer", "peer-writer")
+        store.change_campaign(self.campaign, agent_message_limit=2)
+        self.script("writer", block("ask", "Which file?", to="lead"))
+        self.script("lead", shared("one"), block("answer", "Input.", question=2))
+        self.send("Start.")
+        self.assertEqual(requests.summary(self.campaign)["held"], 1)
+        requests.withdraw_task(self.campaign, 1)
+        requests.carry_on(self.campaign)
+        self.assertEqual(store.inbox(self.campaign, "writer"), [])
+        self.assertEqual(requests.summary(self.campaign)["passed"], 0)
+
+    def test_old_questions_are_explained_to_the_operator_and_coordinator(self):
+        self.worker("writer", "peer-writer")
+        self.script("writer", block("ask", "Which file?", to="lead"), block("report", "Done.", task="one", outcome="done"))
+        self.send(says(shared("one"), shared("two")))
+        self.send("Report now.", "writer")
+        self.assertEqual(self.task("one")["state"], "done")
+        self.worker("other", "peer-writer")
+        self.send(says(block("ask", "Which?", to="operator")), "other")
+        reason = requests.summary(self.campaign)["tasks"][1]["reason"]
+        self.assertIn("writer", reason)
+        self.assertIn("lead owes the answer to question 3", reason)
+        self.assertIn("other", reason)
+        self.assertIn("hammer request answer work 5", reason)
+        for lookup in (False, True):
+            text = requests.standing(self.campaign, store.read_agent(self.campaign, "lead"), lookup=lookup)
+            self.assertIn(reason, next(line for line in text.splitlines() if line.startswith("- two:")))
+        self.assertTrue(any(reason in line for line in self.said))
+        self.assertEqual(self.task("two")["state"], "waiting")
+
+
+    def test_report_cancels_only_the_shared_part_of_a_combined_held_reminder(self):
+        self.worker("writer", "peer-writer")
+        self.script("writer", block("ask", "Which file?", to="operator"), "Still reading.",
+                    block("report", "Done.", task="one", outcome="done"))
+        self.send(says(shared("one")))
+        store.change_campaign(self.campaign, agent_message_limit=2)
+        self.send(says(block("assign", "Separate.", task="named", to="writer")))
+        self.assertEqual(requests.summary(self.campaign)["held"], 1)
+        self.send("Report now.", "writer")
+        requests.carry_on(self.campaign)
+        reminder = self.inputs("writer")[-1]
+        self.assertIn("task named", reminder)
+        self.assertNotIn("one (from lead)", reminder)
+
+
+    def test_barrier_and_each_busy_writer_are_explained_beside_waiting_work(self):
+        self.worker("a", "peer-writer")
+        self.script("a", block("ask", "Which?", to="lead"))
+        self.send(says(shared("one"), shared("two"), shared("three")))
+        self.worker("b", "peer-writer")
+        store.queue(self.campaign, "b", "Next.")
+        rows = requests.summary(self.campaign)["tasks"]
+        self.assertIn("lead owes the answer to question 4", rows[1]["reason"])
+        self.assertIn("b has queued input", rows[1]["reason"])
+        self.assertIn("behind two", rows[2]["reason"])
+        self.assertIn("question 4", rows[2]["reason"])
+        self.assertIn(rows[2]["reason"], requests.standing(self.campaign, store.read_agent(self.campaign, "lead")))
+
+
 class TaskTests(RequestCase):
     def test_work_given_to_an_agent_is_a_task_and_its_report_goes_back(self):
         self.worker()
@@ -360,8 +714,8 @@ class TaskTests(RequestCase):
                 "lower-case words",
                 "no agent is named 'nobody'; the agents of this campaign are: impl-a, lead",
                 "work cannot be addressed to yourself",
-                "needs one of the headers to, naming an agent, and pair, naming a pair set",
-                "needs one of the headers to, naming an agent, and pair, naming a pair set",
+                "exactly one of to (agent name), pair (pair set) or role (peer-writer)",
+                "exactly one of to (agent name), pair (pair set) or role (peer-writer)",
                 "pair set default has no writer; a pair needs exactly one writer and one reviewer",
             )
         ):
@@ -824,7 +1178,7 @@ class PageTests(RequestCase):
         self.assertIn("the operator answers:\n\nYes.", told[0])
 
     def test_the_page_decides_only_with_its_token_and_names_the_request_by_a_whole_number(self):
-        self.send(says(block("add-agent", name="impl-a", role="peer-writer")))
+        self.send(says(block("add-agent", name="impl-a", role="peer-writer"), shared("first")))
         viewer = view.Viewer(self.campaign).start()
         self.addCleanup(viewer.close)
         base = f"http://127.0.0.1:{viewer.port}"
@@ -840,6 +1194,10 @@ class PageTests(RequestCase):
                 return error.code, json.loads(error.read().decode("utf-8"))
 
         self.assertEqual(post({"action": "approve", "request": 1}, token=None)[0], 403)
+        self.assertEqual(post({"action": "withdraw-task", "request": 2}, token=None)[0], 403)
+        self.assertEqual(post({"action": "withdraw-task", "request": 2})[0], 200)
+        self.assertEqual(self.task("first")["state"], "withdrawn")
+        self.assertEqual(post({"action": "withdraw-task", "request": 2})[0], 400)
         for number in ("1", 1.5, True, 0, -1):
             with self.subTest(number=number):
                 self.assertEqual(post({"action": "approve", "request": number})[0], 400)

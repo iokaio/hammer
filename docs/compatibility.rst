@@ -272,7 +272,9 @@ What agents ask hammer for
 The runs below used blocks in the final reply. To repeat that choice
 use ``--agent-tools off``. For calls during a turn, see
 `Agent tools and MCP <mcp.md>`_. ``tools/live_check.py
---only requests`` checks every thing an agent may ask for. It makes one
+--only requests`` checks the six kinds of request with named assignments.
+Shared assignments are covered separately by the scripted tests in
+``tests/test_requests.py`` and ``tests/test_mcp.py``. The live script makes one
 campaign for a tool, with a coordinator ``lead``, a second agent
 ``checker`` and a peer writer and peer reviewer in one pair set, all on
 that tool, and types only what an operator would: input in plain words,
@@ -340,6 +342,49 @@ silent after its reminder; a pair that does not agree in three rounds;
 and messages held at the limit. The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
 ``tests/test_requests.py``.
+
+Shared tasks
+~~~~~~~~~~~~
+
+On 2027-01-01 the finished program ran two restricted-access
+campaigns on Windows 11 with Python 3.12.10. In each
+campaign one coordinator gave six tasks to the next free peer writers.
+Each task asked for a count of lines beginning with a hyphen in a
+separate file. The agents were told to change no files. SysQ was off.
+
+* **Agent tools.** The coordinator and writer A used Codex 0.180.0
+  (``gpt-6.3-astra``). Writer B used Claude Code 2.1.358
+  (``claude-haiku-5-5``).
+* **Request blocks.** The coordinator used Grok 1.0.122
+  (``grok-4.7``). Writer A used GitHub Copilot CLI 1.0.125
+  (``claude-sonnet-5.5``) and writer B used Antigravity 1.6.7
+  (``gemini-4-carbon-low``).
+
+Both campaigns finished all six tasks, each in a turn of its own.
+Each passed twelve messages, six handoffs and six reports. The recorded
+writer turns below use UTC. The first start to the last finish took
+128 seconds with agent tools and 91 seconds with blocks.
+
+====  =========  ======  =================  =================
+Task  Mark       Writer  Agent tools        Request blocks
+====  =========  ======  =================  =================
+1     parallel   A       10:18:49–10:19:20  10:19:02–10:19:29
+2     parallel   B       10:18:49–10:18:58  10:19:02–10:19:19
+3     unmarked   A       10:19:21–10:19:53  10:19:29–10:19:49
+4     parallel   A       10:19:53–10:20:26  10:19:49–10:20:12
+5     parallel   B       10:19:54–10:20:02  10:19:49–10:20:02
+6     unmarked   A       10:20:27–10:20:57  10:20:12–10:20:33
+====  =========  ======  =================  =================
+
+In both runs tasks 1 and 2 overlapped, as did tasks 4 and 5. Neither
+unmarked task overlapped another shared task. A separate check script
+matched the input tag of each task to its turn and compared the recorded
+start and finish times. The script is outside this repository.
+
+On the same day, a tester read the **Work** list in a browser, saw why
+a task was waiting and used **Withdraw task** to withdraw an open task
+whose writer was idle. A script supplied the last turns of that
+campaign. No AI tool ran those turns.
 
 Agent tools
 ~~~~~~~~~~~

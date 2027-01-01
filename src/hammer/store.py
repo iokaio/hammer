@@ -1150,16 +1150,32 @@ def queue(campaign, name, text, system=False):
         )
     with agent_lock(campaign, name):
         agent = read_agent(campaign, name)
-        number = _inputs_used(campaign, agent) + 1
-        # The number is spent before the input appears: a sender that stops
-        # between the two leaves a gap, never a number that is used twice.
-        agent["inputs"] = number
-        write_agent(campaign, agent)
-        _publish(agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md", (text if text.endswith("\n") else text + "\n").encode("utf-8"))
+        number = reserve_input(campaign, agent)
+        put_input(campaign, name, number, text)
     return number
 
 
-def withdraw(campaign, name, number=None):
+def reserve_input(campaign, agent, alone=False):
+    """Spend a number before publication, under the agent lock. A stop can leave a gap but never reuse a number."""
+    number = _inputs_used(campaign, agent) + 1
+    agent["inputs"] = number
+    if alone:
+        agent["single_input"] = number
+    write_agent(campaign, agent)
+    return number
+
+
+def put_input(campaign, name, number, text):
+    """Publish a reserved input under the agent lock. Recovery can repeat this before the engine takes it."""
+    path = agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md"
+    data = (text if text.endswith("\n") else text + "\n").encode("utf-8")
+    if not path.exists():
+        _publish(path, data)
+    elif path.read_bytes() != data:
+        raise StoreError(f"{path} already holds a different input")
+
+
+def withdraw(campaign, name, number=None, *, before=None):
     """Take one queued input back before a turn is given it; return (number, text).
 
     Without a number, the input queued last is taken back. An input a turn
@@ -1178,6 +1194,8 @@ def withdraw(campaign, name, number=None):
             )
         path = agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md"
         text = path.read_text(encoding="utf-8", errors="replace")
+        if before:
+            before(number)
         _retrying(path.unlink)
     return number, text
 
@@ -1190,7 +1208,12 @@ def take_inbox(campaign, name, destination):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     taken = []
-    for number in inbox(campaign, name):
+    waiting = inbox(campaign, name)
+    # A shared assignment went into an empty inbox. Its number also survives a retry.
+    single = read_agent(campaign, name).get("single_input")
+    if single in waiting:
+        waiting = waiting[:waiting.index(single)] or [single]
+    for number in waiting:
         source = agent_directory(campaign, name) / "inbox" / f"{ordinal(number)}.md"
         target = destination / source.name
         _retrying(lambda source=source, target=target: os.replace(source, target))
@@ -1310,13 +1333,15 @@ def note(campaign, name, text):
             file.write(f"## {now()}\n\n{text.strip()}\n\n")
 
 
-def release(campaign, name, turn=None):
+def release(campaign, name, turn=None, *, before=None):
     """Clear a blocked agent without delivering its unfinished input again.
 
     Input queued since the turn began stays queued.
     """
     with agent_lock(campaign, name):
         agent = _blocked(campaign, name, turn)
+        if before:
+            before(agent["blocked"]["turn"])
         # A retry that was cut short may already have queued some of it.
         for target, _data in _unfinished(campaign, agent):
             target.unlink(missing_ok=True)

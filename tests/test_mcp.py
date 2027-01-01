@@ -182,6 +182,22 @@ class CallTests(unittest.TestCase):
         requests.take(self.campaign, name, 1, result)
         return directory
 
+    def test_shared_call_needs_no_writer_but_says_so(self):
+        with mock.patch.object(store, "agents", return_value=[store.read_agent(self.campaign, "lead")]):
+            answer = self.lead.call("assign_task", {"task": "x", "text": "Check.", "role": "peer-writer", "parallel": "yes"})
+        self.assertIn("no peer writer", answer)
+
+    def test_shared_call_and_block_make_one_waiting_task(self):
+        answer = self.lead.call("assign_task", {"task": "first", "role": "peer-writer", "text": "Check it."})
+        self.assertIn("accepted", answer)
+        self.assertEqual(requests.tasks(self.campaign), [])
+        self.finish("lead", "```hammer-request\nkind: assign\ntask: first\nrole: peer-writer\n\nCheck it.\n```")
+        self.assertEqual(requests.numbers(self.campaign), [1])
+        task, = requests.tasks(self.campaign)
+        self.assertEqual((task["state"], task["with"], task["parallel"]), ("waiting", None, False))
+        self.assertEqual(store.inbox(self.campaign, "writer"), [])
+        self.assertEqual(requests.summary(self.campaign)["passed"], 0)
+
     def test_correct_and_retry_one_call_then_recover_a_completed_turn(self):
         bad = self.lead.answer(call("add_agent", name="new"))
         self.assertTrue(bad["result"]["isError"])

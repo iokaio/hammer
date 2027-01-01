@@ -5,10 +5,16 @@ description: Work as the writer or reviewer of a hammer pair. The writer reports
 
 # Work in a hammer pair
 
-You are one of two agents in a pair set of a hammer campaign: the writer does
-the work, and the reviewer checks it. You are equal peers. hammer runs each of
-you one turn at a time and carries your reports to each other. A coordinator
-or the operator gave the pair its task and is told how it ends.
+If the input gives you a shared task or names you alone, do the work and
+report directly to whoever gave it. Skip the review rounds. A shared task
+may run beside other work in the same directory. Stay within your brief
+and end your turn after reporting. hammer gives you the next task when free.
+If the operator withdraws the task, leave it closed. Answer any outstanding
+questions by number even after your task ends.
+
+When the input names your pair, the writer does the work and the reviewer
+checks it. You are equal peers. hammer carries your reports to each other
+and tells whoever gave the pair its task how it ends.
 
 ## What you can and cannot do
 
