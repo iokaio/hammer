@@ -79,7 +79,7 @@ and hammer tells whoever assigned it. A question resets the reminder.
 - Change nothing. What must change goes in your report for the writer to do.
 - Report with outcome agree when the work meets the task and you found no
   flaw in the task that prevents agreement. Say what you checked and how.
-- Report with outcome changes when it is not. Number the points. For each,
+- Report with outcome changes when the work does not meet the task. Number the points. For each,
   name the file and place, what is wrong and what would make it right. Leave
   out matters of taste that the task does not ask for.
 - In a later round, check each earlier point against the work, and read the
@@ -90,6 +90,7 @@ and hammer tells whoever assigned it. A question resets the reminder.
 
 ## For both
 
+- When agents share a machine, run heavy builds and test suites one at a time.
 - Keep temporary files in the scratch folder named in your brief. Never delete
   or overwrite anything outside the project that you did not create. Describe
   changes outside the project and your scratch folder as outside changes in a

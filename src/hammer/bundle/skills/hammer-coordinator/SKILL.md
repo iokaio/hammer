@@ -90,7 +90,8 @@ The text is the agent's whole brief: it sees nothing else of yours. Include:
 
 - the result wanted, and how the agent can tell that it is reached;
 - the files or folders it may change, and what it must leave alone;
-- the checks to run, and the ones it must not skip;
+- the checks to run, and the ones it must not skip. When agents share a
+  machine, have heavy builds and test suites run one at a time;
 - the failure cases that matter, such as a failed dependency, a callback that
   throws, incomplete cleanup or untrusted input;
 - what to put in the report.
