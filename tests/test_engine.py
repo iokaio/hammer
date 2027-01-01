@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -339,6 +340,7 @@ class FailureTests(EngineCase):
         blocked = self.blocked(campaign)
         self.assertEqual(blocked["outcome"], "timed-out")
         self.assertIn("0.05 minutes", blocked["reason"])
+        self.assert_job_peak_after_end(campaign)
         for pid in json.loads((self.state / "hanging.json").read_text(encoding="utf-8")):
             self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} is still running")
 
@@ -414,6 +416,7 @@ class FailureTests(EngineCase):
 
         blocked = self.blocked(campaign)
         self.assertEqual(blocked["outcome"], "interrupted")
+        self.assert_job_peak_after_end(campaign)
         for pid in json.loads((self.state / "hanging.json").read_text(encoding="utf-8")):
             self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} is still running")
         self.assertFalse((campaign.directory / "engine.lock").exists())
@@ -447,6 +450,7 @@ class FailureTests(EngineCase):
 
         self.assertEqual(self.result(campaign, 1)["outcome"], "timed-out")
         self.assertEqual(self.result(campaign, 1)["containment"], "not held: refused for the test")
+        self.assertIsNone(self.result(campaign, 1)["load_peak"])
         for pid in json.loads((self.state / "hanging.json").read_text(encoding="utf-8")):
             self.assertTrue(wait_until(lambda pid=pid: not process.alive(pid)), f"process {pid} is still running")
 
@@ -455,6 +459,90 @@ class FailureTests(EngineCase):
         store.add_agent(campaign, "alpha", "main")
         self.send_and_run(campaign, "say: hi")
         self.assertEqual(self.result(campaign, 1)["containment"], "job" if process.WINDOWS else "process group")
+
+    def assert_job_peak_after_end(self, campaign):
+        turn = store.turn_directory(campaign, "alpha", 1)
+        self.assertFalse((turn / engine.LOAD_FILE).exists())
+        result = self.result(campaign, 1)
+        if result["containment"] == "job":
+            self.assertGreaterEqual(result["load_peak"]["processes"], 1)
+            self.assertGreater(result["load_peak"]["memory_bytes"], 0)
+        else:
+            self.assertIsNone(result["load_peak"])
+
+    @unittest.skipUnless(process.WINDOWS, "Windows can refuse to replace an open file")
+    def test_a_live_load_replace_collision_does_not_fail_the_turn(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        replace = os.replace
+        collisions = []
+
+        def replace_after_read(source, target):
+            if Path(target).name == engine.LOAD_FILE:
+                collisions.append(target)
+                raise PermissionError("load sample is open in another process")
+            return replace(source, target)
+
+        with unittest.mock.patch.object(os, "replace", side_effect=replace_after_read):
+            self.assertEqual(self.send_and_run(campaign, "say: completed despite the collision"), [])
+        self.assertTrue(collisions)
+        self.assertEqual(self.result(campaign, 1)["outcome"], "completed")
+        self.assert_job_peak_after_end(campaign)
+        turn = store.turn_directory(campaign, "alpha", 1)
+        self.assertFalse((turn / f"{engine.LOAD_FILE}.tmp").exists())
+
+    @unittest.skipUnless(process.WINDOWS, "Windows job accounting")
+    def test_a_finished_turn_records_its_job_high_water_figures(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        self.assertEqual(self.send_and_run(campaign, "stand-in: pause 0.4\nsay: hello"), [])
+        result = self.result(campaign, 1)
+        self.assertEqual(result["outcome"], "completed")
+        if result["containment"] != "job":
+            self.skipTest(result["containment"])
+        peak = result.get("load_peak", {})
+        for name, minimum in (("processes", 1), ("cpu_seconds", 0), ("memory_bytes", 1)):
+            with self.subTest(figure=name):
+                self.assertGreaterEqual(peak[name], minimum)
+
+    @unittest.skipUnless(process.WINDOWS, "Windows job accounting")
+    def test_a_running_turn_keeps_live_load_figures_beside_it_that_end_with_the_turn(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "stand-in: pause 1.5\nsay: hello")
+        seen = []
+        finished = threading.Event()
+        observer = None
+
+        def watch():
+            path = store.turn_directory(campaign, "alpha", 1) / "load.json"
+            while not finished.is_set():
+                try:
+                    seen.append(json.loads(path.read_text(encoding="utf-8")))
+                    return
+                except (OSError, ValueError):
+                    finished.wait(0.02)
+
+        def report(line):
+            nonlocal observer
+            if line.startswith("alpha: turn 1 started"):
+                observer = threading.Thread(target=watch)
+                observer.start()
+
+        try:
+            self.run_engine(campaign, report)
+        finally:
+            finished.set()
+            if observer is not None:
+                observer.join()
+        self.assertEqual(self.result(campaign, 1)["outcome"], "completed")
+        if self.result(campaign, 1)["containment"] != "job":
+            self.skipTest("no job")
+        self.assertTrue(seen, "load.json must appear while the turn runs")
+        for name in ("processes", "cpu_seconds", "memory_bytes"):
+            with self.subTest(figure=name):
+                self.assertGreaterEqual(seen[0][name], 0)
+        self.assertFalse((store.turn_directory(campaign, "alpha", 1) / "load.json").exists())
 
     def test_a_turn_left_running_by_a_killed_engine_is_interrupted_and_does_not_rerun(self):
         campaign = self.campaign()

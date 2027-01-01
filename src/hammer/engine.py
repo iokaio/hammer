@@ -11,6 +11,7 @@ permission to make a turn succeed.
 
 import concurrent.futures
 import contextlib
+import json
 import os
 import queue
 import socket
@@ -25,6 +26,11 @@ from . import launch, process, providers, requests, skills, store
 LOCK_FORMAT = "hammer engine lock"
 COMMAND_FORMAT = "hammer turn command"
 RESULT_FORMAT = "hammer turn result"
+LOAD_FILE = "load.json"
+LOAD_SAMPLE_CHARACTERS = 1024
+LOAD_FIGURES = ("processes", "cpu_seconds", "cpu_percent", "memory_bytes")
+# How old a live sample may be and still be shown, several sampling intervals.
+LOAD_FRESH_SECONDS = 10
 OUTCOMES = ("completed", "failed", "timed-out", "interrupted", "refused")
 ERROR_EXCERPT_CHARACTERS = 400
 # How many of the latest turns a fresh session is given in full, and how much
@@ -53,6 +59,7 @@ class Lock:
         self.guard = campaign.directory / "engine.guard"
         self.pid = os.getpid() if pid is None else pid
         self.host = socket.gethostname() if host is None else host
+        self.instance = None
         self._handle = None
 
     def __enter__(self):
@@ -72,7 +79,8 @@ class Lock:
             raise EngineError(f"an engine is already running this campaign{who}")
         try:
             self._check_record()
-            store.write_state(self.path, LOCK_FORMAT, {"pid": self.pid, "host": self.host, "started": store.now()})
+            self.instance = uuid.uuid4().hex
+            store.write_state(self.path, LOCK_FORMAT, {"pid": self.pid, "host": self.host, "started": store.now(), "instance": self.instance})
         except BaseException:
             store.drop_guard(handle)
             raise
@@ -117,6 +125,51 @@ class _Running:
     # Set to end this turn's tool: by the operator for one turn, or by the
     # engine for every turn when it stops.
     stop: threading.Event = field(default_factory=threading.Event)
+
+
+class _TurnLoad:
+    """Keep the peak in memory and publish small, disposable live samples."""
+
+    def __init__(self, directory, instance):
+        self.path = directory / LOAD_FILE
+        self.temporary = directory / f"{LOAD_FILE}.tmp"
+        self.instance = instance
+        self.peak = process.Peak()
+        self.previous = None
+        self.peak_rate = None
+
+    def observe(self, figures, *, final):
+        self.peak.add(figures)
+        if final:
+            return
+        sampled = time.monotonic()
+        cpu = figures["cpu_seconds"]
+        rate = None
+        if self.previous is not None and cpu is not None:
+            earlier, used = self.previous
+            if earlier < sampled and used <= cpu:
+                rate = 100 * (cpu - used) / (sampled - earlier)
+                self.peak_rate = rate if self.peak_rate is None else max(self.peak_rate, rate)
+        self.previous = (sampled, cpu) if cpu is not None else None
+        if not process.WINDOWS:
+            return
+        live = {key: figures[key] for key in ("processes", "cpu_seconds", "memory_bytes")}
+        live.update(instance=self.instance, sampled=sampled, cpu_percent=rate)
+        # A reader may keep the old file open on Windows. Skip the sample on
+        # failure, with no retries and no writes to campaign or agent state.
+        self.temporary.write_text(json.dumps(live), encoding="utf-8")
+        os.replace(self.temporary, self.path)
+
+    def record(self):
+        peak = self.peak.record()
+        if peak is not None:
+            peak["cpu_percent"] = self.peak_rate
+        return peak
+
+    def close(self):
+        for path in (self.path, self.temporary):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
 
 
 def _say(line):
@@ -354,7 +407,8 @@ class Engine:
         ``until()`` is true, before another turn is started. Returns the
         names of the agents that are blocked when the engine ends.
         """
-        with Lock(self.campaign):
+        with Lock(self.campaign) as lock:
+            self._instance = lock.instance
             self._stop.clear()
             self._offers = None
             self._waiting = None
@@ -629,6 +683,7 @@ class Engine:
 
     def _work(self, name, command, directory, stop):
         """Run the tool. This is the only part of a turn that happens off the engine's own thread."""
+        load = _TurnLoad(directory, self._instance)
         try:
             status, how, containment = process.run(
                 command.argv,
@@ -638,10 +693,15 @@ class Engine:
                 directory / "stderr.txt",
                 self.campaign.time_limit_seconds,
                 stop,
+                observe=load.observe,
             )
-            self._done.put((name, status, how, None, containment))
+            problem = None
         except Exception as exc:  # Whatever went wrong, the engine must hear that this turn is over.
-            self._done.put((name, None, "exited", f"{type(exc).__name__}: {exc}", None))
+            status, how, containment = None, "exited", None
+            problem = f"{type(exc).__name__}: {exc}"
+        finally:
+            load.close()
+        self._done.put((name, status, how, problem, containment, load.record()))
 
     def _collect(self, wait):
         """Finish the turns whose tools have ended, waiting a moment for one when asked."""
@@ -662,7 +722,7 @@ class Engine:
             except queue.Empty:
                 return
 
-    def _conclude(self, name, running, status, how, problem, containment=None):
+    def _conclude(self, name, running, status, how, problem, containment=None, load_peak=None):
         """Decide a turn's outcome from how its tool ended and what it printed, and record it."""
         directory = store.turn_directory(self.campaign, name, running.number)
         if running.agent_tools and not (directory / "mcp.started").exists():
@@ -717,6 +777,7 @@ class Engine:
                 "errors": list(turn.errors),
                 "compactions": turn.compactions,
                 "containment": containment,
+                "load_peak": load_peak,
             },
         )
 
@@ -802,7 +863,64 @@ def holder(campaign):
         if handle is not None:
             store.drop_guard(handle)
             running = False
-    return {"pid": pid, "host": host, "started": record.get("started"), "here": here, "running": running}
+    return {"pid": pid, "host": host, "started": record.get("started"), "instance": record.get("instance"), "here": here, "running": running}
+
+
+_LOAD_LARGEST = 2**63
+
+
+def _figure(value):
+    """A recorded figure as a finite, non-negative number, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    # Compared directly: a huge integer cannot be converted to a float.
+    if not 0 <= value <= _LOAD_LARGEST:
+        return None
+    return value
+
+
+def clean_load(figures):
+    """Return the four load figures of a record read from disk, each a finite number or None."""
+    figures = figures if isinstance(figures, dict) else {}
+    return {figure: _figure(figures.get(figure)) for figure in LOAD_FIGURES}
+
+
+def read_load(campaign, name, number, held):
+    """Return a running turn's live figures, or None when they cannot be trusted.
+
+    They are trusted only from the engine that now holds the campaign, on
+    this machine, and only while fresh. A missing, unreadable or malformed
+    file, and a stamp that lies in the future, give None.
+    """
+    if not held or not held.get("running") or not held.get("instance"):
+        return None
+    try:
+        path = store.turn_directory(campaign, name, number) / LOAD_FILE
+        with path.open(encoding="utf-8") as snapshot:
+            text = snapshot.read(LOAD_SAMPLE_CHARACTERS + 1)
+        if len(text) > LOAD_SAMPLE_CHARACTERS:
+            return None
+        data = json.loads(text)
+        sampled = _figure(data["sampled"])
+        if sampled is None:
+            return None
+        age = time.monotonic() - sampled
+        if data["instance"] != held["instance"] or not 0 <= age <= LOAD_FRESH_SECONDS:
+            return None
+        return clean_load(data)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def total_load(loads):
+    """Return the sum of each figure over running turns, or None when none run. A figure is None when any turn lacks it."""
+    if not loads:
+        return None
+    total = {}
+    for figure in LOAD_FIGURES:
+        values = [load[figure] if load is not None else None for load in loads]
+        total[figure] = sum(values) if None not in values else None
+    return total
 
 
 def read_result(campaign, name, number):

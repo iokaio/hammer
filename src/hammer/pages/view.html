@@ -230,6 +230,7 @@
   <h1 id="title">hammer</h1>
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
+  <span class="meta" id="load-total" hidden></span>
   <button id="tools" aria-haspopup="dialog" hidden></button>
   <label id="agent-tools-label" hidden>Agent tools <select id="agent-tools" title="Change how agents make requests from their next turn"></select></label>
   <span class="meta" id="decisions"></span>
@@ -404,6 +405,7 @@
         <li>Type what it should do under Steer and press Send. You can take queued input back from the Turns column until the agent takes it.</li>
         <li>Watch the turn under Tool output. When it ends, its reply is in the Turns column, marked by a coloured bar.</li>
       </ol>
+      <p>On Windows, a running agent's card shows the load of its job and the header shows the total for all running turns. Processor use is a recent average where 100% means one fully used core. Memory is committed memory in MiB. Work in WSL, an existing build server or a service outside the job is outside these figures. Open a finished turn for its peak job load. <code data-command="status NAME"></code> and <code data-command="agent show NAME AGENT"></code> show these figures in the terminal.</p>
       <p>A long reply is shown by its first lines. The button beside <strong>Reply</strong> shows all of it, and the same button brings the first lines back. The button beside <strong>Input</strong> shows the recorded command and brief and the current contents of the guides the brief names. The tool adds its own instructions and skills, which hammer cannot see. <code data-command="agent show NAME AGENT --sent"></code> prints the same.</p>
       <p><strong>Save Note</strong> keeps what you typed in the agent's ledger instead of sending it. <strong>New Session</strong> starts the agent's next turn in a fresh session. Point at a button under Steer, or move the keyboard to it, to read what it does and the command that does the same. <strong>Options</strong>, above the output, chooses what the output shows and whether it follows new lines.</p>
       <h3>When a turn does not complete</h3>
@@ -730,6 +732,8 @@
     const tally = {};
     campaign.agents.forEach((agent) => { tally[agent.status] = (tally[agent.status] || 0) + 1; });
     setText($("counts"), [plural(campaign.agents.length, "agent")].concat(Object.keys(tally).sort().map((status) => tally[status] + " " + status)).join(" · "));
+    $("load-total").hidden = !campaign.load_total;
+    if (campaign.load_total) setText($("load-total"), "All running turns: " + loadWords(campaign.load_total));
     const engine = campaign.engine;
     const on = !!(engine && engine.running);
     $("engine").className = "engine " + (on ? "on" : "off");
@@ -905,6 +909,7 @@
       parts.push(agent.last_output ? "last output " + span(agent.last_output, campaign.time) + " ago" : "no output yet");
     } else if (agent.blocked) parts.push("turn " + agent.blocked.turn + " " + agent.blocked.outcome);
     else parts.push(plural(agent.turns, "turn"));
+    if (agent.status === "running") parts.push("now running: " + loadWords(agent.load));
     if (agent.queued) parts.push(plural(agent.queued, "input") + " queued");
     if (agent.stop_requested) parts.push("stop requested");
     if (agent.name !== selected && drafts.get(agent.name)) parts.push("text typed here and not sent");
@@ -1664,6 +1669,7 @@
     if (turn.call_count) summary.append(make("span", "when", plural(turn.call_count, "call")));
     const body = make("div", "body");
     const whole = () => ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number);
+    if (turn.outcome !== "running") body.append(make("p", "facts", "Peak job load: " + loadWords(turn.load_peak, true)));
     // The input's button is always there: however short the input, hammer gave the tool more than it.
     foldText(body, key + "/input", "Input", turn.input, "", {
       more: "Everything hammer sent",
@@ -1718,6 +1724,19 @@
     }
     details.append(summary, body);
     return details;
+  }
+
+  function oneDecimal(value) {
+    return String(Number(value.toFixed(1)));
+  }
+
+  function loadWords(figures, peak = false) {
+    if (!figures || Object.values(figures).every((value) => value === null)) return "not available";
+    const processes = figures.processes === null ? "processes not available" : figures.processes + (figures.processes === 1 ? " process" : " processes") + (peak ? " (sampled)" : "");
+    let processor = figures.cpu_percent === null ? "processor not available" : "processor " + oneDecimal(figures.cpu_percent) + "% of one core" + (peak ? " (sampled peak)" : "");
+    if (figures.cpu_seconds !== null) processor += " (" + figures.cpu_seconds.toFixed(1) + " s used)";
+    const memory = figures.memory_bytes === null ? "memory not available" : "memory " + oneDecimal(figures.memory_bytes / 1048576) + " MiB committed" + (peak ? " (OS peak)" : "");
+    return [processes, processor, memory].join(", ");
   }
 
   function queuedNode(item) {

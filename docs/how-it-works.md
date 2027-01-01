@@ -365,12 +365,13 @@ the ledger are Markdown, and a turn's output is the tool's own JSON lines.
       input/001.md ...             the queued input this turn took
       brief.md                     what the tool was told to read
       command.json                 the command, what was requested and whether hammer offered its tools
+      load.json                    disposable load sample while the tool runs on Windows
       mcp.started                  present if the AI tool initialized hammer's server
       calls.json                   calls to hammer, arguments and answers, if any
       output.jsonl                 everything the tool printed
       stderr.txt
       result.json                  outcome, reason, session, reply, model, times,
-                                   compactions, how the tool's processes were held
+                                   compactions, how the tool's processes were held and peak load
       requests.json                the turn's request numbers and which ones came from reply blocks
 ```
 
@@ -2076,6 +2077,13 @@ server what changed. It asks for a running turn's output from the last byte
 it has, so each request reads only what is new. A turn that has printed a
 great deal is read in parts of at most one megabyte, and the page keeps the
 newest 3,000 lines of a turn and says where the rest are.
+
+For load, the page and `hammer status` read the same disposable per-turn
+samples. The engine publishes those samples about every two seconds,
+independently of its turn and campaign records. If a Windows reader keeps
+the previous sample open during replacement, the engine skips that write.
+Readers accept samples at most ten seconds old from the current local
+engine. A finished turn keeps its recorded peak with its outcome.
 
 ![How the operator's commands and the browser view reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
 

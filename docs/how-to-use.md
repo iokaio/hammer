@@ -240,7 +240,7 @@ The other everyday commands follow the same pattern:
 | --- | --- |
 | Read the latest turn's input, calls to hammer, outcome and reply | `hammer show` |
 | List every turn and the input that waits | `hammer show --list` |
-| See what each agent is doing and whether an engine is running | `hammer status` |
+| See what each agent is doing, its live load and whether an engine is running | `hammer status` |
 | Queue input without running it | `hammer send "..."` |
 | Take queued input back | `hammer withdraw` |
 | End the turn that is running | `hammer stop` |
@@ -252,6 +252,29 @@ When the campaign has several agents, name the one you mean:
 `hammer ask "..." --to checker`, `hammer show checker`. When you are in
 another directory, name the campaign: `--campaign notes`. hammer never
 picks one of several for you; it lists them and stops.
+
+### Reading turn load
+
+On Windows, the running agent's card and `hammer status` show processes in
+the turn's job, processor use and committed memory. The page header and
+status command also show the total for all running turns. Processor use is
+averaged between samples about two seconds apart. One fully used core is
+100%, so a busy turn can exceed 100%. The seconds used include CPU time from
+job members that have already exited. Memory sums the sampled private
+commit of live members, in MiB. Work in WSL, a service or an existing
+build server outside the job falls outside these figures.
+
+A figure is **not available** if hammer has no fresh, readable measurement.
+The processor rate needs two samples, and the live memory reading needs
+a readable, stable set of at most 1,024 job members. A campaign total for a
+figure needs a reading from every running turn. Linux and macOS show load
+as unavailable.
+
+Open a finished turn in **Turns** or use `hammer agent show NAME AGENT`.
+The record keeps the highest sampled process count and processor rate, the
+job's peak committed memory and the cumulative processor seconds through
+the final reading. Brief bursts can fall between samples of count and rate.
+Turns recorded before this feature show their other details as usual.
 
 ## Step by step
 

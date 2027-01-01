@@ -153,6 +153,31 @@ class DirectoryTests(CommandCase):
         status, _output, errors = self.run_cli("monitor", "billing")
         self.assertEqual((status, errors), (1, "hammer: there is no plan file named billing. Watch a campaign with: hammer view\n"))
 
+    def test_status_shows_each_running_turns_load_and_the_total_and_says_not_available_otherwise(self):
+        campaign = self.campaign()
+        for name in ("alpha", "beta"):
+            store.add_agent(campaign, name, role="coordinator")
+            agent = store.read_agent(campaign, name)
+            agent.update(status="running", running={"turn": 1, "started": store.now()})
+            store.write_agent(campaign, agent)
+            store.turn_directory(campaign, name, 1).mkdir()
+        mebibyte = 1024 * 1024
+        with engine.Lock(campaign) as lock:
+            def sample(name, **changes):
+                data = {"processes": 2, "cpu_seconds": 7, "cpu_percent": 50, "memory_bytes": 200 * mebibyte, "sampled": time.monotonic(), "instance": lock.instance, **changes}
+                (store.turn_directory(campaign, name, 1) / "load.json").write_text(json.dumps(data), encoding="utf-8")
+
+            sample("alpha")
+            sample("beta", processes=3, cpu_percent=None, memory_bytes=400 * mebibyte)
+            said = self.run_cli("status", "orders")[1]
+            self.assertIn("    now running: 2 processes, processor 50% of one core (7.0 s used), memory 200 MiB committed\n", said)
+            self.assertIn("    now running: 3 processes, processor not available (7.0 s used), memory 400 MiB committed\n", said)
+            self.assertIn("  All running turns: 5 processes, processor not available (14.0 s used), memory 600 MiB committed\n", said)
+        said = self.run_cli("status", "orders")[1]
+        self.assertIn("    now running: not available\n", said)
+        self.assertIn("  All running turns: not available\n", said)
+        self.assertNotIn(" 0 processes", said)
+
     def test_status_reads_a_campaign_whose_name_is_also_a_folder_here_and_a_plan_only_from_a_file(self):
         # A campaign named as a folder of the directory the command runs in is still a campaign.
         (self.workspace / "docs").mkdir()

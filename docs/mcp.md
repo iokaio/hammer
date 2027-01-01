@@ -216,6 +216,9 @@ engine is running, the agent is still on that turn and the command record
 offered the tools. A server left over from a previous turn can still list
 the tools but can no longer use them.
 
+On Windows, the turn's load figures include the server when it runs inside
+the tool's job.
+
 ### Where the definition goes
 
 AI tools usually read their list of MCP servers from a file in your profile

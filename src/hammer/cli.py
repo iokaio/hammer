@@ -100,7 +100,7 @@ the same, command by command:
   hammer agent add NAME AGENT --role coordinator add an agent with a role
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
-  hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
+  hammer agent show NAME AGENT                   read the latest turn's reply and recorded peak load
   hammer agent show NAME AGENT --sent            read the recorded command and brief and the current guides
 
 when agents work together:
@@ -239,7 +239,7 @@ def _parser():
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
     send.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
     _add_campaign_option(send)
-    show = _add(commands, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. Short for agent show.")
+    show = _add(commands, "show", "Print a turn's input, calls to hammer and their answers, outcome, reply and recorded peak load. Short for agent show.")
     _add_agent_argument(show)
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
     show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn.")
@@ -327,7 +327,7 @@ def _parser():
     tools = _add(actions, "agent-tools", "Choose how agents make requests from their next turn. This leaves agent access unchanged.")
     tools.add_argument("campaign", help="Campaign name.")
     tools.add_argument("setting", choices=("on", "off"), help="on gives agents hammer's tools where supported. off uses request blocks in replies.")
-    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.", aliases=("show",))
+    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, whether an engine is running, and load from running turns.", aliases=("show",))
     shown.add_argument("campaign", help="Campaign name.")
     shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
@@ -351,7 +351,7 @@ def _parser():
     send.add_argument("name", help="Agent name.")
     send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
-    show = _add(actions, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. The latest turn unless you name one.")
+    show = _add(actions, "show", "Print a turn's input, calls to hammer and their answers, outcome, reply and recorded peak load. The latest turn unless you name one.")
     show.add_argument("campaign", help="Campaign name.")
     show.add_argument("name", help="Agent name.")
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
@@ -447,7 +447,7 @@ def _parser():
     viewing.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
     _add_view_options(viewing)
 
-    status = _add(commands, "status", "Show a campaign's status: the one for the directory you are in, or the one named. Given a plan file, show the status in it.")
+    status = _add(commands, "status", "Show the current or named campaign's status and load from running turns. Given a plan file, show the status in it.")
     status.add_argument("plan", nargs="?", help="A campaign name or the path to a plan JSON file (default: the campaign for the directory you are in).")
     status.add_argument("--json", action="store_true", help="For a campaign: print JSON, as the page reads it.")
     monitor = _add(commands, "monitor", "Watch the status in a plan file.")
@@ -601,8 +601,32 @@ def _nth(number):
     return f"{number}{'th' if 10 <= number % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')}"
 
 
+def _load_words(figures, *, peak=False):
+    """Describe the observed figures with their units."""
+    if not figures or all(value is None for value in figures.values()):
+        return "not available"
+    count = figures.get("processes")
+    used = figures.get("cpu_seconds")
+    rate = figures.get("cpu_percent")
+    memory = figures.get("memory_bytes")
+    processes = "processes not available" if count is None else f"{count} process{'' if count == 1 else 'es'}"
+    processor = "processor not available" if rate is None else f"processor {rate:.1f}".removesuffix(".0") + "% of one core"
+    if peak and count is not None:
+        processes += " (sampled)"
+    if peak and rate is not None:
+        processor += " (sampled peak)"
+    if used is not None:
+        processor += f" ({used:.1f} s used)"
+    committed = "memory not available" if memory is None else f"memory {memory / 1024**2:.1f}".removesuffix(".0") + " MiB committed"
+    if peak and memory is not None:
+        committed += " (OS peak)"
+    return ", ".join((processes, processor, committed))
+
+
 def _print_status(campaign):
     agents = store.agents(campaign)
+    held = engine.holder(campaign) if any(agent["status"] == "running" for agent in agents) else None
+    loads = []
     print(f"Campaign {campaign.name}: workspace {campaign.workspace}")
     if not agents:
         print("  no agents")
@@ -614,9 +638,16 @@ def _print_status(campaign):
             session = ""
         assigned = f"{store.SYSQ}, hammer's own agent" if store.is_system(agent) else store.assigned(agent)
         print(f"  {agent['name']}: {store.status(campaign, agent)}, {assigned}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
+        if agent["status"] == "running":
+            running = agent.get("running") or {}
+            load = engine.read_load(campaign, agent["name"], running.get("turn"), held)
+            loads.append(load)
+            print(f"    now running: {_load_words(load)}")
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
             print(f"    to give it that input again: hammer agent retry {campaign.name} {agent['name']}   to drop that input: hammer agent release {campaign.name} {agent['name']}")
+    if loads:
+        print(f"  All running turns: {_load_words(engine.total_load(loads))}")
     found = requests.summary(campaign)
     waiting = len(found["waiting"])
     if waiting:
@@ -967,6 +998,8 @@ def _show(campaign, args):
         print(f"Reason: {turn['reason']}")
     if turn["tools"]:
         print(f"Agent tools: {turn['tools']}")
+    if turn["outcome"] != "running":
+        print(f"Peak job load: {_load_words(turn['load_peak'], peak=True)}")
     if turn["calls"]:
         print("\n--- calls to hammer ---")
         for index, call in enumerate(turn["calls"], 1):

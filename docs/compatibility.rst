@@ -659,6 +659,30 @@ Linux and macOS hammer signals a tool's process group once more after the
 tool itself has been waited for, and whether the group's number could by
 then belong to another group has not been examined on either system.
 
+Turn load
+~~~~~~~~~
+
+Windows 11 build 26300 with Python 3.12.10 and 3.13.12 counted a turn's
+child and grandchild in the job and retained their processor time and job
+peak commit after they exited. In a separate Python 3.12.10 run, each of
+two stand-in turns held a Python child that committed 64 or 32 MiB and
+alternated CPU work and sleep. A second command process showed four
+processes across both turns, about 73% of one core and 173 MiB committed
+including the tools. The live figures disappeared after the turns ended
+and both result files kept their peaks.
+
+Chrome 159.0.8154.113 on the same Windows build showed the same live
+figures as a separate ``hammer status`` process in another stand-in run.
+The header total and both agents' live figures disappeared when their
+turns ended, and the finished turn showed the same recorded peak as
+``hammer agent show``. The updated page help and tutorial rendered in
+that browser.
+
+In a WSL2 probe on Linux kernel 5.15.167.4, a Windows job counted
+the WSL launchers. The Linux worker's one CPU second and 128 MiB
+allocation were outside the job. Native Linux and macOS hammer runs
+were not tested and have no load collector.
+
 Model names
 ~~~~~~~~~~~
 

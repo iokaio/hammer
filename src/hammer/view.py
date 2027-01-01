@@ -91,6 +91,7 @@ def _when(seconds):
 def state(campaign):
     """Return the campaign as the page's first column and header show it."""
     current = store.open_campaign(campaign.home, campaign.name)
+    held = engine.holder(campaign)
     agents = []
     for agent in store.agents(campaign):
         name = agent["name"]
@@ -99,6 +100,7 @@ def state(campaign):
             tool, model, problem = profile.provider, profile.model, None
         except store.StoreError as exc:
             tool, model, problem = None, None, str(exc)
+        status = store.status(campaign, agent)
         running = agent["running"] if isinstance(agent["running"], dict) else None
         last_output = None
         calls_bytes = 0
@@ -116,7 +118,7 @@ def state(campaign):
         agents.append(
             {
                 "name": name,
-                "status": store.status(campaign, agent),
+                "status": status,
                 "assigned": store.assigned(agent),
                 # hammer's own agent, which takes its input from hammer alone.
                 "system": store.is_system(agent),
@@ -132,6 +134,8 @@ def state(campaign):
                 # When the running turn's tool last wrote anything: a long silence is the sign of a stall.
                 "last_output": last_output,
                 "calls_bytes": calls_bytes,
+                # What the running turn has started, as its engine last measured it; None when it cannot be trusted.
+                "load": engine.read_load(campaign, name, running.get("turn") or 0, held) if running and status == "running" else None,
                 "has_session": bool(agent.get("session")),
                 "sessions": len(agent.get("sessions") or []),
                 "session_turns": agent.get("session_turns", 0),
@@ -145,7 +149,8 @@ def state(campaign):
     return {
         "campaign": campaign.name,
         "workspace": campaign.workspace,
-        "engine": engine.holder(campaign),
+        "engine": held,
+        "load_total": engine.total_load([agent["load"] for agent in agents if agent["status"] == "running"]),
         "limits": {
             "renew_after_turns": campaign.renew_after_turns,
             "renew_after_compactions": campaign.renew_after_compactions,
@@ -420,6 +425,8 @@ def _turn(campaign, record, number, whole):
         "resumed": asked.get("resume"),
         "renewed_because": command.get("renewed_because"),
         "containment": result.get("containment"),
+        # The most the turn's processes were seen to run; None for a turn recorded before hammer measured it.
+        "load_peak": engine.clean_load(result["load_peak"]) if isinstance(result.get("load_peak"), dict) else None,
         "has_output": (directory / "output.jsonl").exists(),
         "directory": str(directory),
         "input": given if whole else _excerpt(given),

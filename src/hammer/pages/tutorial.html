@@ -103,6 +103,7 @@ hammer config set models.TOOL MODEL</pre>
     <h3>4. Watch the turn</h3>
     <p class="where">Tool output, on the right.</p>
     <p>Tool output shows what the tool says and does as it happens. The agent's card shows how long the turn has run and when its tool last printed anything. When the turn ends, the reply appears in the Turns column, marked by a coloured bar. A long reply is shown by its first lines: the button beside <strong>Reply</strong> shows all of it and brings the first lines back. The button beside <strong>Input</strong> shows the recorded command and brief. Guide files linked from the brief show their current contents.</p>
+    <p>On Windows, the agent's card also shows processes, processor use and committed memory for its running turn. The page header totals the running turns. Open a finished turn to see its peak job load. The same figures are available with <code>hammer status</code> and <code>hammer agent show NAME AGENT</code>.</p>
   </div>
 
   <div class="step">
@@ -186,7 +187,7 @@ hammer config set models.TOOL MODEL</pre>
     <tr><td><code>hammer ask "what to do"</code></td><td>Gives the agent input, runs the turn and prints the reply.</td></tr>
     <tr><td><code>hammer send "what to do"</code></td><td>Queues input for the next turn without waiting for it.</td></tr>
     <tr><td><code>hammer show</code></td><td>Prints the newest turn: its input, how it ended and the reply.</td></tr>
-    <tr><td><code>hammer status</code></td><td>Says what each agent is doing and what waits for you.</td></tr>
+    <tr><td><code>hammer status</code></td><td>Says what each agent is doing, shows load from running turns and says what waits for you.</td></tr>
     <tr><td><code>hammer retry</code>, <code>hammer release</code></td><td>Decide about a blocked agent.</td></tr>
     <tr><td><code>hammer request list NAME</code></td><td>Lists what agents asked for that waits for you; <code>approve</code>, <code>decline</code> and <code>answer</code> decide it, and <code>apply</code> and <code>keep</code> decide a reading of SysQ.</td></tr>
     <tr><td><code>hammer task list NAME</code></td><td>Lists the work agents gave each other, why shared tasks wait and what was reported.</td></tr>

@@ -98,6 +98,12 @@ The modules
     the job the process still runs and the result records that its tree was
     not held. Elsewhere the process leads its own process group.
 
+    On Windows, the wait loop samples the job's active process count,
+    cumulative user and kernel CPU time, private commit of live members and
+    the OS commit peak. The final sample is taken before the job handle is
+    closed. Read failures leave figures unavailable and preserve the turn's
+    outcome. Work delegated outside the job is outside its accounting.
+
 ``engine``
     Runs a campaign. For each agent with queued input and no turn running, up
     to the campaign's limit, it writes the input into a brief, builds the
@@ -106,6 +112,13 @@ The modules
     model other than the one requested, leaves the agent blocked with the
     reason until the operator retries or releases it. The engine never
     retries by itself and never changes a model, effort or permission.
+
+    A running Windows turn publishes a disposable sample about every two
+    seconds. It replaces that file once per publication attempt and skips
+    a collision. A reader requires the current local engine guard, its
+    instance identifier and a monotonic timestamp at most ten seconds old.
+    The turn record keeps the OS memory peak, cumulative CPU time and the
+    highest sampled count and rate.
 
     The engine reads access and the agent tools setting once for both the
     brief and the launch. Grok 1.0.122 ended a turn when a shell command

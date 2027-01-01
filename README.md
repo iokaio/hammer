@@ -40,6 +40,9 @@ before giving agents work.
    **Tutorial** for a guided first project. Press Ctrl+C in the terminal
    to stop hammer. Run it again to reopen a campaign.
 
+On Windows, the page and `hammer status` show the load from running turns.
+Open a finished turn or run `hammer agent show` to see its recorded peak.
+
 The examples below use `hammer` for the command that runs the file.
 [How to use hammer](docs/how-to-use.md#before-you-start) shows how to
 define that shortcut, run from source and
@@ -152,7 +155,7 @@ hammer start [--port N] [--no-browser]
 hammer ask TEXT [--to AGENT]                   # give input, run the turn, print the reply; or --file PATH
 hammer send TEXT [--to AGENT]                  # queue input, or use --file PATH
 hammer show [AGENT] [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
-hammer status [NAME] [--json]                  # a campaign's agents and whether an engine runs
+hammer status [NAME] [--json]                  # a campaign's agents, running-turn load and engine state
 hammer withdraw [AGENT] [--input N]            # take queued input back
 hammer stop [AGENT] [--turn N]
 hammer retry [AGENT] [--new-session] [--turn N]

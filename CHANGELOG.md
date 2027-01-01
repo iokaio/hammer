@@ -7,6 +7,10 @@ good: each release adds one to the last number.
 
 What the first pair run on a real project showed was missing.
 
+- On Windows, the page and `hammer status` show the load of running turns
+  by agent and for the campaign. The page and `hammer agent show` show the
+  peak recorded with a finished turn.
+
 ## 9000.42.1, 2027-01-01
 
 The first release.
