@@ -16,7 +16,8 @@ give the maintainers time to fix the problem before you publish it.
 
 ## Supported versions
 
-hammer has no released version yet. Fixes are made on the `main` branch.
+Fixes are made on the `main` branch and go into the next release. Only the
+newest release is supported.
 
 ## What hammer protects, and what it does not
 

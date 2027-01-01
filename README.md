@@ -243,7 +243,9 @@ files through hammer.
 
 ## Put it on a locked-down machine
 
-Build one file on a machine where you develop, then copy it:
+Download `hammer.pyz` from the
+[releases page](https://github.com/iokaio/hammer/releases), or build it on a
+machine where you develop, then copy it:
 
 ```sh
 python tools/build_pyz.py          # writes dist/hammer.pyz

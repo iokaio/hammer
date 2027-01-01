@@ -1,10 +1,11 @@
 # Changelog
 
-What changed in hammer, newest first. hammer has no released version yet;
-everything below is on the way to its first release, 9000.42.1. The version
-stays `9000.42.N` for good: each release adds one to the last number.
+What changed in hammer, newest first. The version stays `9000.42.N` for
+good: each release adds one to the last number.
 
-## 9000.42.1, unreleased
+## 9000.42.1, 2027-01-01
+
+The first release.
 
 ### Starting out
 
