@@ -212,7 +212,7 @@ The other everyday commands follow the same pattern:
 
 | To | Type |
 | --- | --- |
-| Print the latest turn again: its input, how it ended and the reply | `hammer show` |
+| Read the latest turn's input, calls to hammer, outcome and reply | `hammer show` |
 | List every turn and the input that waits | `hammer show --list` |
 | See what each agent is doing and whether an engine is running | `hammer status` |
 | Queue input without running it | `hammer send "..."` |
@@ -384,10 +384,11 @@ before the first real task:
   each other before hammer holds the next ones for you (30 by default;
   `hammer campaign limit NAME N` changes it).
 
-A third choice can wait until agents work together: `--decisions` says
-what hammer does with a request it cannot read by its rules. By default it
-asks its own agent, SysQ, and acts on a reading that passes its checks.
-[Let agents work together](#7-let-agents-work-together) explains it.
+Two other choices can wait until agents work together. `--agent-tools`
+controls how agents ask for things. `--decisions` says what hammer does
+with a request block it cannot read. By default it asks its own agent,
+SysQ, and acts on a reading that passes its checks.
+[Let agents work together](#7-let-agents-work-together) explains both.
 
 ### 4. Run it
 
@@ -503,11 +504,27 @@ while the engine runs:
 | Choose what hammer does with a request it cannot read | `hammer campaign decisions notes off`, `suggest` or `apply` |
 | Tell SysQ how you want unclear requests read | `hammer agent note notes sys-q "..."` |
 | See the tasks agents gave each other | `hammer task list notes` |
+| Give agents hammer's tools or use request blocks only | `hammer campaign agent-tools notes on` or `off` |
 
 ### 7. Let agents work together
 
-An agent cannot run hammer and cannot reach another agent by itself. It
-asks hammer, in the reply that ends its turn, with a block like this one:
+Tell the coordinator what to do in ordinary words. With **Agent tools**
+it can ask hammer which agents and models it can name in a request.
+If it gives a task an invalid name, it learns why at once and can correct
+it before the turn ends. hammer acts on the request only after the turn
+completes. Open the turn on the page or run `hammer show lead` to read
+each call and its answer.
+
+Agent tools are on by default for all five AI tools with either full or
+restricted access. Choose **Agent tools** when you create or open the
+campaign, or at the top of the page. In a terminal, use `--agent-tools off` with
+`hammer campaign new`, or run `hammer campaign agent-tools notes off` for
+an existing campaign. Use `on` to offer the tools again. This changes
+future turns and leaves agent access alone. [Agent tools and MCP](mcp.md)
+says how they work and what to check if a tool is missing.
+
+When these tools are off or unavailable, an agent makes its request in
+the final reply with a block like this one.
 
 ````text
 ```hammer-request
@@ -519,9 +536,8 @@ Read README.md and report in one sentence what the program does.
 ```
 ````
 
-hammer reads the blocks when the turn ends. Every brief tells the agent
-the form, so you need not: you say what you want in ordinary words. There
-are six kinds:
+Each turn's brief tells the agent how to ask. The same six kinds of
+request work either way.
 
 | Kind | What it asks | Who may use it | What hammer does |
 | --- | --- | --- | --- |
@@ -533,13 +549,13 @@ are six kinds:
 | `note` | A decision and its reason | Any agent | Adds it to the agent's own ledger |
 
 When asking for a pair, you can name the tools and models in ordinary
-words. The coordinator's guide lists the installed tools and their model
-names. If several variants fit, the guide tells the coordinator to suggest
+words. The coordinator can look up model names or read them in the guide
+to request blocks. If several variants fit, the coordinator should suggest
 one and say which. You can change the tool or model when you approve each
 of the two requests. You can also name a model outside the list.
 
-Here a coordinator, `lead`, is asked to get a third agent and to give the
-second one a task:
+In this recorded example the coordinator, `lead`, uses blocks to ask for
+a third agent and give the second one a task.
 
 ```sh
 hammer agent add notes checker --role coordinator-reviewer
@@ -642,9 +658,8 @@ to you waits the same way, for `hammer request answer notes N "..."`.
 `hammer request list notes --all` lists every request with what became of
 it, and `hammer request show notes N` prints one in full.
 
-On the page, a waiting request appears in the strip at the top, and under
-the reply that made it as a card with Approve and Decline, or a box for
-your answer:
+On the page a waiting request appears in the strip at the top. The card
+under the turn's reply has Approve and Decline or a box for your answer.
 
 ![The page with four requests waiting: three new agents to approve, one of them open as a card, and a question to answer](diagrams/26-requests-waiting.png)
 
@@ -691,14 +706,13 @@ suite, with a limit of 5 so that a message is held.
 
 **What an agent cannot ask for.** No request changes what tools may do
 without asking, another agent's tool or model, or the limits, and none
-stops, retries or releases a turn. Those stay yours. hammer counts only
-the blocks in an agent's final reply, never text in a file or in a tool's
-output. A block that is not the agent's to make is refused, and the agent
-is told why in its next turn.
+stops, retries or releases a turn. Those stay yours. Only a call to
+hammer or a block in the agent's final reply can make a request.
+hammer explains a refused call immediately and a refused block in a
+later turn. It never sends a refused call to SysQ.
 
-**When hammer cannot read a request.** hammer reads a request by fixed
-rules, and an agent sometimes misses them: it misspells a header, or says
-in a sentence that a task is done and writes no block. hammer then asks
+**When hammer cannot read a request.** An agent sometimes misspells a
+header in a block or reports in plain words alone. hammer then asks
 its own agent, SysQ, what the agent meant. hammer adds SysQ to the
 campaign the first time it needs it. In commands its name is `sys-q`.
 
@@ -1128,14 +1142,17 @@ campaigns/notes/
     inbox/001.md                  input waiting for the next turn
     ledger.md                     the notes you and the agent recorded
     guide.md                      how the agent asks hammer for something
+    blocks.md                     how to ask if the agent tools do not answer
     method.md                     how its role works, for a coordinator or a pair
     turns/001/                    one directory for each turn
       input/                      what the agent was given
       brief.md                    the file the tool was told to read
       command.json                the command hammer ran
+      mcp.started                 present if the AI tool initialized hammer's server
+      calls.json                  calls to hammer and their answers, if any
       output.jsonl                everything the tool printed
       result.json                 the outcome, the reply and the session
-      requests.json               the requests hammer read in the reply
+      requests.json               request numbers for the turn and its reply blocks
   agents/sys-q/                   SysQ, once hammer has needed it: the same files,
                                   with your notes to it in ledger.md
 ```

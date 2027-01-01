@@ -159,15 +159,15 @@ hammer runs agents turn by turn and passes work between them. hammer can:
   becomes one turn of its AI tool, later turns continue the same session, and
   a turn that fails, runs too long or is interrupted leaves the agent blocked
   with the reason until you retry or release it;
-- let agents work together: an agent asks hammer for something in its
-  reply, and hammer gives a coordinator's tasks to other agents, returns
+- let agents work together through calls to hammer or requests in a
+  reply. hammer gives a coordinator's tasks to other agents, returns
   their reports, passes questions and answers, and passes a task between
   the writer and the reviewer of a pair for up to three rounds;
 - keep the decisions yours: a new agent and a question put to you wait
   until you approve, decline or answer, and after 30 messages between
   agents the next ones wait until you let the agents carry on;
-- recover a request it cannot read: when a request does not fit its rules,
-  or a reply that owed a report holds none, hammer asks its own agent,
+- recover a request it cannot read. When a request block has the wrong
+  form, or a turn that owed a report gives none, hammer asks its own agent,
   SysQ, what the agent meant, and takes the answer only if it passes the
   same checks as the agent's own request;
 - give an agent a fresh session, built from the records of its turns and the
@@ -321,8 +321,8 @@ hammer campaign status demo
 every agent and turn and has a button for each intervention.
 `hammer view demo` opens the same page from another terminal. Only your
 machine can reach the page, and only with the address hammer prints.
-`hammer agent show` prints a turn's input, how it ended and the reply, and
-with `--sent` everything hammer gave the tool for that turn.
+`hammer agent show` prints a turn's input, calls to hammer, outcome and
+reply. Add `--sent` to read everything hammer gave the tool for that turn.
 
 Everything a campaign knows is kept in hammer's data folder: `.hammer`
 beside `hammer.pyz` or at the top of a copy of the source folder,
@@ -347,8 +347,17 @@ in full. `hammer agent renew` asks for one at the next turn.
 
 ## Let agents work together
 
-An agent cannot run hammer. It asks in the reply that ends its turn, with a
-block that every brief explains to it:
+Tell a coordinator what you want in ordinary words. With **Agent tools**,
+it can look up the other agents and available models, make a request and
+correct a mistake in the same turn. hammer acts only after the turn
+completes. You still decide whether to add an agent.
+
+Agent tools are on by default for all five AI tools, including with
+restricted access. Choose **Agent tools** at the top of the page or run
+`hammer campaign agent-tools demo off` or `on` for future turns.
+[Agent tools and MCP](docs/mcp.md) explains which turns get them and how
+to read each call. If the tools are off or unavailable, the agent asks in
+its final reply with a block like this one.
 
 ````text
 ```hammer-request
@@ -360,15 +369,14 @@ Read README.md and report in one sentence what the program does.
 ```
 ````
 
-You say what you want in ordinary words, and the coordinator writes the
-blocks:
+The same instructions work either way.
 
 ```sh
 hammer agent add demo checker --role coordinator-reviewer
 hammer agent send demo lead "Ask for an agent named helper with the role troubleshooter, and give checker a task named read-readme: report in one sentence what README.md says."
 hammer run demo
 hammer request list demo          # what waits for you
-hammer request approve demo 2     # add the agent the coordinator asked for
+hammer request approve demo N     # use the number of the request to add helper
 hammer task list demo             # the tasks and their states
 ```
 
@@ -400,9 +408,9 @@ it needs.
 
 ### When hammer cannot read a request
 
-hammer reads a request by fixed rules. A block whose header is misspelled,
-or a reply that says "the task is done" with no block at all, does not fit
-them. hammer then asks its own agent, SysQ, what the agent meant. SysQ is
+hammer explains a refused call to the agent at once. If a block has a
+misspelled header or a turn owes a report and gives only "the task is done"
+in plain words, hammer asks its own agent, SysQ, what the agent meant. SysQ is
 an agent like the others: hammer adds it to the campaign the first time it
 is needed, and the page and `hammer agent show NAME sys-q` show everything
 hammer sent it and everything it answered.
@@ -488,9 +496,11 @@ hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.m
 hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--restricted | --allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N] [--message-limit N]
-                                               #   [--decisions off|suggest|apply]
+                                               #   [--decisions off|suggest|apply] [--agent-tools on|off]
 hammer campaign list
 hammer campaign status NAME [--json]           # each agent's status, turns and block reason; whether an engine runs
+hammer campaign show NAME [--json]             # same as campaign status, including the agent tools setting
+hammer campaign agent-tools NAME on|off        # offer hammer's tools or use request blocks only from the next turn
 hammer campaign limit NAME N                   # how many messages agents may pass each other before hammer holds them
 hammer campaign allow-tools NAME on|off        # let the campaign's tools act without asking, or stop
 hammer campaign decisions NAME off|suggest|apply   # what hammer does with a request it cannot read by its rules

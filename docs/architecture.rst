@@ -35,9 +35,9 @@ What exists
 
 ``launch``
     Builds the command for one headless turn and reads what the turn printed.
-    A request that needs something the installed tool does not document is
-    refused, never trimmed. It covers GitHub Copilot CLI, Claude Code, Codex,
-    Antigravity and Grok. It does not run the command; the engine does.
+    It refuses a turn if it cannot honor the chosen model, effort or access.
+    Agent tools are optional. If their options are missing, the turn runs
+    with request blocks and the command record says why.
 
 ``store``
     Keeps campaigns on disk. These six terms are used throughout:
@@ -106,7 +106,7 @@ What exists
     reason until the operator retries or releases it. The engine never
     retries by itself and never changes a model, effort or permission.
 
-    The engine reads the campaign's permission setting once for both the
+    The engine reads access and the agent tools setting once for both the
     brief and the launch. Grok 1.0.122 ended a turn when a shell command
     needed approval. The provider records this behavior so every Grok
     brief with restricted access warns against shell commands, even
@@ -133,13 +133,16 @@ What exists
     whose role was moved to another tool starts a fresh session the same
     way, because one tool cannot continue another's session.
 
+``mcp``
+    Serves hammer's agent tools for one turn over standard input and
+    output. It answers lookups, checks a request through ``requests`` and
+    records the call and its answer. The engine carries out the request.
+
 ``requests``
-    What agents ask hammer for, and the work they pass to each other. When a
-    turn ends the engine hands it the reply. It reads the fenced blocks
-    tagged ``hammer-request``, records each as a request, refuses one that
-    is malformed or not the sender's to make, holds for the operator one
-    that adds an agent or asks the operator a question, and carries out the
-    rest by queueing input for the agent named. It keeps the tasks, checks
+    Checks requests from calls and from blocks tagged ``hammer-request``
+    in the final reply. When the turn ends it records the requests, holds
+    new agents and questions for the operator, adds notes to the sender's
+    ledger and queues work for the agent named. It keeps the tasks, checks
     what each turn owed for them, passes a pair's reports between writer
     and reviewer, and holds messages between agents at the campaign's
     limit. It also writes the part of a brief that tells an agent how to
@@ -196,11 +199,14 @@ What exists
     ``hammer ask``. This lets agents run commands and change files as the
     operator outside the workspace without confirmation and disables the
     Codex sandbox. ``hammer campaign new NAME --restricted`` leaves the
-    tool's own rules in place. The chooser shows the stored access of each
+    tool's own rules in place for actions outside hammer's agent tools.
+    The chooser shows the stored access of each
     existing campaign, treating an absent value as restricted. An explicit
     change on opening is written before the viewer starts the engine.
     The page's access control and ``hammer campaign allow-tools`` both
-    use ``store.change_campaign``. No agent request can change access.
+    use ``store.change_campaign``. The separate Agent tools control and
+    ``hammer campaign agent-tools`` use the same function. No agent
+    request can change either setting.
 
     A second page, the tutorial, is reading matter in one file. It runs no
     script, asks the server for nothing and says nothing of any campaign,
@@ -272,32 +278,79 @@ inspects what the turn was required to produce and, if it is missing, says so
 in the next turn or raises it to the operator. A stalled exchange is a
 visible state, not a silence.
 
-Requests are blocks in a reply
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Agent tools for one turn
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-An agent talks to the runtime in its reply. It ends the reply with fenced
-blocks tagged ``hammer-request``: header lines of the form ``key: value``,
-an empty line, and free text. The kinds are ``add-agent``, ``assign``,
-``report``, ``ask``, ``answer`` and ``note``; a coordinator may use all of
-them and any other agent the last four. When the turn ends the engine reads
-the blocks, validates each and writes it as a request file into the
-campaign directory. There is no server, socket or background service, and
-a campaign can be inspected with a text editor.
+The engine chooses how to ask on each turn, including a resumed one.
+Agent tools default to ``on`` for all five providers, with full or
+restricted access. A campaign can set ``agent_tools`` to ``off``.
+Even with ``on``, the probe must find the options for that kind of turn.
+SysQ gets no agent tools. See `Agent tools and MCP <mcp.md>`_ for the
+versions checked and the operator's controls.
 
-The first design had the agent run ``hammer`` commands from its shell. That
-fails where it matters most: a headless turn has nobody to approve a
-command, so a tool that must ask refuses the step or gives up the turn. A
-reply needs no permission. Only the blocks of the final reply count, never
-text in a file or in a tool's output, so a document an agent reads cannot
-ask hammer for anything.
+The AI tool starts ``hammer mcp CAMPAIGN AGENT --turn N --home DIR``.
+``launch.server_command`` names the running Python interpreter, the same
+archive or source tree and the absolute hammer home. The server needs
+neither a working directory chosen by the client nor an inherited
+``HAMMER_HOME``. It reads and writes one UTF-8 JSON-RPC message per line
+and exits when input closes. It listens on no network port.
 
-Before the first coordinator turn of a run, the engine collects the model
-lists for installed tools in parallel, outside the agent lock. It reuses
-those lists for every coordinator in the run. The guide gives the accepted
-tool names, marks missing tools and lists the model suggestions. A resumed
-brief points back to the guide and repeats the warning against running a
-command to check names. A pair takes two ``add-agent`` blocks with the
-same set, each subject to operator approval.
+hammer supplies the definition for that turn without editing the AI
+tool's installed configuration or the workspace. Files below are in the
+turn's directory unless otherwise stated.
+
+- Codex receives a TOML entry for ``mcp_servers.hammer`` through
+  ``--config``. Approval applies to that entry alone.
+- Copilot receives ``--additional-mcp-config @FILE`` naming ``mcp.json``
+  and ``--allow-tool=hammer``. The entry disables the tool cache.
+- Claude Code receives ``--mcp-config FILE`` naming ``mcp.json`` and
+  ``--allowedTools mcp__hammer``.
+- Antigravity reads ``plugin.json`` and ``mcp_config.json`` under
+  ``.agents/plugins/hammer`` in the agent's directory, granted with
+  ``--add-dir``. The turn's ``--settings`` file allows ``mcp(hammer_hammer/*)``.
+  On settlement the engine removes the server definition only if it still
+  matches the one for that turn.
+- Grok receives the definition in the front matter of ``mcp.md`` through
+  ``--agent FILE``, with ``--allow MCPTool(hammer__*)``.
+
+``command.json`` records whether hammer offered its tools and the reason
+if it did not. The server marks initialization in ``mcp.started``. If
+the tools are missing or do not answer, the brief points to ``blocks.md``.
+A turn without an offer uses the block guide from the start. A block in
+the final reply has a ``hammer-request`` fence, ``key: value`` headers,
+an empty line and free text. Writing a reply needs no shell approval.
+
+One path for requests
+~~~~~~~~~~~~~~~~~~~~~
+
+The six kinds are ``add-agent``, ``assign``, ``report``, ``ask``, ``answer``
+and ``note``. A coordinator may use all six and other campaign agents the
+last four. The server maps each request tool to the same fields as its
+block. Both ``stage`` and ``take`` use ``_evaluate``, which checks the
+limit and calls ``_check`` with the sender's role and campaign state.
+
+Each call takes the campaign requests lock and then the agent lock.
+It checks that the engine is running, that this agent is running this
+turn with tools offered, and that neither a stop request nor a result
+exists. Before the first coordinator turn the engine collects the
+installed tools' model lists in parallel outside the agent lock. The
+server uses the offers in the command record when available. If it must
+ask an AI tool, it releases both locks and checks the turn again on return.
+
+``calls.json`` holds up to 100 calls and answers. An accepted request
+is staged there until the turn ends. An identical retry gets the first
+answer. A refused call gets its reason immediately and takes no place
+among the 20 requests. It never goes to SysQ.
+
+The engine writes the result under the agent lock, closing the turn to
+further calls. Under the requests lock, ``take`` processes accepted calls
+first and reply blocks second, only for a completed, unblocked turn.
+It rechecks each request, records it once and counts reports from either
+source. A block repeating a call refers to the same request. The turn's
+``requests.json`` records the numbers in order and maps blocks to numbers
+so the page can label each one. If the engine stops before writing that
+file, recovery finds existing requests by sender, turn and index. An
+unread result must be processed before that agent starts another turn.
 
 What a request may do is narrow. Adding an agent, and a question put to the
 operator, wait for the operator. A task, a report, a question to another

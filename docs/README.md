@@ -3,6 +3,7 @@
 | Read this | To |
 | --- | --- |
 | [How to use hammer](how-to-use.md) | Put hammer on a machine, start a campaign, run it, watch it, and carry on after a restart or a failed turn. Start here. It has the commands for a Mac, where hammer is experimental. |
+| [Agent tools and MCP](mcp.md) | See how agents look up models and correct requests during a turn, read each call, and turn the tools on or off. |
 | [How hammer works](how-it-works.md) | See what is built and what is planned, what happens in a turn, what hammer refuses, and what the browser view shows, with diagrams, screen captures and the evidence for each claim. |
 | [Compatibility](compatibility.rst) | Check which behavior was observed on which version of Python and of each AI tool, and what has not been observed. |
 | [Architecture](architecture.rst) | Understand the design: the modules, the records and the rules they follow. |

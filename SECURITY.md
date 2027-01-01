@@ -38,9 +38,14 @@ hold, and a way through any of them is a vulnerability:
 - **Agent access.** An operator can set access when creating or opening
   a campaign and change it on the page or with `hammer campaign allow-tools`.
   The page checks the host, origin and token for access changes just as
-  for other actions. Agent request blocks cannot change access. SysQ always runs
+  for other actions. No agent request can change access. SysQ always runs
   restricted. Opening a campaign preserves its setting unless the operator
   changes it. A record without an access setting opens restricted.
+- **Agent tools.** The AI tool starts a server for one agent and turn.
+  It talks over standard input and output and opens no network port.
+  hammer checks the running turn and the sender's role. It gives SysQ
+  no agent tools. Requests take effect only after a successful turn and
+  adding an agent still needs your approval. See [Agent tools and MCP](docs/mcp.md).
 - **The models a tool offers.** The page can ask hammer which models an AI
   tool lists and whether the tool can run turns. hammer then runs that
   tool's own listing and help commands. The request names one of the tools
@@ -62,7 +67,7 @@ These are outside what hammer can protect, and are not vulnerabilities in
 it:
 
 - **Software already running as you**, and anyone who can read the hammer
-  home. The records hold every prompt and every reply.
+  home. The records include prompts, replies, tool arguments and answers.
 - **The address hammer prints for its page.** It is a key for as long as the
   command runs. Anyone who has the whole address and can run a program on
   the machine can read the campaign and steer its agents. Do not share it.
@@ -70,11 +75,14 @@ it:
   those created by `hammer ask`. Your agents can run commands and read,
   change or delete files anywhere your account can, without confirmation.
   The workspace is only the starting directory. Codex runs without its
-  sandbox. The checks on request blocks cannot prevent a process running
-  as you from editing hammer's files directly. Use only tools, inputs and
+  sandbox. An agent running as you could run hammer commands itself or
+  change the campaign records directly, even with agent tools off.
+  A campaign name, agent name and turn number identify the turn. They
+  are no proof of who started the server. Use only tools, inputs and
   projects you trust with that access.
   Choose **Restricted** or create the campaign with `--restricted` to keep
-  each tool's own rules. Those rules can still permit commands and writes.
+  each AI tool's own rules outside hammer's agent tools. Those rules can
+  still permit commands and writes.
   Changes apply to future turns. They do not revoke a running turn's access.
 - **The AI tools themselves** and the services they talk to. Report those
   problems to their makers.

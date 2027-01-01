@@ -152,11 +152,16 @@ These 15 files in [src/hammer](../src/hammer) total **7,939 lines**.
 | `process.py` | 248 | Tests liveness, starts the tool, redirects streams and ends its tree. | `subprocess`, `os`, `sys`, `signal`, `time`, `ctypes.wintypes` and Win32 calls |
 | `store.py` | 1,316 | Locates home, edits settings, resolves roles, guards files, keeps the name and role `sys-q` for hammer's own agent and manages campaigns, agents, input, stops, retries and notes. | `pathlib`, `os`, `sys`, `contextlib`, `msvcrt` or `fcntl`, `time`, `datetime`, `tomllib`, `json`, `copy`, `math`, `re`, `dataclasses` |
 | `engine.py` | 729 | Holds the campaign, schedules turns, writes briefs and results, recovers work, renews sessions and runs SysQ apart from the workspace in a fresh session each turn. | `queue`, `threading`, `socket`, `uuid`, `os`, `pathlib`, `dataclasses` |
-| `requests.py` | 1,469 | Reads reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, writes guidance, and asks SysQ what an unreadable request meant and checks its answer. | `re`, built-in collections and the store |
+| `requests.py` | 1,469 | Checks calls and reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, writes guidance, and asks SysQ what an unreadable request meant and checks its answer. | `re`, built-in collections and the store |
 | `records.py` | 296 | Renders five event streams and tails complete records by byte offset. | `json`, `os.fstat`, `pathlib`, binary seek and read |
 | `view.py` | 939 | Builds page and CLI data, checks changes, serves the chooser and campaign, and opens the browser. | `http.server`, `socket`, `threading`, `urllib.parse`, `secrets`, `hmac`, `html`, `webbrowser`, `importlib.resources`, `datetime`, `json`, `os`, `sys`, `string`, `pathlib` |
 | `skills.py` | 382 | Validates the bundle, supplies role text and installs, verifies or removes copies by digest. | `importlib.resources`, `hashlib`, `json`, `pathlib`, `os`, `shutil`, `re`, `dataclasses` |
 | `plans.py` | 49 | Validates printable fields in a separate plan snapshot and formats its status. | `json`, `pathlib`, Unicode string methods |
+
+Agent tools add the [stdio server](../src/hammer/mcp.py) and
+[offline tests](../tests/test_mcp.py) with a client in the stand-in tool.
+Keep the [call and recovery rules](#agent-tools-and-request-recovery)
+when porting them.
 
 The scope includes requests, a coordinator, writer and reviewer exchanges,
 the page that decides requests, and SysQ, hammer's own agent for a
@@ -174,7 +179,7 @@ Give the live scenarios a choice of command to run.
 | --- | ---: | --- | --- |
 | `build_pyz.py` | 38 | Uses `argparse`, `sys`, `pathlib` and `zipapp` to pack `src`, excluding caches and egg metadata. | Build the script and resource table described above. |
 | `sync_skills.py` | 73 | Uses `argparse`, `sys`, `pathlib`, `subprocess`, `shutil`, `json` and `hashlib` to read committed Git blobs, licence and source revision, then record digests. | Keep the Python refresher. An independent refresher would use `child_process.execFile` with Git, raw buffers, `fs`, JSON and `crypto`. Neither build needs a refresh. |
-| `live_check.py` | 693 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run seven scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
+| `live_check.py` | 693 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run eight scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
 
 The [tests](../tests) total **7,297 lines** including two helpers.
 The 12 test modules define **412 tests**. All use `unittest` and
@@ -401,8 +406,9 @@ character split across reads.
 
 ### Commands and the browser
 
-The CLI is the largest module. It has 23 top-level commands including
-six groups with 32 actions between them. [`util.parseArgs`](https://nodejs.org/download/release/v24.15.0/docs/api/util.html#utilparseargsconfig)
+The CLI has 24 top-level commands, including the `mcp` entry point and
+six groups with 33 actions between them. Preserve `campaign show` as an
+alias for `campaign status`. [`util.parseArgs`](https://nodejs.org/download/release/v24.15.0/docs/api/util.html#utilparseargsconfig)
 can split flags and positionals. Write the rest of `argparse` behavior
 from a command table. Include nested actions, optional and repeated
 arguments, exclusive choices, numeric ranges, defaults, `--`, help at
@@ -426,7 +432,8 @@ Stopping a separate viewer must leave the engine alone.
 `ask` follows the **first turn that took its input**. It waits for an
 existing engine or runs just the named agent until that turn has a result.
 It checks again for withdrawal, a block or a stopped engine. The raw
-reply goes to stdout and progress to stderr. `show` can display request
+reply goes to stdout and progress to stderr. `show` lists calls to
+hammer with each answer and resulting request. It can display request
 summaries in place of blocks, the command and brief with `--sent`, or
 events with `--output`. Keep these distinct from the JSON views.
 
@@ -467,7 +474,8 @@ parser errors. Preserve the following boundaries in
   models, needs, settings, agent, turn, queued input, output, campaign
   selection and actions. Map each action to a command, including
   `retry-fresh` to `retry --new-session` and `allow-tools` to
-  `campaign allow-tools`. Show the access choice when starting or
+  `campaign allow-tools`. Map `agent-tools` to `campaign agent-tools`.
+  Show both choices when starting or
   opening a campaign and in the header. Only commands change the message
   limit or set what is done with SysQ's readings.
 
@@ -570,7 +578,7 @@ ordering and when a reader may act. Each state file below carries
 | Campaign | `campaign.json` (`hammer campaign`) records name, absolute workspace, creation time and limits. Defaults for new campaigns are 7,200 seconds, four concurrent turns, full access unless `--restricted`, renewal after 40 turns or three compactions, 30 agent messages, and `decisions` set to `apply`. Preserve stored `allow_all_tools` and read a missing value as false. `engine.lock` (`hammer engine lock`) records PID, host and start. |
 | `agents/NAME/` | `agent.json` (`hammer agent`) holds profile or role and pair set, counters, status, running and blocked records, session identity, provider, history and renewal. `stop.json` (`hammer stop request`) names a turn. Keep `ledger.md`, `guide.md`, optional `method.md` and `inbox/NNN.md`. |
 | Agent's `turns/NNN/` | Preserve moved `input/NNN.md`, `brief.md`, `command.json` (`hammer turn command`), raw `output.jsonl`, `stderr.txt`, `result.json` (`hammer turn result`) and `requests.json` (`hammer turn requests`). A refused turn may lack command and output. Preserve requested and reported values separately. |
-| Campaign work | `requests/NNN.json` (`hammer request`) holds sender, turn, block index, fields, decision and notification state, and for a request SysQ was asked about the block as written and how it was read. `requests/state.json` (`hammer requests state`) holds the passed count and held messages. `tasks/NAME.json` (`hammer task`) tracks assignment, current holder, tag, reports, positions, reminders and rounds. |
+| Campaign work | `requests/NNN.json` (`hammer request`) holds sender, turn, request index, originating tool if any, fields, decision and notification state, and for a request SysQ was asked about the block as written and how it was read. `requests/state.json` (`hammer requests state`) holds the passed count and held messages. `tasks/NAME.json` (`hammer task`) tracks assignment, current holder, tag, reports, positions, reminders and rounds. |
 
 Refuse unknown formats or versions without changing the file. Specify
 legacy defaults for missing limits, input counts, roles and session
@@ -605,10 +613,30 @@ result once. A begun turn without a result becomes interrupted, using
 any output already captured when a command exists. Never rerun it
 automatically.
 
-[The request channel](../src/hammer/requests.py) adds another recovery
-step. Read fenced `hammer-request` blocks in the final reply of a completed,
-unblocked turn. Ignore examples inside another fence. Record malformed
-blocks and those beyond 20 as refused. Preserve the following rules.
+### Agent tools and request recovery
+
+Port [the server](../src/hammer/mcp.py) as an entry point for one turn.
+Keep the [tool names, inputs and answers](mcp.md) compatible.
+The AI tool launches it with the campaign, agent, turn and home. Reserve
+standard output for UTF-8 JSON-RPC lines. Keep the definition local to
+that turn and probe the options for both new and resumed sessions.
+Read a missing `agent_tools` setting as `on` for both full and restricted
+access. A turn can fall back to request blocks without
+changing the campaign's access.
+
+Keep the offer in `command.json`, the startup marker `mcp.started`, the
+call log `calls.json` (`hammer tool calls`) and the result's `mcp_started`
+flag. Take the campaign requests lock before the agent lock when checking
+the running turn and recording a call. Use the agent lock to close the
+turn. A lookup that releases the locks must check the turn again.
+
+[The request channel](../src/hammer/requests.py) processes accepted calls
+before fenced `hammer-request` blocks in a completed, unblocked turn.
+Use the same checks for both. A refused call takes no request number.
+An identical retry or a block repeating a call makes no second request.
+Preserve the limit of 100 calls and 20 requests, and the separate mapping
+of reply blocks to request numbers. Ignore examples inside another fence.
+Preserve the following rules.
 
 - Only a coordinator can request `add-agent` or `assign`. All agents can
   `report`, `ask`, `answer` and `note`. Agent creation and operator
@@ -622,7 +650,7 @@ blocks and those beyond 20 as refused. Preserve the following rules.
 - Count agent messages, hold excess deliveries in order and let the
   operator reset the count with `request carry-on`. Zero holds all counted
   messages. Preserve the exemptions for operator responses. Write the
-  per-turn request numbers last. Recover by sender, turn and block index,
+  per-turn request numbers last. Recover by sender, turn and request index,
   using the delivery tags and ledger markers to avoid repeating work.
 
 **Replay needs more tests before promising exactly-once delivery.**

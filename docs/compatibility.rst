@@ -119,9 +119,9 @@ Copilot notes
 - Copilot echoes a requested model when a session starts even if that model is
   unavailable. hammer takes the model from an assistant message instead.
 - A non-interactive Copilot turn cannot ask for permission; it denies any tool
-  request that no allow rule covers. A new campaign therefore gives its
-  agents full access, and one made with ``--restricted`` leaves Copilot its
-  own rules.
+  request that no allow rule covers. With restricted access hammer can
+  allow its own agent tools while leaving other calls under Copilot's
+  rules.
 - Copilot has no command for its models, but ``copilot help config`` lists
   the names its ``model`` setting takes, and hammer reads them from there:
   35 names on 1.0.125 and 32 on 1.0.129, among them ``mai-code-2``,
@@ -269,8 +269,9 @@ next. The next section records agents passing work through hammer.
 What agents ask hammer for
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An agent asks hammer for something with a block in its final reply, and
-hammer queues it as input for the agent it names. ``tools/live_check.py
+The runs below used blocks in the final reply. To repeat that choice
+use ``--agent-tools off``. For calls during a turn, see
+`Agent tools and MCP <mcp.md>`_. ``tools/live_check.py
 --only requests`` checks every thing an agent may ask for. It makes one
 campaign for a tool, with a coordinator ``lead``, a second agent
 ``checker`` and a peer writer and peer reviewer in one pair set, all on
@@ -340,6 +341,58 @@ and messages held at the limit. The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
 ``tests/test_requests.py``.
 
+Agent tools
+~~~~~~~~~~~
+
+`Agent tools and MCP <mcp.md>`_ describes the tools. These runs were made on
+Windows 11 with Python 3.12.10, with the tools and models named above.
+
+``tools/live_check.py --only tools`` makes two campaigns for each AI tool,
+one restricted and one with full access. In its first turn a coordinator
+looks up models, asks for an agent under a wrong name and corrects it. In its
+second turn, in the same session, it saves a note and asks the operator a
+question. All ten campaigns passed. Every call was answered in its turn, no
+request was made with a block, and the agent and the question waited for the
+operator.
+
+``--only pair --agent-tools on`` passed in a new and in a continued session
+on all five. Every run suggested ``claude-opus-5-6`` and
+``gemini-4-neon-high``. An earlier run had one failure: Grok left the reviewer's
+model out because several names fitted. The instructions for the tools now
+say to suggest one, as those for blocks did.
+
+Restricted Grok can lose a whole turn to one call that needs approval, so it
+was compared both ways with ``--only requests --only pair``:
+
+===============================  ==========  ===========
+Grok 1.0.122, restricted         With tools  With blocks
+===============================  ==========  ===========
+Checks passed                    11 of 11    11 of 11
+Turns completed                  17 of 17    17 of 17
+Of them, in a continued session  10          10
+Requests read, in ``requests``   20          20
+Requests refused                 0           0
+===============================  ==========  ===========
+
+``--only requests --only mixed`` then ran on all five with agent tools on.
+All 86 turns completed, every request was made with a tool, none was refused,
+and 53 of 54 checks passed. On Codex, Copilot, Claude Code, Antigravity and
+Grok 21, 18, 22, 18 and 20 requests were read, and 21 in the mixed campaign.
+The failure was on Claude Code. An agent told to ask another "which word did
+the operator answer your question with?" took "your" for itself when the
+answer came, and did not save it. hammer had delivered the question and the
+answer. The check now asks "which word closes the run, as the operator told
+lead?", and Claude Code then passed three runs of three.
+
+A restricted Claude Code turn started by ``hammer.pyz`` on Python 3.13 also
+saved a note with hammer's tool.
+
+With a small test server in place of hammer's, a server that could not start
+left the turn to complete without tools on all five. Without an allow rule,
+restricted Claude Code refused the call and Grok cancelled the turn. Codex ran
+only the tools marked as read-only. Given the rule for hammer's server alone,
+a restricted Copilot still refused a shell command.
+
 A pair asked for in plain words
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -348,8 +401,9 @@ a writer and a reviewer "using Opus 5.6 and Antigravity Neon". It tried to
 run a command to find out which names hammer takes. Grok cancelled the turn
 because the command needed approval, and no request was made. A later run
 showed that any such command does this, a plain directory listing included.
-So the coordinator's guide now lists the tools and the models they offer,
-and every brief of a restricted Grok turn says to run no shell command.
+The coordinator can now look up names through hammer's tools or read
+the model suggestions in the guide to blocks. Every restricted Grok
+brief warns against shell commands.
 
 ``tools/live_check.py --only pair`` gives a coordinator that sentence, in
 one campaign as its first input and in another in a session that has had a

@@ -37,16 +37,22 @@ stays `9000.42.N` for good: each release adds one to the last number.
 
 ### Agents working together
 
-- An agent asks hammer for something in the reply that ends its turn, in a
-  fenced block tagged `hammer-request`. Every brief tells the agent the
-  form. An agent runs no hammer command, so this works whatever the agent's
-  tool lets it run.
+- [Agent tools](docs/mcp.md) let agents look up models and campaign work,
+  make requests and correct mistakes during a turn. hammer acts only
+  after the turn completes. If the tools are off or unavailable, the
+  agent uses a `hammer-request` block in the final reply.
+- Agent tools are on by default for all five AI tools with either access
+  setting. Choose **Agent tools** on the page or use `hammer campaign new
+  NAME --agent-tools on|off` or `hammer campaign agent-tools NAME on|off`.
+  The setting applies from the next turn. Open a turn on the page or use
+  `hammer agent show` to see the calls, answers and resulting requests.
+  `hammer doctor` reports support for new and resumed turns.
 - A coordinator may ask for a new agent and give work to an agent or to a
   pair as a named task. Any agent may report on a task, ask an agent or the
   operator a question, answer one, and record a decision in its own ledger.
   hammer queues each as input for the agent it names and tells an agent
   what it refused, and why.
-- The coordinator's guide now lists tool names and suggested models so it
+- The coordinator's guide to request blocks lists tools and models so it
   can request a pair without running a lookup that needs approval and can
   end the turn. You still approve each agent and can change either choice.
 - With restricted access every Grok brief warns against shell commands.
@@ -54,7 +60,7 @@ stays `9000.42.N` for good: each release adds one to the last number.
   tells the agent to use file tools and report any command it still needs.
 - A new agent and a question put to you wait for you. `hammer request
   list`, `show`, `approve`, `decline` and `answer` read and decide them,
-  and the page shows each as a card under the reply that made it and in
+  and the page shows each as a card under the turn's reply and in
   the strip at the top. `approve` takes another tool or model than the
   request names.
 - A task owes a report. An agent that ends a turn without one is reminded
@@ -181,7 +187,9 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - On each of the five tools, agents told in plain words what to ask for
   made every kind of request, and hammer carried each out: 45 of 45 checks,
   and 9 of 9 more in a campaign with each agent on a different tool.
-  `tools/live_check.py --only requests --only mixed` repeats them.
+  `tools/live_check.py --agent-tools off --only requests --only mixed`
+  repeats them with blocks. `--only tools` checks lookups, a corrected
+  request and a new agent waiting for approval with each access setting.
 - Grok is no longer marked unverified. hammer passes Grok no other
   directory, because a headless Grok turn refuses one, reports no model for
   it, and joins what Grok says piece by piece into whole lines.
