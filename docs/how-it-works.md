@@ -654,7 +654,9 @@ campaign's requests lock:
    in the state `waiting`. It carries out every other accepted request at
    once and records the state `done` with what was done.
 7. It checks what the turn owed for the tasks its agent has, as
-   [A task owes a report](#a-task-owes-a-report) describes.
+   [A task owes a report](#a-task-owes-a-report) describes. With no
+   request and no report due, it looks for a
+   [promise of a request](#when-an-agent-promises-a-request).
 8. It queues, for the agent that made them, hammer's answers to requests
    that were refused or that you have decided.
 9. It writes `requests.json` in the turn's directory, with the numbers of
@@ -964,6 +966,46 @@ between agents. The suite drives each row with scripted agents. The
 reminder was seen on each of the five tools, in the check of SysQ, where
 an agent was told to end its first turn without a report. No real tool
 has gone silent after its reminder.
+
+### When an agent promises a request
+
+An instruction you send to an agent gives it input. It creates no task
+that owes a report. Suppose the agent replies "I'll add the pair." Without
+a call to hammer's tools or a `hammer-request` block, there is no request
+for you to approve.
+
+Once hammer has read a completed reply from one of your agents, the
+engine, the page and `hammer agent show` say when it made no request.
+Where hammer looked for an owed report, you see what became of that
+search instead. An ordinary answer costs no further turn.
+
+With no request and no open task due, hammer looks for a clear promise in
+English to add an agent or pair, give someone work or ask a question of
+you or another agent. It looks for first-person wording such as "I'll
+add the pair" or "Let me add a reviewer." It skips code blocks and
+quotations and looks for signs of doubt, such as "if you like" or a
+question at the end of the reply. The rule favours missing a promise
+over spending a turn on an ordinary answer. The status covers wording
+and languages it misses.
+
+An agent may describe what it plans to do after you approve a request
+or another agent answers a question. While one of its requests waits
+for you, for SysQ or for another agent's answer, hammer shows the
+ordinary no-request status and skips the follow-up. A promise in a
+later turn is checked again once the request is settled.
+
+When the rule finds a promise, hammer queues one input for the same
+agent. It begins `[hammer follow-up, turn N]`, quotes the sentence and
+asks the agent to make the request, or to say that it has nothing to ask. The
+message counts against the campaign's limit and may cost one more turn.
+The original turn says why hammer queued the message or held it at the
+limit. A turn given that input cannot trigger a second follow-up. If it
+makes no request, the page calls attention to that and names the earlier
+turn. A request the agent then makes goes through the usual checks, including
+your approval for a new agent.
+
+SysQ has no part in this check. It works the same way with decisions
+off, suggest or apply and when SysQ has no tool or is blocked.
 
 ### When hammer cannot read a request
 
@@ -1643,8 +1685,8 @@ The word harbor closes the run.
 ### The limit on messages between agents
 
 Two agents that answer each other could spend turns without end while you
-are away. Each input hammer queues because an agent asked counts: a task,
-a report, a question, an answer, a reminder and a notice. A campaign lets
+are away. The count includes tasks, reports, questions, answers,
+reminders, notices and follow-ups on promises. A campaign lets
 30 of them pass. After that hammer holds each new one in
 `requests/state.json` and queues nothing, and the status and the strip on
 the page say how many wait. Nothing is lost.
@@ -2577,7 +2619,9 @@ requests` and `--only mixed` run only the checks of what agents ask hammer
 for. Use `--only decisions` to check what SysQ makes of a request hammer
 cannot read. With Claude Code and Antigravity installed, `--only pair`
 checks whether a coordinator asks for both members of a pair on the
-specified models, in a new session and in a continued one. Use
+specified models, in a new session and in a continued one. `--only
+promises` checks that an ordinary answer leads to nothing, and that a
+deliberate promise with no block leads to one follow-up and the request. Use
 `--only tools` to check agent tools with full and restricted access.
 For other checks, `--agent-tools off` exercises the block instructions.
 

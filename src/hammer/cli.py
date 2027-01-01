@@ -1013,6 +1013,8 @@ def _show(campaign, args):
         print(f"(the turn is still running; hammer agent show {campaign.name} {args.name} --output prints what it has done so far)")
     else:
         print("(no reply on record)")
+    if turn["request_status"]:
+        print("\n" + turn["request_status"]["text"])
     if turn["requests"]:
         print("\n--- what this turn asked hammer for ---" if turn["calls"] else "\n--- what this reply asked hammer for ---")
         for request in turn["requests"]:

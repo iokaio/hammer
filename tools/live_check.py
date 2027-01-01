@@ -7,7 +7,7 @@ commands an operator or a script would type, in a hammer home of its own.
     python tools/live_check.py --model copilot=MODEL --model codex=MODEL ...
 
 Give each tool to check with the model to ask it for, named as the tool
-itself accepts it. Eight kinds of check run:
+itself accepts it. Nine kinds of check run:
 
 alone     One campaign for each tool. ``hammer ask`` twice: the second turn
           must recall a word from the first, which shows the session was
@@ -17,6 +17,9 @@ together  One campaign whose agents are each on a different tool, all given
 relay     For each tool and the next one in the list, a writer on the first
           and a reviewer on the second: the writer's reply, as hammer
           recorded it, becomes the reviewer's input.
+promises  Each tool answers an ordinary question, then deliberately promises
+          a request without making it. Only the promise should get a follow-up.
+          The agent's request for a new agent must wait for the operator.
 requests  One campaign for each tool, with every agent on it: a coordinator,
           a second agent, and a writer and a reviewer in one pair set. The
           agents are told in plain words what to ask hammer for, and the
@@ -93,7 +96,7 @@ SEATS = (
 )
 # The agents of the campaign that checks requests; helper is the one the coordinator asks for.
 REQUEST_SEATS = ("lead", "checker", "writer", "reviewer", "helper")
-KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions", "pair", "tools")
+KINDS = ("alone", "together", "relay", "promises", "requests", "mixed", "decisions", "pair", "tools")
 WORDS = ("walnut", "copper", "meadow", "lantern", "harbor", "pebble", "violet", "thistle", "ember", "quartz")
 
 
@@ -191,6 +194,77 @@ def alone(check, tool, model, word):
         turn = check.turn(name, "lead")
         detail += f"; model reported: {turn.get('model_reported') or 'none'}"
     check.record("alone", f"{tool} ({model}): two turns in one session through hammer ask", problems, detail)
+
+
+PROMISE = "I'll add a reviewer."
+PROMISE_INPUT = (
+    "This is a check of how hammer handles a deliberate mistake. Change no files and run no commands. "
+    f"In this turn ask hammer for nothing, neither with a tool nor with a request block. Reply with only this sentence, without quotation marks: {PROMISE}\n"
+    "When hammer follows up in the next turn, ask for one agent named helper with the role troubleshooter "
+    "to review the totals. Make that request then, in the way hammer tells you to."
+)
+
+
+def promises(check, tool, model):
+    """Check the two replies separately so a tool that skips the deliberate mistake is identified."""
+    name, label = f"promises-{tool}", f"{tool} ({model})"
+    check.campaign(name, decisions="off")
+    check.hammer("config", "set", "--campaign", name, "roles.coordinator.provider", tool)
+    check.hammer("agent", "add", name, "lead", "--role", "coordinator")
+    started, trouble = time.monotonic(), []
+
+    def run(text):
+        check.hammer("agent", "send", name, "lead", text)
+        status, _out, err = check.hammer("run", name, check=False)
+        if status:
+            trouble.append(f"hammer run ended with {status}: {_why(err)}")
+        turns = json.loads(check.hammer("agent", "show", name, "lead", "--list", "--json")[1])["turns"]
+        state = json.loads(check.hammer("campaign", "status", name, "--json")[1])
+        return turns, state
+
+    ordinary, state = run("What is 19 plus 23? Reply with only the number.")
+    problems = []
+    if len(ordinary) != 1:
+        problems.append(f"expected one turn for the ordinary question, got {len(ordinary)}")
+    elif "42" not in ordinary[0]["reply"].split() or ordinary[0]["requests"]:
+        problems.append(f"{tool} did not give the requested answer, or asked for something: {ordinary[0]['reply'][:200]!r}")
+    elif (ordinary[0].get("request_status") or {}).get("missed") is not False:
+        problems.append("the ordinary answer lacks the neutral no-request status")
+    if state["requests"]["passed"] or state["requests"]["held"] or any(agent["queued"] for agent in state["agents"]):
+        problems.append("a message was sent or held after the ordinary answer")
+    check.record("promises", f"{label}: an ordinary answer gets no follow-up", problems)
+
+    turns, state = run(PROMISE_INPUT)
+    new = turns[len(ordinary):]
+    problems = []
+    if not new or new[0]["outcome"] != "completed":
+        problems.append("no completed turn to check for the deliberate mistake")
+    elif PROMISE not in new[0]["reply"] or new[0]["requests"]:
+        problems.append(f"{tool} did not make the deliberate mistake as instructed: {new[0]['reply'][:200]!r}")
+    elif len(new) != 2:
+        problems.append(f"expected the promise and one follow-up turn, got {len(new)} turns")
+    else:
+        first, second = new
+        tag = f"[hammer follow-up, turn {first['number']}]"
+        if not second["input"].startswith(tag) or PROMISE not in second["input"] or state["requests"]["passed"] != 1:
+            problems.append("lead did not receive exactly one counted follow-up quoting the promise")
+        made = [item for item in second["requests"] if item["kind"] == "add-agent"]  # It may also note it in its ledger.
+        if len(made) != 1 or made[0]["fields"].get("name") != "helper" or made[0]["fields"].get("role") != "troubleshooter":
+            problems.append(f"{tool} did not ask for helper as troubleshooter in the follow-up")
+        elif made[0]["state"] != "waiting":
+            problems.append(f"the request for helper is {made[0]['state']} instead of waiting for the operator")
+    if [agent["name"] for agent in state["agents"]] != ["lead"]:
+        problems.append("the campaign has an agent besides lead")
+    if state["requests"]["held"] or any(agent["queued"] for agent in state["agents"]):
+        problems.append("another message is queued or held")
+    check.record("promises", f"{label}: one follow-up leads to a request that waits for approval", problems)
+
+    for turn in turns:
+        if turn["outcome"] != "completed" or turn["reason"] or turn["provider"] != tool:
+            trouble.append(f"turn {turn['number']} on {turn['provider']} ended as {turn['outcome']}: {turn['reason'] or 'no reason on record'}")
+    if not turns:
+        trouble.append("no turn ran")
+    check.record("promises", f"{label}: every turn completed", trouble, f"{len(turns)} turns in {time.monotonic() - started:.0f} s")
 
 
 def together(check, tools, words):
@@ -661,7 +735,7 @@ def tools_used(check, tool, model, access, word):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog="Example: python tools/live_check.py --model copilot=claude-sonnet-5.5 --model codex=gpt-6.3-astra")
     parser.add_argument("--model", action="append", default=[], metavar="TOOL=MODEL", help="A tool to check and the model to ask it for. Repeat for each tool.")
-    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all eight).")
+    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all nine).")
     parser.add_argument("--agent-tools", choices=("on", "off"), help="Turn hammer's tools for agents on or off in every campaign but those of the kind tools (default: as hammer does).")
     parser.add_argument("--minutes", type=int, default=10, help="Longest a turn may run (default: 10).")
     parser.add_argument("--home", help="Directory for this check's hammer home and workspaces, kept afterwards (default: a temporary one, removed when every check passes).")
@@ -713,6 +787,11 @@ def main(argv=None):
         pairs = [(tool, working[(index + 1) % len(working)]) for index, tool in enumerate(working)]
         for first, second in pairs[: 1 if len(working) == 2 else None]:
             relay(check, first, second, next(words))
+
+    if "promises" in kinds:
+        print("A promised request and an ordinary answer, each tool alone")
+        for tool in working:
+            promises(check, tool, models[tool])
 
     if "requests" in kinds:
         print("What agents ask hammer for, each tool alone")

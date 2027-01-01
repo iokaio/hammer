@@ -210,6 +210,23 @@ class CallTests(unittest.TestCase):
         self.assertEqual(log[2]["repeat"], 2)
         self.assertFalse(store.has_agent(self.campaign, store.SYS))
 
+    def test_an_accepted_call_keeps_a_promise_and_a_refused_one_does_not(self):
+        promise = "I'll add a reviewer."
+        self.assertIn("accepted", self.writer.call("add_note", {"text": "Keep this."}).lower())
+        self.finish("writer", promise)
+        self.assertEqual(store.inbox(self.campaign, "writer"), [])
+        self.assertIsNone(view.turn(self.campaign, "writer", 1)["request_status"])
+
+        self.assertTrue(self.lead.answer(call("add_agent", name="new"))["result"]["isError"])
+        self.finish("lead", promise)
+        (queued,) = store.inbox(self.campaign, "lead")
+        text = (store.agent_directory(self.campaign, "lead") / "inbox" / f"{store.ordinal(queued)}.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("[hammer follow-up, turn 1]"), text)
+        self.assertIn(promise, text)
+        self.assertIn("as this turn's guide says", text)
+        self.assertNotIn("block", text)
+        self.assertIn("queued a follow-up", view.turn(self.campaign, "lead", 1)["request_status"]["text"])
+
     def test_refusals_make_no_requests_and_failed_turns_do_nothing(self):
         for tool, args, reason in (
             ("add_agent", {"name": "other", "role": "peer-writer"}, "coordinator"),

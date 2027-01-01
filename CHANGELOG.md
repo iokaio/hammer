@@ -88,6 +88,18 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - `hammer agent show --sent` and "Everything hammer sent" on the page also
   show the files a brief points to.
 
+### When an agent promises a request
+
+- The engine, page and `hammer agent show` say when a completed reply
+  made no request. Turn JSON includes `request_status`.
+- When a clear promise in English comes with no request, hammer asks the
+  agent once to make it unless the agent owes a report or has a request pending.
+  The follow-up counts against the message limit and may cost one more
+  turn. The rule errs on the side of missing a promise and works without
+  SysQ.
+- `tools/live_check.py --only promises` checks an ordinary answer and
+  a deliberate promise without a request on each tool you name.
+
 ### When hammer cannot read a request
 
 - hammer has an agent of its own, SysQ. When a request block's form is

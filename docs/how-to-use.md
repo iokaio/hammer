@@ -691,8 +691,9 @@ hammer agent add notes reviewer --role peer-reviewer --set default
 All agents work in the one workspace, so a coordinator is told to give
 writers work on different files.
 
-**The limit.** Agents may pass each other 30 messages in a campaign, as
-tasks, reports, questions and answers. hammer holds the ones after that
+**The limit.** Agents may pass each other 30 messages in a campaign.
+Tasks, reports, questions, answers, reminders, notices and follow-ups
+on promises count. hammer holds the ones after that
 and says so in the status and on the page, so that two agents cannot
 answer each other without end while you are away.
 `hammer request carry-on notes` delivers what was held and starts the
@@ -710,6 +711,24 @@ stops, retries or releases a turn. Those stay yours. Only a call to
 hammer or a block in the agent's final reply can make a request.
 hammer explains a refused call immediately and a refused block in a
 later turn. It never sends a refused call to SysQ.
+
+**When a promise goes unfulfilled.** If lead says "I'll add the pair",
+look below the reply on the page or run `hammer agent show notes lead`.
+"This turn made no request to hammer" means there is nothing from that
+turn for you to approve.
+
+If lead is waiting for you, SysQ or another agent to answer a request,
+hammer leaves it to wait. Otherwise, for a clear promise in English with
+no request and no task report due, hammer asks lead once to make it. That
+uses one message and can cost another turn. At the limit, the message
+waits for `hammer request carry-on notes`. If you used `hammer ask` and
+the follow-up is still queued, `hammer run notes` runs the waiting work.
+
+The rule prefers to miss a promise when the wording is uncertain. If
+there was no follow-up, or the page says the agent still made no request
+after one, you can tell lead exactly what you need with
+`hammer agent send notes lead "Ask hammer to add the pair now."`
+A new agent still waits for your approval.
 
 **When hammer cannot read a request.** An agent sometimes misspells a
 header in a block or reports in plain words alone. hammer then asks

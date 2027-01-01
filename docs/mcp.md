@@ -101,6 +101,11 @@ also apply to calls. These checks matter when an agent retries.
 
 A refused call makes no request, so SysQ is never asked about it.
 
+If a turn ends with no request at all and its reply promises one, as in
+"I'll add a reviewer", hammer
+[asks the agent once](how-it-works.md#when-an-agent-promises-a-request) to
+make it. An accepted call counts as a request. A refused one does not.
+
 ### One exchange
 
 This is from a live run on Claude Code 2.1.358 with restricted access, as

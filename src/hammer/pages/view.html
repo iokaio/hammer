@@ -99,7 +99,7 @@
   .request .bar, .request .label { margin: .1rem 0 0; }
   .request > .field { flex: none; }
   .request .facts { margin: 0; }
-  .request .warn { margin: 0; border: 1px solid var(--alert-line); background: var(--alert-bg); border-radius: .4rem; padding: .35rem .6rem; font-size: .9rem; overflow-wrap: anywhere; }
+  .request .warn, .turn .missed { margin: 0; border: 1px solid var(--alert-line); background: var(--alert-bg); border-radius: .4rem; padding: .35rem .6rem; font-size: .9rem; overflow-wrap: anywhere; }
   .request .said { margin: 0; color: var(--bad); font-weight: 600; font-size: .9rem; overflow-wrap: anywhere; }
   .request .said:empty { display: none; }
   #work { margin: 0 .75rem .55rem; flex: none; }
@@ -1654,6 +1654,7 @@
       less: "The first lines only",
       whole: async () => ({ text: (await whole()).reply, long: true }),
     });
+    if (turn.request_status) body.append(make("p", turn.request_status.missed ? "missed" : "facts", turn.request_status.text));
     if ((turn.requests || []).length) {
       body.append(make("p", "label", "What this turn asked hammer for"));
       turn.requests.forEach((request) => body.append(requestNode(request, key, whole)));

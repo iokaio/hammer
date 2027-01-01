@@ -28,6 +28,55 @@ def says(*parts):
 
 
 class ReadingTests(unittest.TestCase):
+    def test_only_a_clear_promise_of_a_request_gets_a_follow_up(self):
+        agents = {"impl-a", "checker"}
+        promises = (
+            "I will add another pair.",
+            "I'm going to start a writer.",
+            "Let me add a reviewer.",
+            "I’ll assign the task to the pair.",
+            "I will assign this to another pair.",
+            "I'll ask the operator.",
+            "I will ask impl-a to check the totals.",
+            "The totals are off, so I'll add the pair.",
+            "**I'll add the pair** now.",
+            "I'll give `impl-a` the task.",
+            "I'll set up a writer/reviewer pair for this fix.",
+        )
+        for sentence in promises:
+            with self.subTest(sentence=sentence):
+                self.assertEqual(requests.promise(f"The plan is ready. {sentence} That is next.", agents), sentence)
+
+        ordinary = (
+            "I'll add tests.",
+            "I added the pair of brackets.",
+            "I'll add a pair of brackets.",
+            "I'll add a reviewer field.",
+            "I will assign this to the reviewer field.",
+            "I will assign the task to checker-2.",
+            "I will ask the operator for approval, provided you agree.",
+            "I'll pass the value to the writer.",
+            "I'll add the pair\nif you like.",
+            "I'll add the pair. Does that suit you?",
+            'You wrote: "Fine. I\'ll add the pair."',
+            "I can add the pair.",
+            "I'll add the pair if you like.",
+            "Once you approve, I'll add the pair.",
+            "I'll add the pair?",
+            "I won't add the pair.",
+            "I will not start a writer.",
+            "I'll ask a friend.",
+            "I'll ask unknown.",
+            "The example says “I'll add the pair.”",
+            "> I'll add the pair.",
+            "`I'll add the pair.`",
+            "```text\nI'll add the pair.\n```",
+            "~~~~\n~~~\nI'll add the pair.\n~~~~",
+        )
+        for reply in ordinary:
+            with self.subTest(reply=reply):
+                self.assertIsNone(requests.promise(reply, agents))
+
     def test_a_block_is_headers_an_empty_line_and_text(self):
         reply = "I will use a pair.\n\n" + block("add-agent", "Writes the fixes.\n\nIn two steps.", name="impl-a", role="peer-writer") + "\n\nThat is all."
         (found,) = requests.blocks(reply)
@@ -813,6 +862,165 @@ class PageTests(RequestCase):
         self.assertIs(store.open_campaign(self.home, "work").allow_all_tools, False)
 
 
+class PromiseTests(RequestCase):
+    """What hammer does when a reply promises a request and holds no block that makes it."""
+
+    def test_a_promise_with_no_block_is_followed_up_once_and_an_ordinary_reply_is_not(self):
+        self.script("lead", "The plan is clear. I'll add the pair.", "I have nothing to ask.", "The totals are right.")
+        self.send("Have a pair work on the totals.")
+
+        given = self.inputs("lead")
+        self.assertEqual(len(given), 2, given)
+        self.assertTrue(given[1].startswith("[hammer follow-up, turn 1] "), given[1])
+        self.assertIn("I'll add the pair.", given[1])
+        self.assertEqual(requests.numbers(self.campaign), [])
+        self.assertEqual([agent["name"] for agent in store.agents(self.campaign)], ["lead"])
+
+        self.send("Are the totals right?")
+        self.assertEqual(len(self.inputs("lead")), 3)
+
+    def test_a_completed_turn_that_asked_for_nothing_says_so_where_the_operator_looks(self):
+        self.script("lead", "The totals are right.", "I'll add the pair.", "I'll add the pair.", block("note", "Round once."))
+        self.send("Are the totals right?")
+        nothing = "This turn made no request to hammer."
+        self.assertIn("lead: turn 1 made no request to hammer.", self.said)
+        self.assertEqual(view.turn(self.campaign, "lead", 1)["request_status"], {"text": nothing, "missed": False})
+        self.assertIn(nothing, self.shown("lead", 1))
+
+        # The promise is followed up once. The turn that answers breaks it again, and the operator is told so.
+        self.send("Have a pair work on the totals.")
+        promised = view.turn(self.campaign, "lead", 2)["request_status"]
+        self.assertEqual(promised, {"text": nothing + " hammer queued a follow-up because the agent wrote \"I'll add the pair.\"", "missed": False})
+        missed = view.turn(self.campaign, "lead", 3)["request_status"]
+        self.assertEqual(missed, {"text": nothing + " The agent promised one in turn 2, but made none even after a follow-up.", "missed": True})
+        self.assertIn(missed["text"], self.shown("lead", 3))
+        self.assertEqual(json.loads(self.shown("lead", 3, "--json"))["request_status"], missed)
+        self.assertEqual(view.agent(self.campaign, "lead")["turns"][2]["request_status"], missed)
+        self.assertTrue(any("even after a follow-up" in line for line in self.said))
+        self.assertEqual(store.turn_numbers(self.campaign, "lead"), [1, 2, 3])
+
+        self.send("Note the rounding.")
+        self.assertIsNone(view.turn(self.campaign, "lead", 4)["request_status"])
+
+    def test_a_follow_up_waits_at_the_limit_and_is_delivered_once_even_after_a_restart(self):
+        store.change_campaign(self.campaign, agent_message_limit=0)
+        self.script("lead", "I'll add the pair.", "I'll add the pair.")
+        self.send("Have a pair work on the totals.")
+        self.assertTrue(any("held a follow-up at the message limit" in line for line in self.said))
+        self.assertIn("held a follow-up at the message limit", view.turn(self.campaign, "lead", 1)["request_status"]["text"])
+        self.assertEqual(len(self.inputs("lead")), 1)
+
+        # The engine can stop after holding the message or after queueing it, before marking the reply read.
+        path = store.turn_directory(self.campaign, "lead", 1) / "requests.json"
+        result = engine.read_result(self.campaign, "lead", 1)
+        self.assertEqual(requests.take(self.campaign, "lead", 1, result), [])
+        path.unlink()
+        self.assertIsNone(view.turn(self.campaign, "lead", 1)["request_status"])
+        self.run_engine()
+        self.assertEqual(requests.summary(self.campaign)["held"], 1)
+        store.change_campaign(self.campaign, agent_message_limit=1)
+        requests.carry_on(self.campaign)
+        path.unlink()
+        self.run_engine()
+        summary = requests.summary(self.campaign)
+        self.assertEqual((summary["passed"], summary["held"]), (1, 0))
+        self.assertEqual(len(self.inputs("lead")), 2)
+        self.assertTrue(view.turn(self.campaign, "lead", 2)["request_status"]["missed"])
+
+    def test_a_failed_turn_gets_no_follow_up_even_if_it_left_a_promise(self):
+        self.send("stand-in: fail")
+        result = engine.read_result(self.campaign, "lead", 1)
+        self.assertEqual(result["outcome"], "failed")
+        (store.turn_directory(self.campaign, "lead", 1) / "requests.json").unlink()
+        result["reply"] = "I'll add the pair."
+        self.assertEqual(requests.take(self.campaign, "lead", 1, result), [])
+        self.assertEqual(len(self.inputs("lead")), 1)
+        self.assertIsNone(view.turn(self.campaign, "lead", 1)["request_status"])
+
+    def test_an_agent_that_waits_for_an_answer_may_say_what_it_will_do_next(self):
+        add = block("add-agent", "Writes the fixes.", name="impl-a", role="peer-writer")
+        self.script("lead", add, "I'll give the writer the fix next.", "Noted.")
+        self.send("Have the totals fixed.")
+        self.send("Keep the old rounding.")
+
+        # hammer starts its next turn when the request is decided, so nothing is lost by waiting.
+        self.assertEqual(self.request(1)["state"], "waiting")
+        self.assertEqual(len(self.inputs("lead")), 2)
+        self.assertEqual(view.turn(self.campaign, "lead", 2)["request_status"], {"text": "This turn made no request to hammer.", "missed": False})
+
+    def test_a_promise_waits_for_another_agents_answer_but_a_later_promise_can_be_followed_up(self):
+        self.worker()
+        promise = "I'll add a reviewer."
+        self.script("lead", block("ask", "Is a review needed?", to="impl-a"), promise, promise, "Noted.")
+        self.script("impl-a", "I need to check.", block("answer", "Yes.", question=1))
+        self.send("Check whether to add a reviewer.")
+        self.send("Keep the old rounding.")
+        self.assertEqual(requests.summary(self.campaign)["questions"], [1])
+        self.assertEqual(len(self.inputs("lead")), 2)
+
+        self.send("Answer the question.", name="impl-a")
+        self.assertEqual(requests.summary(self.campaign)["questions"], [])
+        self.assertEqual(len(self.inputs("lead")), 4)
+        self.assertTrue(self.inputs("lead")[-1].startswith("[hammer follow-up, turn 3]"))
+
+    def test_no_follow_up_while_sysq_reads_a_request_or_its_reading_waits_for_the_operator(self):
+        store.change_campaign(self.campaign, decisions="suggest")
+        self.script("lead", block("note", "Round once.", topic="totals"), "I'll add a writer.", "I'll add a writer.")
+        self.script("sys-q", decision(1, kind="note", text="Round once."))
+        store.queue(self.campaign, "lead", "Record the decision.")
+        stand_in.make_engine(self.campaign, self.state).run(until=lambda: bool(store.inbox(self.campaign, store.SYS)))
+        self.assertEqual(self.request(1)["state"], "deciding")
+        store.queue(self.campaign, "lead", "Keep the old rounding.")
+        stand_in.make_engine(self.campaign, self.state, only=["lead"]).run()
+        self.assertEqual(len(self.inputs("lead")), 2)
+
+        self.run_engine()
+        self.assertEqual(self.request(1)["state"], "suggested")
+        self.send("What happens next?")
+        self.assertEqual(len(self.inputs("lead")), 3)
+        self.assertEqual(requests.summary(self.campaign)["passed"], 0)
+
+    def test_an_agent_that_owes_a_report_gets_only_the_task_reminder(self):
+        self.worker()
+        self.script("impl-a", "I'll ask the operator.", "I'll ask the operator.")
+        self.send(says(block("assign", "Check the totals.", task="totals", to="impl-a")))
+        given = self.inputs("impl-a")
+        self.assertEqual(len(given), 2)
+        self.assertTrue(given[1].startswith("[hammer reminder, turn 1]"))
+        self.assertEqual(self.task("totals")["state"], "silent")
+
+    def test_only_the_agents_own_block_in_the_follow_up_can_request_a_new_agent(self):
+        self.script("lead", "I'll add a writer.", block("add-agent", name="writer", role="peer-writer"))
+        for case in ("off", "suggest", "apply", "blocked", "no-tool"):
+            with self.subTest(case=case):
+                config = CONFIG.replace("[defaults]", "[roles.coordinator]") if case == "no-tool" else CONFIG
+                (self.home / "config.toml").write_text(config, encoding="utf-8")
+                campaign = self.make(name=case, decisions=case if case in ("off", "suggest") else "apply")
+                if case == "blocked":
+                    own = store.add_agent(campaign, store.SYS, role=store.SYS, system=True)
+                    own.update(status="blocked", blocked={"turn": 1, "outcome": "failed", "reason": "unavailable"})
+                    store.write_agent(campaign, own)
+                if case == "no-tool":
+                    with self.assertRaisesRegex(store.StoreError, "no tool is set"):
+                        store.add_agent(campaign, store.SYS, role=store.SYS, system=True)
+                self.send("Add a writer.", campaign=campaign)
+                self.assertEqual(store.turn_numbers(campaign, "lead"), [1, 2])
+                self.assertEqual(requests.of_turn(campaign, "lead", 1), [])
+                (request,) = requests.listing(campaign)
+                self.assertEqual((request["turn"], request["kind"], request["state"]), (2, "add-agent", "waiting"))
+                self.assertFalse(store.has_agent(campaign, "writer"))
+                self.assertEqual(store.has_agent(campaign, store.SYS), case == "blocked")
+                self.assertEqual(self.inputs(store.SYS, campaign), [])
+                self.assertEqual(requests.summary(campaign)["passed"], 1)
+
+    def shown(self, name, number, *options):
+        """Return what hammer agent show prints of one turn."""
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["agent", "show", "work", name, "--turn", str(number), *options]), 0)
+        return out.getvalue()
+
+
 def decision(number, verdict="repair", why="The header was named wrongly.", text="", fence="```", **headers):
     """Return a decision block as hammer's own agent would write it."""
     lines = [f"{fence}hammer-decision", f"request: {number}", f"verdict: {verdict}", f"why: {why}", *(f"{key}: {value}" for key, value in headers.items())]
@@ -861,6 +1069,7 @@ class SysQTests(RequestCase):
         own = store.read_agent(self.campaign, "sys-q")
         self.assertEqual((own["role"], own["turns"], store.is_system(own)), ("sys-q", 1, True))
         self.assertEqual(requests.of_turn(self.campaign, "sys-q", 1), [])
+        self.assertIsNone(view.turn(self.campaign, "sys-q", 1)["request_status"])
         # What the agent is told when it next has a turn.
         standing = requests.standing(self.campaign, store.read_agent(self.campaign, "impl-a"))
         self.assertIn("hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 2 did not fit the form", standing)
@@ -922,6 +1131,7 @@ class SysQTests(RequestCase):
         self.assertIn("impl-a: request 2, no report on the task fix-rounding in turn 1: hammer asks SysQ whether the reply holds one in plain words", self.said)
         # The page shows it under the turn, though the reply held no block for it.
         shown = view.turn(self.campaign, "impl-a", 1)
+        self.assertIsNone(shown["request_status"])
         self.assertEqual((shown["reply"], [card["number"] for card in shown["requests"]]), ("Rounded once, after summing. The suite passes.\n\nThat is the task done.", [2]))
         self.assertIn("your reply held no report block, and was read as a report on the task fix-rounding with outcome done (request 2)", requests.standing(self.campaign, store.read_agent(self.campaign, "impl-a")))
 

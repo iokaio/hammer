@@ -394,6 +394,15 @@ between agents hammer holds the next ones until
 `hammer request carry-on`; `hammer campaign limit NAME N` sets another
 number.
 
+If an agent says "I'll add the pair" but asks hammer for nothing, the page
+and `hammer agent show` say "This turn made no request to hammer."
+If the agent owes no report and has no request pending, hammer follows
+up once on a clear promise in English. That costs one message and can
+take one more turn. The rule errs on the side of missing a promise.
+The status still tells you when nothing was asked.
+[How hammer works](docs/how-it-works.md#when-an-agent-promises-a-request)
+explains when hammer follows up.
+
 Existing campaigns keep their saved access. A campaign with no recorded
 setting opens restricted. Choose access when you open the campaign or use
 the access button at the top of the page. In a terminal, use

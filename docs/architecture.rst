@@ -371,6 +371,26 @@ and whoever gave several gets one notice.
 A turn that did not complete while its agent held a task is reported to
 whoever gave the task.
 
+When a completed turn made no request, by tool or by block, and its
+agent owes no report, ``requests.promise`` looks for a first-person
+commitment in English. It favours missing a promise over spending a turn on a doubtful
+match. The status stays neutral and no follow-up is queued while the
+sender has a request in ``waiting``, ``deciding`` or ``suggested``, or
+an unanswered question addressed to another agent. Otherwise a match
+queues one counted input through ``_deliver``, tagged
+``[hammer follow-up, turn N]``. A turn given that input cannot trigger
+another follow-up. Only the agent can make the missing request. A turn
+whose every tool call was refused made none. The check runs independently of SysQ and the campaign's decisions setting.
+
+The turn's ``requests.json`` records the matched sentence in ``promise``
+and whether the message was held at the limit in ``follow_up_held``.
+If the follow-up elicits no request, ``follow_up_to`` identifies the
+earlier turn. The engine, page and ``agent show`` share the no-request
+status, including for replies the rule misses. In the turn JSON,
+``request_status`` holds ``text`` and ``missed`` or is null. A missing
+turn record, an unsuccessful turn, SysQ's own reply, a request or a
+search for an owed report all leave it null.
+
 SysQ reads what the rules cannot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -478,7 +478,7 @@ class ReadingTests(CommandCase):
         said = []
         store.queue(self.made, "lead", "say: a short reply")
         stand_in.make_engine(self.made, self.state, said.append).run()
-        self.assertEqual(said[-2:], ["lead: turn 1 completed", "lead replied in turn 1:\n  | turn 1: say: a short reply"])
+        self.assertEqual(said[-3:], ["lead: turn 1 completed", "lead replied in turn 1:\n  | turn 1: say: a short reply", "lead: turn 1 made no request to hammer."])
 
         lines = engine.reply_lines(self.made, "lead", 4, "\n".join(f"line {number}" for number in range(40))).splitlines()
         self.assertEqual((lines[0], lines[1], lines[20], len(lines)), ("lead replied in turn 4:", "  | line 0", "  | line 19", 22))

@@ -69,6 +69,6 @@ characters, moving detail into reference files.
 ## Documents
 
 Keep `README.md`, `docs/how-to-use.md`, `docs/how-it-works.md`,
-`docs/architecture.rst` and `docs/compatibility.rst` true to the code in the
+`docs/mcp.md`, `docs/architecture.rst` and `docs/compatibility.rst` true to the code in the
 same change. Claim support only where it was observed, and say
 on which version.

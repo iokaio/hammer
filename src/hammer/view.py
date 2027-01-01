@@ -386,11 +386,13 @@ def _turn(campaign, record, number, whole):
     asked = command.get("requested") if isinstance(command.get("requested"), dict) else {}
     reply = result.get("reply") or ""
     try:
-        made = requests.of_turn(campaign, name, number) or []
+        found = requests.turn_record(campaign, name, number)
+        made = (found or {}).get("requests") or []
         # After the requests of the reply's blocks come those hammer made for reports the turn owed and did not make.
-        cards = [requests.card(campaign, requests.read(campaign, item)) for item in made + requests.looked_for(campaign, name, number)]
+        looked_for = (found or {}).get("looked_for") or []
+        cards = [requests.card(campaign, requests.read(campaign, item)) for item in made + looked_for]
     except store.StoreError:
-        made, cards = [], []
+        found, made, cards = None, [], []
     if cards:
         # Each request block is shown as one line in the reply and as a card under it.
         reply = requests.shown(reply, requests.of_turn(campaign, name, number, blocks_only=True) or [])
@@ -427,6 +429,7 @@ def _turn(campaign, record, number, whole):
         "input_characters": len(given),
         "reply_characters": len(reply),
         "requests": cards,
+        "request_status": requests.request_status(found) if outcome == "completed" and not reason and not store.is_system(record) else None,
         "tools": _tools(command, result),
         # The list of turns shows how many calls were made; an opened turn shows each.
         "call_count": len(called),

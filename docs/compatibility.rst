@@ -393,6 +393,38 @@ restricted Claude Code refused the call and Grok cancelled the turn. Codex ran
 only the tools marked as read-only. Given the rule for hammer's server alone,
 a restricted Copilot still refused a shell command.
 
+A promise without a request block
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``tools/live_check.py --only promises --model TOOL=MODEL`` checks one
+coordinator with decisions off. An ordinary answer should take one turn.
+The tool is then asked to promise a reviewer and deliberately make no
+request. One follow-up should elicit a request to add ``helper`` as a
+troubleshooter. The check leaves it waiting for approval. If the tool
+skips the deliberate mistake, the check reports that separately.
+
+On Python 3.12 and 3.13, the scripted checks in ``tests/test_requests.py``
+cover the English rule, ordinary replies, a repeated promise, a failed
+turn, a task that owes a report, the message limit and replay. They also
+check all three decisions settings and campaigns where SysQ has no tool
+or is blocked.
+
+The live check ran before agents had tools, on Windows 11 with Python 3.12.10, on Codex 0.180.0,
+Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122,
+with the models named above. On every tool the promise led to one
+follow-up, the agent then asked for ``helper``, and the request waited
+for approval. The ordinary answer led to no further turn on any of them.
+Two earlier runs each failed one line on Grok, because the check was too
+strict: once it wrote a sentence before its answer, and once it made the
+request and also a note for its ledger. The check now accepts both, and
+the last run passed on all five tools.
+
+The rule was also applied to 424 replies that agents of the five tools
+had left in live runs, these included. Of the 140 without a block it found
+a promise in 16, each the sentence this check had asked for. No
+real tool has yet been seen to make the mistake unasked under this rule,
+or to repeat it after a follow-up.
+
 A pair asked for in plain words
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

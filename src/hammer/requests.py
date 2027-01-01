@@ -87,6 +87,16 @@ _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _HEADER = re.compile(r"([a-z][a-z-]*)[ \t]*:[ \t]*(.*)")
 _NUMBER = re.compile(r"\d{3,}")
 _CONSULTED = re.compile(r"\[hammer decision, ([a-z0-9-]+) turn (\d+)\]")
+_FOLLOW_UP = re.compile(r"\[hammer follow-up, turn (\d+)\]")
+# The words by which a reply promises something only a request can do; see ``promise``.
+_ITEM = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
+_INTENT = r"(?:I'll|I will|I shall|I'm going to|I am going to|Let me)"
+_MEMBER = r"pair|writer|reviewer|coordinator|troubleshooter"
+_JOB = r"(?:task|work|job|fix|change|review|implementation)"
+_WORK = r"(?:check|review|write|implement|fix|do|handle|build|test|work on|look (?:at|into))"
+# What may follow an agent that is given something: "the reviewer field" is no agent.
+_GIVEN = r"(?=$|[,.!;:]|\s*\u2014| (?:to|for|so|and|now|next|first|then|as|because)\b)"
+_DOUBT = re.compile(r"\b(?:if|once|when|after|before|unless|until|should|would|could|can|may|might|not|never|without|cannot|provided|providing|assuming|whenever|pending|depending|as soon as|in case)\b|n't\b", re.I)
 # The headers of a decision that are about the decision and not part of the request it gives.
 _DECISION_HEADERS = ("request", "verdict", "why")
 
@@ -130,6 +140,72 @@ def blocks(reply, tag=TAG):
 def _closes(line, fence):
     text = line.strip()
     return len(text) >= len(fence) and set(text) == {fence[0]} and len(line) - len(line.lstrip(" ")) <= 3
+
+
+def _prose(reply):
+    """Return the paragraphs and list items of a reply, each as one line, without code blocks and quotations."""
+    found, part, fence = [], [], None
+
+    def end():
+        if part:
+            found.append(" ".join(part))
+            part.clear()
+
+    for line in (reply or "").splitlines():
+        opened = None if fence else _FENCE.fullmatch(line)
+        if fence:
+            fence = None if _closes(line, fence) else fence
+        elif opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+            end()
+            fence = opened.group(1)
+        elif not line.strip() or line.lstrip().startswith((">", "#", "|")):
+            end()
+        elif part or not line.startswith(("    ", "\t")):  # A line set in this far is code, unless it carries on a paragraph.
+            if _ITEM.match(line):
+                end()
+            part.append(_ITEM.sub("", line).strip())
+    end()
+    return found
+
+
+def promise(reply, agents):
+    """Return the first sentence of a reply that promises what only a request can do, or None.
+
+    ``agents`` are the names of the campaign's other agents. Only a plain
+    statement in the first person counts, as in "I'll add the pair." A
+    condition, an offer, a refusal, a question and quoted words do not, and
+    neither does a reply that ends with a question, because its agent waits
+    for the answer. In doubt nothing is found: a promise that is missed
+    costs nothing, and one that is not there costs the agent a turn.
+    """
+    parts = _prose(reply)
+    if not parts or parts[-1].rstrip("*_ ").endswith("?"):
+        return None
+    names = "|".join(re.escape(name) for name in sorted(agents, key=len, reverse=True))
+    agent = rf"(?:(?:the|an?|another) )?(?:{_MEMBER}{'|' + names if names else ''})"
+    asks = re.compile(
+        rf"(?:.*(?:[,;\u2014]|\bso|\band) )?(?:(?:now|next|then|first|so|and|ok|okay),? )?{_INTENT} (?:(?:now|next|then|first|also|just) )?(?:"
+        # A new agent or pair. What may follow is listed, because "a reviewer field" and "a pair of brackets" are no agents.
+        rf"(?:add|create|start|launch|bring in|set up|request|ask for) (?:an?|the|another|one|two) (?:(?:new|second|fresh|peer) )*(?:{_MEMBER}|agent)s?(?:(?:/|-| and )(?:{_MEMBER}))?(?: pairs?| agents?| set)?(?:(?: now| next| first)?[,.!]?$|,? (?:for|named|called|and|who|{names or 'named'})\b| to {_WORK}\b)"
+        rf"|(?:assign|give|hand|pass|delegate|send) (?:it|this|that|(?:the|this|a) (?:[\w-]+ )?{_JOB}) (?:over )?to {agent}{_GIVEN}"
+        rf"|(?:assign|give|hand|send) {agent} (?:it|this|(?:the|this|a) (?:[\w-]+ )?{_JOB}){_GIVEN}"
+        rf"|ask (?:the operator|{agent})(?![\w-])"
+        rf")",
+        re.I,
+    )
+    for part in parts:
+        before = ""
+        for sentence in re.split(r"(?<=[.!?])\s+", part):
+            quoted = before.count('"') % 2 or before.count("`") % 2 or before.count("\u201c") > before.count("\u201d")
+            before += sentence + " "
+            plain = sentence.replace("*", "").replace("__", "").replace("\u2019", "'")
+            if quoted or plain.endswith("?") or _DOUBT.search(plain):
+                continue
+            # A name may be set as code; words that begin inside quotation marks are not the agent's own.
+            found = asks.match(re.sub(r"`([\w-]+)`", r"\1", plain))
+            if found and not re.search("[\"`\u201c]", found.group()):
+                return sentence
+    return None
 
 
 def _read(lines):
@@ -239,21 +315,38 @@ def calls(directory):
     return store.read_state(path, CALLS_FORMAT)["calls"] if path.exists() else []
 
 
-def of_turn(campaign, name, number, blocks_only=False):
-    """Return the numbers of the requests made from one turn's reply, or None when the reply was not read yet."""
+def turn_record(campaign, name, number):
+    """Return what hammer found in the reply, or None until it has read it."""
     path = store.turn_directory(campaign, name, number) / "requests.json"
-    if not path.exists():
+    return store.read_state(path, TURN_FORMAT) if path.exists() else None
+
+
+def of_turn(campaign, name, number, blocks_only=False):
+    """Return the numbers of the requests made in one turn, or only those its reply's blocks name; None until hammer has read it."""
+    record = turn_record(campaign, name, number)
+    if record is None:
         return None
-    data = store.read_state(path, TURN_FORMAT)
-    return list(data.get("blocks", data["requests"]) if blocks_only else data["requests"])
+    made = record.get("requests") or []
+    return list(record.get("blocks", made) if blocks_only else made)
 
 
 def looked_for(campaign, name, number):
     """Return the numbers of the requests hammer made for reports that one turn owed and its reply did not hold."""
-    path = store.turn_directory(campaign, name, number) / "requests.json"
-    if not path.exists():
-        return []
-    return list(store.read_state(path, TURN_FORMAT).get("looked_for") or [])
+    return list((turn_record(campaign, name, number) or {}).get("looked_for") or [])
+
+
+def request_status(record, subject="This turn"):
+    """Say when a completed agent reply made no request, once hammer has read it."""
+    if record is None or record.get("requests") or record.get("looked_for"):
+        return None
+    text = f"{subject} made no request to hammer."
+    previous = record.get("follow_up_to")
+    if previous:
+        text += f" The agent promised one in turn {previous}, but made none even after a follow-up."
+    elif record.get("promise"):
+        action = "held a follow-up at the message limit" if record.get("follow_up_held") else "queued a follow-up"
+        text += f' hammer {action} because the agent wrote "{_said(record["promise"])}"'
+    return {"text": text, "missed": bool(previous)}
 
 
 # Delivering
@@ -779,20 +872,51 @@ def take(campaign, name, number, result, decide=True):
         looked_for = _missing(campaign, name, number, result, kinds, unread, mine, asks) if completed else []
         for request in looked_for:
             said.append(f"{name}: request {request['number']}, no report on the task {request['missing']} in turn {number}: hammer asks {store.SYSQ} whether the reply holds one in plain words")
+        record = {"requests": made, "blocks": [made[i] for i in indexes], "looked_for": [request["number"] for request in looked_for]}
         if unread or looked_for:
             # What the turn owed is settled once sys-q has answered: a block it reads may be the report.
             _consult(campaign, sender, number, result.get("reply"), unread + looked_for)
         else:
+            if completed and not found:
+                _follow_up(campaign, name, number, result.get("reply"), record)
+                said.append(request_status(record, f"{name}: turn {number}")["text"])
             said += _owed(campaign, name, number, completed, result, kinds)
         if asks.problem:
             said.append(f"{name}: {asks.problem}")
         _tell(campaign, name, number)
-        store.write_state(directory / "requests.json", TURN_FORMAT, {
-            "requests": made, "blocks": [made[i] for i in indexes], "looked_for": [request["number"] for request in looked_for],
-        })
+        store.write_state(directory / "requests.json", TURN_FORMAT, record)
         if any(read(campaign, item)["state"] == WAITING for item in made):
             said.append(f"{name} waits for you: hammer request list {campaign.name}")
         return said
+
+
+def _unanswered(request):
+    """A question passed to another agent, still waiting for that agent's answer."""
+    return request["kind"] == "ask" and request["state"] == DONE and request["fields"].get("to") != OPERATOR and not request.get("answered")
+
+
+def _follow_up(campaign, name, number, reply, record):
+    """Ask the agent itself for a promised block, once. A task already has its own reminder."""
+    for path in store.turn_inputs(campaign, name, number):
+        previous = _FOLLOW_UP.match(path.read_text(encoding="utf-8", errors="replace"))
+        if previous:
+            record["follow_up_to"] = int(previous[1])
+            return
+    agents = {agent["name"] for agent in store.agents(campaign) if not store.is_system(agent) and agent["name"] != name}
+    sentence = promise(reply, agents)
+    if not sentence or _owing(campaign, name, number):
+        return
+    # The agent may be saying what it will do once an earlier request is settled.
+    if any(item["from"] == name and (item["state"] in (WAITING, *UNREAD) or _unanswered(item)) for item in listing(campaign)):
+        return
+    record["promise"] = sentence
+    record["follow_up_held"] = not _deliver(
+        campaign, name, f"hammer follow-up, turn {number}",
+        f"In turn {number} you wrote:\n\n{_fenced(sentence)}\n\n"
+        "That turn made no request, so hammer did nothing for it. "
+        "If you meant to ask for something, make the request in this turn, as this turn's guide says. "
+        "Otherwise say in plain words that you have nothing to ask.",
+    )
 
 
 def _owing(campaign, name, number):
@@ -1354,7 +1478,7 @@ def summary(campaign):
             {key: task.get(key) for key in ("name", "by", "agent", "pair", "with", "state", "rounds", "reminded", "request")}
             for task in tasks(campaign)
         ],
-        "questions": [request["number"] for request in found if request["kind"] == "ask" and request["state"] == DONE and not request.get("answered") and request["fields"].get("to") != OPERATOR],
+        "questions": [request["number"] for request in found if _unanswered(request)],
         # Changes whenever a request is made or decided, so the page knows to read the turns again.
         "stamp": "/".join(str(sum(1 for request in found if request["state"] == state)) for state in STATES),
     }
