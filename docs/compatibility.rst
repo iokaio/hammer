@@ -482,6 +482,9 @@ Windows 11 with Python 3.12.10. ``promises``, ``requests``, ``mixed``,
 off and passed 41 of 41. All 251 turns completed. With agent tools on,
 every request was made with a tool and none was refused when its turn ended.
 
+All of it ran again once shared tasks were added, with the same 130 checks
+passed and all 246 turns completed.
+
 A pair asked for in plain words
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
