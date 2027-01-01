@@ -68,9 +68,17 @@ and hammer tells whoever assigned it. A question resets the reminder.
 - Run the checks yourself where you can. Look for what the task asked and the
   change does not do, for what it breaks, and for checks that do not test
   what they claim.
+- Question the task itself. Check whether it asks for anything unsafe or
+  incomplete. Consider a callback, dependency or cleanup step that fails,
+  what untrusted input can still do, and which test is missing even if the
+  task named the checks to run.
+- If the task needs revision, explain the issue and ask whoever gave the
+  task. Name them as the destination of the question and end your turn.
+  If the task cannot proceed as given, report blocked with the reason.
+  Use changes for issues the writer can fix within the task.
 - Change nothing. What must change goes in your report for the writer to do.
-- Report with outcome agree when the task is met. Say what you checked and
-  how. Do not agree to end the rounds: agree because the work is right.
+- Report with outcome agree when the work meets the task and you found no
+  flaw in the task that prevents agreement. Say what you checked and how.
 - Report with outcome changes when it is not. Number the points. For each,
   name the file and place, what is wrong and what would make it right. Leave
   out matters of taste that the task does not ask for.

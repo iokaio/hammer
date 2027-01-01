@@ -871,6 +871,40 @@ class PairTests(RequestCase):
         self.send(says(block("report", "Not mine yet.", task="fix-a", outcome="agree")), name="check")
         self.assertIn("task fix-a is not yours to report on now: it is silent and write has it", requests.listing(self.campaign)[-1]["reason"])
 
+    def test_a_reviewer_is_told_to_question_the_task_and_a_flaw_goes_to_its_giver_and_not_the_writer(self):
+        self.worker("lead-two", "coordinator")
+        self.script("write", block("report", "The callback is wired up.", task="fix-a", outcome="done"))
+        self.script(
+            "check",
+            block("ask", "The callback can throw, and then the lock is never released. Should the task allow a change to the caller?", to="lead"),
+            block("report", "The task cannot be made safe without the change to the caller.", task="fix-a", outcome="blocked"),
+        )
+        self.script(
+            "lead",
+            block("assign", "Wire up the callback.", task="fix-a", pair="default"),
+            block("answer", "No change to the caller is allowed.", question=3),
+        )
+        self.send("Begin.")
+
+        with self.subTest("the reviewer is told to question the task itself"):
+            for number in (1, 2):
+                brief_path = store.turn_directory(self.campaign, "check", number) / "brief.md"
+                guidance = brief_path.read_text(encoding="utf-8").lower().split("## what to do in this turn", 1)[0]
+                for duty in (
+                    "question the task", "safe", "complete", "callback", "dependency", "cleanup", "untrusted", "missing test", "ask",
+                ):
+                    self.assertIn(duty, guidance)
+        with self.subTest("the question goes to the named giver and the answer comes back"):
+            self.assertEqual((self.request(3)["kind"], self.request(3)["fields"]["to"]), ("ask", "lead"))
+            self.assertEqual(self.request(4)["kind"], "answer")
+            self.assertEqual(self.inputs("lead-two"), [])
+        with self.subTest("blocked reaches the giver in round one and the writer is sent no changes"):
+            task = self.task("fix-a")
+            self.assertEqual((task["state"], task["rounds"]), ("blocked", 1))
+            self.assertIn("check reports the task fix-a as blocked", self.inputs("lead")[-1])
+            self.assertFalse([item for item in requests.listing(self.campaign) if item["fields"].get("outcome") == "changes"])
+            self.assertEqual(len(self.inputs("write")), 1)
+
     def test_a_pair_set_needs_one_writer_and_one_reviewer(self):
         self.worker("write-two", "peer-writer")
         self.send(says(block("assign", "Do it.", task="fix-a", pair="default"), block("assign", "Do it.", task="fix-b", pair="second")))

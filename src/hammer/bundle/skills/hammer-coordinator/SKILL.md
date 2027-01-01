@@ -91,6 +91,8 @@ The text is the agent's whole brief: it sees nothing else of yours. Include:
 - the result wanted, and how the agent can tell that it is reached;
 - the files or folders it may change, and what it must leave alone;
 - the checks to run, and the ones it must not skip;
+- the failure cases that matter, such as a failed dependency, a callback that
+  throws, incomplete cleanup or untrusted input;
 - what to put in the report.
 
 All agents work in the same directory. Never let two tasks that are open at

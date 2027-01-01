@@ -542,7 +542,11 @@ A pair is a peer writer and a peer reviewer in one pair set. Given a task,
 the writer does it and reports; the engine sends the task and the report to
 the reviewer, who agrees, which ends the task, or asks for changes, which
 returns it to the writer. After three rounds without agreement both of
-their last statements go to whoever gave the task. The skill
+their last statements go to whoever gave the task. Every reviewer's brief
+asks them to question the task itself, including its failure paths and
+missing tests. A question about a flawed brief goes to the task giver
+through the existing question route. A blocked report ends the task and
+goes directly to the giver. The skill
 ``hammer-pair`` carries the judgment: what a report must say, that the
 reviewer judges the files and changes nothing, and that neither agrees to
 end the rounds. The engine carries the mechanics: whose turn it is and how

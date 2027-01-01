@@ -502,6 +502,12 @@ class Engine:
                 guide += " " + requests.ADD_AGENT_REMINDER
         elif method:
             guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
+        if agent.get("role") == "peer-reviewer":
+            guide += (
+                "\n\nQuestion the task as well as the work. Is the task safe and complete? "
+                "Check what happens when a callback, a dependency or cleanup fails, what untrusted input can do, "
+                "and which missing test matters. If the task needs revision, ask whoever gave it."
+            )
         return guide
 
     def _start(self, name):

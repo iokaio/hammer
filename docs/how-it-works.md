@@ -1054,6 +1054,14 @@ reminder was seen on each of the five tools, in the check of SysQ, where
 an agent was told to end its first turn without a report. No real tool
 has gone silent after its reminder.
 
+### When a reviewer finds a flaw in the task
+
+The reviewer checks the task and the work. For a defect the writer can fix
+within the task, the reviewer reports `changes`. For a flaw in the task,
+the reviewer sends an `ask` to the agent who gave it. If the task cannot
+proceed within its scope, a `blocked` report goes directly to that giver
+and ends the task.
+
 ### Open limits
 
 A report can carry `open-limits` as a single-line JSON array of strings.

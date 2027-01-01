@@ -717,6 +717,10 @@ and passes the reviewer's changes back, for up to three rounds. When the
 reviewer agrees the task is done; after three rounds without agreement
 both positions go to whoever gave the task.
 
+The reviewer questions the task as well as the implementation. When a
+problem needs a change to the task, the reviewer asks the agent who gave it.
+A blocked report can stop the task in the first round and explain why.
+
 ```sh
 hammer agent add notes writer --role peer-writer --set default
 hammer agent add notes reviewer --role peer-reviewer --set default
