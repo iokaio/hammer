@@ -128,6 +128,14 @@ def main():
     directives = dict((line.removeprefix("stand-in:").split(None, 1) + [""])[:2] for line in current if line.startswith("stand-in:"))
     inputs = [line for line in current if line.startswith("say:")]
 
+    if "write-scratch" in directives:
+        heading = brief.split("## What to do in this turn", 1)[0]
+        named = re.search(r"^Scratch folder for this turn: (.+)$", heading, re.MULTILINE)
+        if not named or not Path(named[1]).is_dir():
+            print("the brief does not name an existing turn scratch folder", file=sys.stderr)
+            return 4
+        (Path(named[1]) / "probe.txt").write_text(directives["write-scratch"], encoding="utf-8")
+
     session = args.session or str(uuid.uuid4())
     record = state / f"session-{session}.json"
     if args.resume and not record.exists():

@@ -376,6 +376,19 @@ excerpt and a pointer to the full snapshot when there are more than ten. The
 snapshot, ``open-limits.md``, is replaced atomically and refreshed at every
 brief once it exists.
 
+An outside-change disclosure on a report, question or standalone request
+becomes a notice under that request's number. The page and command read it
+without opening a turn. Marking it seen updates the original request under
+the requests lock and keeps its delivery and answer state.
+
+Each turn's records hold a ``scratch`` folder, made before the turn takes its
+input and named in the brief. hammer keeps it with the turn and never deletes
+it. ``hammer scratch list`` measures the ordinary files in every such folder
+and reports agent, turn, path and bytes with a campaign total. It reads only,
+follows no link or junction out of a folder and names anything it could not
+measure. Turns made before scratch folders have none and are left out. The
+size of a turn still running can change between two reads.
+
 An assignment with ``role: peer-writer`` creates a waiting task in request
 order. After scheduling queued input, a campaign engine uses free slots
 to give each waiting task its own turn. Engines restricted to selected

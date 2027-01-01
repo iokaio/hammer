@@ -204,7 +204,7 @@ SHELL_WARNING = (
 )
 
 
-def _brief(campaign, name, number, items, context="", guide="", standing="", warning=""):
+def _brief(campaign, name, number, items, context="", guide="", standing="", warning="", scratch=None):
     """Return a turn's brief: who the agent is, how it asks hammer for things, what it should know, and its input.
 
     ``guide`` is how the agent asks hammer for something: whole at the
@@ -217,8 +217,17 @@ def _brief(campaign, name, number, items, context="", guide="", standing="", war
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
         "",
         f'Work in {campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
-        "The folder containing this brief holds hammer's records, so change nothing there.",
+        "The folder containing this brief holds hammer's records, so change nothing there"
+        + (", except in the scratch folder below." if scratch else "."),
     ]
+    if scratch:
+        lines += [
+            "",
+            f"Scratch folder for this turn: {scratch}",
+            "Keep temporary files here. hammer retains this folder with the turn.",
+            "Never delete or overwrite anything outside the project that you did not create. Disclose changes outside the project "
+            "and your turn's scratch folder in a report, question or standalone outside-change request.",
+        ]
     if warning:
         lines += [
             "",
@@ -523,6 +532,8 @@ class Engine:
                 return False
             number = max(store.turn_numbers(self.campaign, name), default=0) + 1
             directory = store.turn_directory(self.campaign, name, number)
+            scratch = directory / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
             items = store.take_inbox(self.campaign, name, directory / "input")
             # Read both settings once for the brief and the command. The operator can change them between turns.
             own = store.is_system(agent)
@@ -574,11 +585,11 @@ class Engine:
         except (launch.LaunchError, store.StoreError, ValueError) as exc:
             command, unusable = None, str(exc)
         if own:
-            text = requests.decision_brief(self.campaign, number, items, warning)
+            text = requests.decision_brief(self.campaign, number, items, warning, scratch)
         else:
             using = profile.provider if command and command.agent_tools else None
             guide = self._instructions(agent, resume, using)
-            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning)
+            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning, scratch)
         brief.write_text(text, encoding="utf-8", newline="\n")
         if command is None:
             self._record(name, number, "refused", unusable, started=started)

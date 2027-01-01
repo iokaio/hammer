@@ -43,25 +43,27 @@ RESULT_FORMAT = "hammer turn result"
 TAG = "hammer-request"
 DECISION_TAG = "hammer-decision"
 OPERATOR = "operator"
-KINDS = ("add-agent", "assign", "report", "ask", "answer", "note", "limit")
+KINDS = ("add-agent", "assign", "report", "ask", "answer", "note", "limit", "outside-change")
 TOOL_KINDS = {
     "add_agent": "add-agent", "assign_task": "assign", "report_task": "report",
     "ask_question": "ask", "answer_question": "answer", "add_note": "note", "record_limit": "limit",
+    "disclose_outside_change": "outside-change",
 }
 # What any agent may ask; a coordinator may ask everything.
-ANYONE = ("report", "ask", "answer", "note")
+ANYONE = ("report", "ask", "answer", "note", "outside-change")
 # For each kind: the headers it must have, and the ones it may have.
 HEADERS = {
     "add-agent": (("name", "role"), ("set", "tool", "model")),
     "assign": (("task",), ("to", "pair", "role", "parallel")),
-    "report": (("task", "outcome"), ("open-limits", "closed-limits")),
-    "ask": ((), ("to",)),
+    "report": (("task", "outcome"), ("open-limits", "closed-limits", "outside-changes")),
+    "ask": ((), ("to", "outside-changes")),
     "answer": (("question",), ()),
     "note": ((), ()),
     "limit": ((), ("task",)),
+    "outside-change": ((), ()),
 }
 # The kinds that say nothing without text under their headers.
-NEEDS_TEXT = ("assign", "report", "ask", "answer", "note", "limit")
+NEEDS_TEXT = ("assign", "report", "ask", "answer", "note", "limit", "outside-change")
 TITLES = {
     "add-agent": "add an agent",
     "assign": "work for an agent",
@@ -70,6 +72,7 @@ TITLES = {
     "answer": "an answer",
     "note": "a note for its ledger",
     "limit": "an open limit",
+    "outside-change": "a change outside the project",
 }
 WAITING, DONE, DECLINED, REFUSED = "waiting", "done", "declined", "refused"
 # A request sys-q is asked about, one whose reading by sys-q waits for the operator, and a
@@ -255,27 +258,33 @@ def _directory(campaign, part):
     return campaign.directory / part
 
 
-def _limit_texts(value):
-    """Return the texts of an open-limits header, a JSON array of strings, or raise why it is not one."""
+def _description(text, field):
+    """Keep one description readable in a UTF-8 brief, on the page and in the terminal."""
+    text = " ".join(text.splitlines()).strip()
+    if not text:
+        raise store.StoreError(f"{field} must not hold an empty description")
+    if len(text) > LIMIT_CHARACTERS:
+        raise store.StoreError(f"each description in {field} may hold {LIMIT_CHARACTERS} characters")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise store.StoreError(f"{field} must contain valid UTF-8 text") from None
+    if any(ord(char) < 32 and char != "\t" or 127 <= ord(char) <= 159 for char in text):
+        raise store.StoreError(f"{field} contains a control character")
+    return text
+
+
+def _descriptions(value, field):
+    """Read a JSON array of descriptions from a single-line request header."""
     try:
         found = json.loads(value)
     except (ValueError, RecursionError):
         found = None
     if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
-        raise store.StoreError('open-limits must be a JSON array of strings on one line, such as ["No test for an empty file."]')
-    found = [" ".join(item.splitlines()).strip() for item in found]
-    if not all(found):
-        raise store.StoreError("open-limits must not hold an empty limit")
+        raise store.StoreError(f"{field} must be a JSON array of strings on one line")
     if len(found) > LIMITS_PER_REPORT:
-        raise store.StoreError(f"open-limits may hold {LIMITS_PER_REPORT} entries, and this has {len(found)}")
-    if any(len(item) > LIMIT_CHARACTERS for item in found):
-        raise store.StoreError(f"each entry in open-limits may hold {LIMIT_CHARACTERS} characters; put the detail in the report text")
-    try:
-        for item in found:
-            item.encode("utf-8")
-    except UnicodeEncodeError:
-        raise store.StoreError("open-limits must contain valid UTF-8 text") from None
-    return found
+        raise store.StoreError(f"{field} may hold {LIMITS_PER_REPORT} entries, and this has {len(found)}")
+    return [_description(item, field) for item in found]
 
 
 def limits(campaign):
@@ -386,6 +395,41 @@ def _write(campaign, request):
 def listing(campaign):
     """Return every request of the campaign, oldest first."""
     return [read(campaign, number) for number in numbers(campaign)]
+
+
+def _outside_changes(request):
+    if request["state"] not in (DONE, WAITING):
+        return []
+    if request["kind"] == "outside-change":
+        return [_description(request["text"], "outside-change")]
+    return json.loads(request["fields"].get("outside-changes") or "[]")
+
+
+def outside_notices(campaign):
+    """Read outside-change notices from completed requests and questions awaiting the operator."""
+    notices = []
+    for request in listing(campaign):
+        changes = _outside_changes(request)
+        if changes:
+            notices.append({
+                "number": request["number"], "by": request["from"], "turn": request["turn"],
+                "time": request["created"], "changes": changes, "seen": bool(request.get("outside_seen")),
+                "acknowledgment": request.get("outside_seen"),
+            })
+    return notices
+
+
+def mark_notice_seen(campaign, number):
+    """Save the operator's acknowledgment without changing the request's outcome."""
+    with store.requests_lock(campaign):
+        request = read(campaign, number)
+        if not _outside_changes(request):
+            raise store.StoreError(f"request {number} has no outside-change notice")
+        if request.get("outside_seen"):
+            raise store.StoreError(f"notice {number} is already marked seen")
+        request["outside_seen"] = {"by": OPERATOR, "at": store.now()}
+        _write(campaign, request)
+    return f"Marked notice {number} seen."
 
 
 def tasks(campaign):
@@ -624,6 +668,8 @@ def _check(campaign, sender, block):
             raise Unclear(f"Give {block['tool']} a nonempty text argument")
         raise Unclear(f"a request of kind {kind} needs text under its headers, after an empty line")
     fields = {name: value for name, value in headers.items() if value}
+    if "outside-changes" in headers:
+        fields["outside-changes"] = json.dumps(_descriptions(headers["outside-changes"], "outside-changes"), ensure_ascii=False)
     name = sender["name"]
     if kind == "add-agent":
         store.check_agent_name(fields["name"])
@@ -666,7 +712,7 @@ def _check(campaign, sender, block):
         if fields["outcome"] not in allowed:
             raise Unclear(f"the outcome is {fields['outcome']!r}; for this task yours must be one of: {', '.join(allowed)}")
         if "open-limits" in headers:
-            fields["open-limits"] = json.dumps(_limit_texts(headers["open-limits"]), ensure_ascii=False)
+            fields["open-limits"] = json.dumps(_descriptions(headers["open-limits"], "open-limits"), ensure_ascii=False)
         if "closed-limits" in headers:
             numbers = _closed_numbers(headers["closed-limits"])
             _closable(campaign, task, name, fields["outcome"], numbers)
@@ -676,7 +722,9 @@ def _check(campaign, sender, block):
             store.check_name("task", fields["task"])
             if not _task(campaign, fields["task"]):
                 raise Unclear(f"there is no task named {fields['task']!r}; omit the header task for a limit of the whole campaign")
-        _limit_texts(json.dumps([text]))
+        _description(text, "limit")
+    elif kind == "outside-change":
+        _description(text, "outside-change")
     elif kind == "ask":
         to = fields.get("to")
         if not to:
@@ -885,8 +933,10 @@ def _carry_out(campaign, request):
         return f"added to the ledger of {sender}"
     if kind == "limit":
         task = _task(campaign, fields["task"]) if fields.get("task") else None
-        _change_limits(campaign, request, task, texts=_limit_texts(json.dumps([text])))
+        _change_limits(campaign, request, task, texts=[_description(text, "limit")])
         return "recorded as an open limit" + (f" of the task {task['name']}" if task else " of the campaign")
+    if kind == "outside-change":
+        return "recorded as an outside-change notice for the operator"
     if kind == "assign":
         previous = _task(campaign, fields["task"])
         if previous and previous.get("request") == number:
@@ -1514,7 +1564,7 @@ The text of the request, copied from the agent's reply.
 ```"""
 
 
-def decision_brief(campaign, number, items, warning=""):
+def decision_brief(campaign, number, items, warning="", scratch=None):
     """Return the brief of a turn of sys-q: what it is, how it answers, what the operator wants of it, and what hammer asks.
 
     It is whole at every turn, because every turn of sys-q is a fresh session.
@@ -1527,6 +1577,7 @@ def decision_brief(campaign, number, items, warning=""):
         "",
         "You decide nothing and you do nothing. Change no file and run no command: read what is below and answer in your final reply. "
         "hammer checks your answer by the same rules as the agent's own request, and takes it only if it passes.",
+        *(["", f"Scratch folder for this turn, named only for the record: {scratch}. You still change no file."] if scratch else []),
         "",
         "## How to answer",
         "",
@@ -1586,6 +1637,8 @@ def _reading(campaign, sender, request, decision, reply):
         raise store.StoreError(f"{store.SYSQ} cannot supply or redirect shared work or decide which tasks may run in parallel")
     if headers.get("kind") == "limit" or any(key in headers or key in request["fields"] for key in ("open-limits", "closed-limits")):
         raise store.StoreError(f"the agent must report or close its own limits; {store.SYSQ} cannot make that decision")
+    if headers.get("kind") == "outside-change" or "outside-changes" in headers or "outside-changes" in request["fields"]:
+        raise store.StoreError(f"the agent must disclose its own outside changes; {store.SYSQ} cannot do that for it")
     verdict, why = decision["headers"].get("verdict"), decision["headers"].get("why") or ""
     if verdict == "none":
         raise store.StoreError(f"{store.SYSQ} found nothing it could be sure of" + (f": {why}" if why else ""))
@@ -2000,11 +2053,14 @@ GUIDE = {
     "assign": "kind: assign. Headers: task, a short name of lower-case words joined by hyphens, and exactly one of to (agent), pair (pair set) or role: peer-writer (next free writer). Only with role, add parallel: yes for independent tasks safe to run together in one directory. Otherwise each runs alone among shared tasks. Text: the whole brief.",
     "report": "kind: report. Headers: task and outcome (done, failed or blocked; a pair's reviewer uses agree or changes). "
     "Optional open-limits holds a single-line JSON array of descriptions. Optional closed-limits holds a single-line JSON array of limit numbers to close "
-    "when this report completes a later task (done for a solo task, agree for a pair). Text: what you did and how you checked it.",
-    "ask": "kind: ask. Headers: none, or to, naming an agent or operator; without it the question goes to {asked}. Text: the question. You are given the answer in a later turn.",
+    "when this report completes a later task (done for a solo task, agree for a pair). Text: what you did and how you checked it. "
+    "Use outside-changes, a single-line JSON array of descriptions, to disclose changes outside the project.",
+    "ask": "kind: ask. Headers: none, or to, naming an agent or operator; without it the question goes to {asked}. Text: the question. You are given the answer in a later turn. "
+    "Use outside-changes, a single-line JSON array of descriptions, to disclose changes outside the project.",
     "answer": "kind: answer. Headers: question, the number of the request that asked you. Text: the answer.",
     "note": "kind: note. Headers: none. Text: a decision and its reason. It is kept in your ledger, which every fresh session of yours is given.",
     "limit": "kind: limit. Headers: none, or task, naming a task you gave. Text: one thing known to be missing, unsafe, untested or deferred. It stays open until a later task closes it or the operator accepts it.",
+    "outside-change": "kind: outside-change. Headers: none. Text: describe one change you made outside the project. The operator sees it as a notice.",
 }
 
 

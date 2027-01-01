@@ -116,6 +116,9 @@ when agents work together:
   hammer task withdraw NAME N                    withdraw shared work that waits or has an idle writer
   hammer limit list NAME                         show open limits; add --all to include their history
   hammer limit accept NAME N                     record that you accept an open limit
+  hammer notice list NAME                        see changes agents reported outside the project
+  hammer notice seen NAME N                      mark a notice seen
+  hammer scratch list NAME                       see what each turn's scratch folder keeps, in bytes
   hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
@@ -145,6 +148,8 @@ the words used here:
   request   what an agent asks hammer for through a tool or in its final reply
   task      work one agent gave another. A missing report prompts a reminder unless the agent asks a question
   limit     limits the agents reported, and who closed or accepted them
+  notice    changes agents reported outside the project
+  scratch   the folder inside each turn's records where an agent may keep temporary files
   pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
 for scripts and for agents that drive hammer:
@@ -443,6 +448,22 @@ def _parser():
     accept = _add(actions, "accept", "Record that you accept an open limit and remove it from the open list.")
     accept.add_argument("campaign", help="Campaign name.")
     accept.add_argument("number", type=_positive_count, metavar="N", help="Limit number from limit list.")
+
+    notice = parser.groups["notice"] = _add(commands, "notice", "Read changes agents reported outside the project, or mark a notice seen.")
+    actions = notice.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List outside-change notices you have yet to mark seen.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--all", action="store_true", help="Include notices you already marked seen.")
+    listed.add_argument("--json", action="store_true", help="Print the records as JSON.")
+    seen = _add(actions, "seen", "Mark one notice seen and keep it in the history.")
+    seen.add_argument("campaign", help="Campaign name.")
+    seen.add_argument("number", type=_positive_count, metavar="N", help="Notice number from notice list.")
+
+    scratch = parser.groups["scratch"] = _add(commands, "scratch", "See how much each turn's scratch folder keeps. It changes and deletes nothing.")
+    actions = scratch.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List the scratch folders, their sizes and the total.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--json", action="store_true", help="Print the sizes as JSON.")
 
     server = _add(commands, "mcp", "Serve hammer's tools for one agent turn over standard input and output. The AI tool starts this command.")
     server.add_argument("campaign", help="Campaign name.")
@@ -938,6 +959,43 @@ def _limit(args):
             print(f"    Accepted by {accepted['by']} at {accepted['at']}.")
     if not args.all:
         print(f"Include the history: hammer limit list {campaign.name} --all")
+    return 0
+
+
+def _notice(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "seen":
+        print(requests.mark_notice_seen(campaign, args.number))
+        return 0
+    notices = [item for item in requests.outside_notices(campaign) if args.all or not item["seen"]]
+    if args.json:
+        print(json.dumps({"notices": notices}, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {len(notices)} {'recorded' if args.all else 'unseen'} outside-change notices.")
+    for notice in notices:
+        print(f"  Notice {notice['number']}, from {notice['by']} turn {notice['turn']} at {notice['time']}")
+        for change in notice["changes"]:
+            print(f"    {change}")
+        if seen := notice["acknowledgment"]:
+            print(f"    Marked seen by {seen['by']} at {seen['at']}.")
+    if not args.all:
+        print(f"Include seen notices: hammer notice list {campaign.name} --all")
+    return 0
+
+
+def _scratch(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    found = store.scratch_sizes(campaign)
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {found['bytes']} bytes in {len(found['turns'])} scratch folders. hammer keeps them with their turns and never deletes them.")
+    for item in found["turns"]:
+        print(f"  {item['agent']} turn {item['turn']}: {item['bytes']} bytes, {item['path']}")
+        for path in item["unmeasured"]:
+            print(f"    Not measured completely: {path}")
+    if any(item["unmeasured"] for item in found["turns"]):
+        print("Links and unreadable entries are not counted. A turn still running may add more.")
     return 0
 
 
@@ -1591,7 +1649,7 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "notice": _notice, "scratch": _scratch, "run": _run, "view": _view, "start": _start, "ask": _ask}
     commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
     if args.command is None:
         args = parser.parse_args(["start"])

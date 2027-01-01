@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -514,6 +515,10 @@ class ReadingTests(CommandCase):
                     parsed = parser.parse_args(["limit", "accept", "work", "3"])
                     self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("accept", "work", 3))
                     continue
+                if action == "notice-seen":
+                    parsed = parser.parse_args(["notice", "seen", "work", "7"])
+                    self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("seen", "work", 7))
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)
@@ -529,6 +534,54 @@ class ReadingTests(CommandCase):
 
 
 class RequestCommandTests(CommandCase):
+    def test_scratch_list_shows_the_size_of_retained_scratch_folders(self):
+        status, _, errors = self.started("First turn.")
+        self.assertEqual((status, errors), (0, ""))
+        campaign = store.open_campaign(self.home, "orders")
+        first = store.turn_directory(campaign, "lead", 1) / "scratch"
+        (first / "probe.txt").write_text("first", encoding="utf-8")
+        status, _, errors = self.run_cli("agent", "send", "orders", "lead", "stand-in: write-scratch second!")
+        self.assertEqual((status, errors), (0, ""))
+        status, _, errors = self.run_cli("run", "orders")
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("scratch", "list", "orders", "--json")
+        self.assertEqual((status, errors), (0, ""))
+        data = json.loads(said)
+        self.assertEqual(data["bytes"], 12)
+        second = store.turn_directory(campaign, "lead", 2) / "scratch"
+        self.assertEqual(
+            [(item["agent"], item["turn"], item["path"], item["bytes"]) for item in data["turns"]],
+            [("lead", 1, str(first), 5), ("lead", 2, str(second), 7)],
+        )
+        self.assertEqual((first / "probe.txt").read_text(encoding="utf-8"), "first")
+        self.assertEqual((second / "probe.txt").read_text(encoding="utf-8"), "second!")
+
+    def test_scratch_list_skips_turns_without_a_folder_and_does_not_follow_links_out(self):
+        self.assertEqual(self.started("First turn.")[0], 0)
+        campaign = store.open_campaign(self.home, "orders")
+        scratch = store.turn_directory(campaign, "lead", 1) / "scratch"
+        outside = Path(self.home) / "outside-data"
+        outside.mkdir()
+        (outside / "big.txt").write_text("x" * 100, encoding="utf-8")
+        (scratch / "own.txt").write_text("abc", encoding="utf-8")
+        linked = scratch / "linked"
+        try:
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(linked), str(outside)], check=True, capture_output=True)
+            else:
+                linked.symlink_to(outside, target_is_directory=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("this machine cannot make a directory link")
+        data = json.loads(self.run_cli("scratch", "list", "orders", "--json")[1])
+        self.assertEqual(data["bytes"], 3)
+        self.assertEqual([str(linked)], data["turns"][0]["unmeasured"])
+        self.assertIn("Not measured completely", self.run_cli("scratch", "list", "orders")[1])
+        linked.rmdir() if os.name == "nt" else linked.unlink()
+        shutil.rmtree(scratch)
+        self.assertEqual(json.loads(self.run_cli("scratch", "list", "orders", "--json")[1]), {"bytes": 0, "turns": []})
+        self.assertEqual((outside / "big.txt").stat().st_size, 100)
+
     def test_the_operator_lists_and_accepts_open_limits_and_keeps_their_history(self):
         status, _, errors = self.started(
             "Two things are deferred.",
@@ -560,6 +613,32 @@ class RequestCommandTests(CommandCase):
         with self.subTest("a limit that does not exist or is already accepted is refused"):
             self.assertEqual(self.run_cli("limit", "accept", "orders", "1")[0], 1)
             self.assertEqual(self.run_cli("limit", "accept", "orders", "9")[0], 1)
+
+    def test_the_operator_lists_and_marks_outside_change_notices_seen_and_keeps_their_history(self):
+        status, _, errors = self.started(
+            "Two changes were made outside the project.",
+            block("outside-change", "Edited a shared config file."),
+            block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'}),
+        )
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("notice", "list", "orders")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Edited a shared config file.", said)
+        self.assertIn("Installed a global tool.", said)
+        self.assertEqual(self.run_cli("notice", "seen", "orders", "1")[0], 0)
+
+        with self.subTest("a seen notice leaves the default list but the question stays waiting"):
+            said = self.run_cli("notice", "list", "orders")[1]
+            self.assertNotIn("Edited a shared config file.", said)
+            self.assertIn("Installed a global tool.", said)
+            self.assertIn("notice list orders --all", said)
+        with self.subTest("its history stays under its number"):
+            everything = json.loads(self.run_cli("notice", "list", "orders", "--all", "--json")[1])
+            self.assertEqual([(item["number"], bool(item["seen"])) for item in everything["notices"]], [(1, True), (2, False)])
+        with self.subTest("a notice that does not exist or is already seen is refused"):
+            self.assertEqual(self.run_cli("notice", "seen", "orders", "1")[0], 1)
+            self.assertEqual(self.run_cli("notice", "seen", "orders", "9")[0], 1)
 
     def started(self, *parts, limit=None):
         """Make a campaign whose coordinator's first reply holds these parts, and run it."""

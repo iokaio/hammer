@@ -12,6 +12,10 @@ What the first pair run on a real project showed was missing.
   accepts them. The page and `hammer limit list` keep their history available.
 - Reviewers check the task itself and raise flaws with whoever gave it.
   Coordinator assignments name the failure cases that matter.
+- Turns have a scratch folder. Agents can disclose changes outside the
+  project in reports, questions or standalone notices that stay visible
+  until the operator marks them seen. `hammer scratch list` shows what the
+  scratch folders keep; hammer never deletes them.
 
 ## 9000.42.1, 2027-01-01
 

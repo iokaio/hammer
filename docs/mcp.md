@@ -51,11 +51,12 @@ or a positive integer. Only `text` may run to several lines.
 | `show_campaign` | none | Shows the agents and pairs, the caller's tasks, every open limit, the questions it must answer and its requests that wait for you. |
 | `add_agent` | name, role, *set*, *tool*, *model*, *text* | A coordinator asks you to add an agent. The tool and model are suggestions you can change. Use `text` to explain the job. An existing name or an unknown role is refused. |
 | `assign_task` | task, text, one of to, pair or role, *parallel* | A coordinator gives the full brief in `text`. Use `to` for an agent, `pair` for a named pair set or `role` for the next free peer writer. Only `role` accepts `parallel`. |
-| `report_task` | task, outcome, text, *open_limits*, *closed_limits* | Reports on a task the caller holds. The outcome is `done`, `failed` or `blocked`. The reviewer of a pair uses `agree` or `changes` in place of `done`. Use `open_limits` as an array of descriptions. Use `closed_limits` as an array of positive limit numbers on the report that completes a later task. |
-| `ask_question` | text, *to* | Set `to` to another agent's name or `operator` for you. If omitted, the question goes to you unless a non-coordinator is asking and the campaign has exactly one coordinator. Then it goes to that coordinator. |
+| `report_task` | task, outcome, text, *open_limits*, *closed_limits*, *outside_changes* | Reports on a task the caller holds. The outcome is `done`, `failed` or `blocked`. The reviewer of a pair uses `agree` or `changes` in place of `done`. Use `open_limits` as an array of descriptions. Use `closed_limits` as an array of positive limit numbers on the report that completes a later task. |
+| `ask_question` | text, *to*, *outside_changes* | Set `to` to another agent's name or `operator` for you. If omitted, the question goes to you unless a non-coordinator is asking and the campaign has exactly one coordinator. Then it goes to that coordinator. |
 | `answer_question` | question, text | Gives the answer to the agent that asked. The positive integer identifies an unanswered question put to the caller. |
 | `add_note` | text | Saves a nonempty note in the caller's ledger for fresh sessions. |
 | `record_limit` | text, *task* | A coordinator records one open limit, tied to an existing task when given. |
+| `disclose_outside_change` | text | Any agent tells the operator of one change outside the project and its scratch folder. `outside_changes` on `report_task` and `ask_question` is an array of such descriptions. The operator sees each as a notice until marked seen. |
 
 The first two only look something up. The other tools make requests, each the
 same as the [kind of request block](how-it-works.md#what-an-agent-may-ask-for)
@@ -342,7 +343,7 @@ and programs started by other programs.
    `CAMPAIGN` and `AGENT` with names from your campaign and `DIR` with
    the data folder printed by `hammer doctor`. Quote the path if it has
    spaces. Run the first line, then type the second and press Enter.
-   It should answer with one line that lists eight tools. Press Ctrl+C to end
+   It should answer with one line that lists ten tools. Press Ctrl+C to end
    it.
 
    ```text

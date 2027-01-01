@@ -90,6 +90,10 @@ and hammer tells whoever assigned it. A question resets the reminder.
 
 ## For both
 
+- Keep temporary files in the scratch folder named in your brief. Never delete
+  or overwrite anything outside the project that you did not create. Describe
+  changes outside the project and your scratch folder as outside changes in a
+  report or question, or make a request of kind outside-change by itself.
 - Keep to the task. A problem outside it goes in your report as a remark, and
   is not yours to fix.
 - A decision that belongs to the operator, such as scope or anything that

@@ -911,11 +911,12 @@ turn's `result.json`.
 | --- | --- | --- | --- | --- |
 | `add-agent` | `name`, `role` | `set` for a peer role; `tool` and `model` as suggestions | A coordinator | Holds it until you approve or decline |
 | `assign` | `task` and exactly one of `to`, `pair` or `role` | `parallel` with `role` only | A coordinator | Queues named work or puts the task on the shared list |
-| `report` | `task`, `outcome` | `open-limits`, `closed-limits` | The agent that has the task | Relays the report and records any reported or resolved limits |
-| `ask` | | `to`, naming an agent or `operator` | Any agent | Queues the question for the agent, or holds it until you answer |
+| `report` | `task`, `outcome` | `open-limits`, `closed-limits`, `outside-changes` | The agent that has the task | Relays the report and records any limits and outside changes |
+| `ask` | | `to`, naming an agent or `operator`, and `outside-changes` | Any agent | Delivers or holds the question and records any outside changes |
 | `answer` | `question`, the number of the request that asked | | The agent the question was put to | Queues the answer for the agent that asked |
 | `note` | | | Any agent | Adds the text to the agent's own ledger, which every fresh session of that agent is given |
 | `limit` | | `task` | A coordinator | Records one open limit for the task or the campaign |
+| `outside-change` | | | Any agent | Records one change outside the project as a notice |
 
 Every kind but `add-agent` must have text under its headers. A reply may
 hold up to 20 requests.
@@ -1083,6 +1084,24 @@ coordinator's records. The `show_campaign` tool returns the complete open
 list when called. Use `hammer limit list CAMPAIGN --all` or **Limit history**
 on the page for past dispositions.
 
+### Outside-change notices
+
+The report and question blocks take `outside-changes` as a single-line JSON
+array of descriptions. An agent can also submit a standalone
+`outside-change` block whose body describes one change. The notice uses the
+original request number. Operator acknowledgment is saved in that request,
+independently of the question's answer or the task's result.
+
+### Scratch folders
+
+Each turn gets a `scratch` folder beside its brief and result, made before the
+turn starts, and its brief names it. It is guidance only: hammer cannot stop a
+tool from writing elsewhere. hammer keeps the folder with its turn and never
+deletes it. `hammer scratch list CAMPAIGN [--json]` reads the size of each one
+and the total without changing anything. It does not follow links out of a
+folder, says what it could not measure and leaves out turns made before
+scratch folders existed.
+
 ### When an agent promises a request
 
 An instruction you send to an agent gives it input. It creates no task
@@ -1205,7 +1224,7 @@ this point `requests/006.json` holds these fields among others:
   "fields": { "task": "wrong-header", "result": "done" },
   "text": "walnut",
   "state": "deciding",
-  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits. Put everything else in the text, after an empty line",
+  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line",
   "written": "```hammer-request\nkind: report\ntask: wrong-header\nresult: done\n\nwalnut\n```"
 }
 ```
@@ -1299,7 +1318,7 @@ The task plain-words is done, and the word is copper.
 
 ### Request 6
 
-hammer refused this block of the reply: a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits. Put everything else in the text, after an empty line
+hammer refused this block of the reply: a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line
 
 ````
 ```hammer-request
@@ -1450,7 +1469,7 @@ afterwards, whole:
   },
   "text": "walnut",
   "state": "done",
-  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits. Put everything else in the text, after an empty line",
+  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line",
   "result": "task wrong-header is done, and lead was told",
   "decided": {
     "by": "hammer",
@@ -1495,7 +1514,7 @@ checker's next brief says, with what it is told of its tasks and
 requests:
 
 ```text
-hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 6 did not fit the form (a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits. Put everything else in the text, after an empty line) and was read as a report on a task: task wrong-header: done. It will not always be read for you. Ask with a request block that has exactly the headers listed for its kind, and end work on a task with a report block.
+hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 6 did not fit the form (a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line) and was read as a report on a task: task wrong-header: done. It will not always be read for you. Ask with a request block that has exactly the headers listed for its kind, and end work on a task with a report block.
 ```
 
 `hammer request show decisions-claude 6` prints the whole of it at any

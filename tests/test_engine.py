@@ -60,6 +60,21 @@ class EngineCase(unittest.TestCase):
 
 
 class TurnTests(EngineCase):
+    def test_each_turn_names_a_distinct_writable_scratch_folder_in_hammer_home(self):
+        campaign = self.campaign(allow_all_tools=False)
+        store.add_agent(campaign, "alpha", "main")
+
+        for number, word in enumerate(("first", "second"), 1):
+            self.assertEqual(self.send_and_run(campaign, f"stand-in: write-scratch {word}"), [])
+            scratch = store.turn_directory(campaign, "alpha", number) / "scratch"
+            self.assertIn(f"Scratch folder for this turn: {scratch}", self.brief(campaign, number))
+            self.assertTrue(scratch.is_relative_to(self.home))
+            self.assertEqual((scratch / "probe.txt").read_text(encoding="utf-8"), word)
+
+        first = store.turn_directory(campaign, "alpha", 1) / "scratch" / "probe.txt"
+        self.assertEqual(first.read_text(encoding="utf-8"), "first")
+        self.assertFalse((self.workspace / "probe.txt").exists())
+
     def test_one_queued_input_becomes_one_recorded_completed_turn(self):
         campaign = self.campaign()
         store.add_agent(campaign, "alpha", "main")
@@ -69,7 +84,7 @@ class TurnTests(EngineCase):
         self.assertEqual(self.run_engine(campaign), [])
 
         turn = store.turn_directory(campaign, "alpha", 1)
-        self.assertEqual(sorted(entry.name for entry in turn.iterdir()), ["brief.md", "command.json", "input", "output.jsonl", "requests.json", "result.json", "stderr.txt"])
+        self.assertEqual(sorted(entry.name for entry in turn.iterdir()), ["brief.md", "command.json", "input", "output.jsonl", "requests.json", "result.json", "scratch", "stderr.txt"])
         result = self.result(campaign, 1)
         self.assertEqual((result["outcome"], result["reason"], result["reply"], result["model"]), ("completed", None, "turn 1: say: hello", "model-a"))
         agent = self.agent(campaign)

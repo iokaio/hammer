@@ -157,6 +157,13 @@ accepts it or a later task closes it.
 Claim no more in a reply than the reports support. Do not call work finished,
 safe or tested where a report or an open limit says otherwise.
 
+## Temporary files and outside changes
+
+Keep temporary files in the scratch folder named in your brief. Never delete
+or overwrite anything outside the project that you did not create. Disclose a
+change outside the project and your scratch folder on a report or question, or
+make a request of kind outside-change by itself. The operator sees a notice.
+
 ## Finish
 
 When the goal is met, say so in your reply, in plain prose: what was done, how

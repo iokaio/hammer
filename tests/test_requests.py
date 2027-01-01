@@ -1089,6 +1089,57 @@ class OpenLimitTests(RequestCase):
         self.assertNotIn("Unchecked case 01.", complete.read_text(encoding="utf-8"))
 
 
+class OutsideChangeTests(RequestCase):
+    def test_outside_changes_on_a_report_a_question_and_alone_are_shown_to_the_operator(self):
+        self.worker("write", "peer-writer")
+        self.worker("other", "coordinator-reviewer")
+        self.worker("impl-a", "peer-writer")
+        self.send(says(block("assign", "Fix the export.", task="export", to="write")))
+        self.send(
+            says(block("report", "Fixed.", task="export", outcome="done", **{"outside-changes": '["Edited ~/.gitconfig to set autocrlf."]'})),
+            name="write",
+        )
+        self.send(says(block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'})), name="other")
+        self.send(says(block("outside-change", "Wrote a cache file under the user profile.")), name="impl-a")
+
+        notices = requests.outside_notices(self.campaign)
+        with self.subTest("each request yields a notice numbered like the request"):
+            self.assertEqual(
+                [(item["number"], item["by"], item["changes"], item["seen"]) for item in notices],
+                [
+                    (2, "write", ["Edited ~/.gitconfig to set autocrlf."], False),
+                    (3, "other", ["Installed a global tool."], False),
+                    (4, "impl-a", ["Wrote a cache file under the user profile."], False),
+                ],
+            )
+        with self.subTest("a notice names its turn and time"):
+            self.assertTrue(all(item["turn"] and item["time"] for item in notices))
+        with self.subTest("the question is still waiting while its notice is shown"):
+            self.assertEqual(self.request(3)["state"], requests.WAITING)
+
+    def test_the_page_lists_unread_notices_and_marks_one_seen_apart_from_answering(self):
+        self.worker("other", "coordinator-reviewer")
+        self.worker("impl-a", "peer-writer")
+        self.send(says(block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'})), name="other")
+        self.send(says(block("outside-change", "Wrote a cache file under the user profile.")), name="impl-a")
+        self.assertIn("notice-seen", view.page())
+        self.assertIn("notice-seen", view.REQUEST_ACTIONS)
+        self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1, 2])
+
+        with self.subTest("answering the question leaves its notice unread"):
+            view.decide(self.campaign, "answer", 1, text="Yes.")
+            self.assertEqual(self.request(1)["state"], requests.DONE)
+            self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1, 2])
+        with self.subTest("marking a notice seen removes it from the page and keeps its record"):
+            self.assertEqual(view.decide(self.campaign, "notice-seen", 2), "Marked notice 2 seen.")
+            self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1])
+            self.assertEqual([(item["number"], bool(item["seen"])) for item in requests.outside_notices(self.campaign)], [(1, False), (2, True)])
+        with self.subTest("a notice that does not exist or is already seen is refused"):
+            for number in (2, 9):
+                with self.assertRaises(store.StoreError):
+                    view.decide(self.campaign, "notice-seen", number)
+
+
 class LimitTests(RequestCase):
     def test_at_the_limit_messages_between_agents_wait_until_the_operator_lets_them_carry_on(self):
         campaign = self.make(name="tight", agent_message_limit=1)
@@ -1621,7 +1672,7 @@ def decision(number, verdict="repair", why="The header was named wrongly.", text
 
 
 WRONG_HEADER = "I rounded once.\n\n```hammer-request\nkind: report\ntask: fix-rounding\nresult: done\n\nRounded once, after summing.\n```"
-WRONG_REASON = "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits. Put everything else in the text, after an empty line"
+WRONG_REASON = "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line"
 
 
 class SysQTests(RequestCase):

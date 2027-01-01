@@ -30,6 +30,12 @@ def _string(description):
     return {"type": "string", "description": description}
 
 
+_OUTSIDE_CHANGES = {
+    "type": "array", "items": {"type": "string", "maxLength": requests.LIMIT_CHARACTERS}, "maxItems": requests.LIMITS_PER_REPORT,
+    "description": "Changes you made outside the project and your turn's scratch folder. The operator sees each as a notice.",
+}
+
+
 TOOLS = [
     _tool(
         "list_models",
@@ -75,6 +81,7 @@ TOOLS = [
             "type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": requests.LIMITS_PER_REPORT,
             "description": "Numbers of earlier open limits this report closes. Only a done report on a task without a pair, or an agree from a pair's reviewer, may close limits. A limit reported by the same or a later task stays open.",
         },
+        outside_changes=_OUTSIDE_CHANGES,
     ),
     _tool(
         "ask_question",
@@ -82,6 +89,7 @@ TOOLS = [
         ("text",),
         to=_string("An agent name or operator. By default the operator, except a non-coordinator with one coordinator asks that coordinator."),
         text=_string("The question."),
+        outside_changes=_OUTSIDE_CHANGES,
     ),
     _tool(
         "answer_question",
@@ -97,6 +105,12 @@ TOOLS = [
         ("text",),
         task=_string("A task you gave, when the limit belongs to it. Omit for a limit of the whole campaign."),
         text=_string("The limit, in one or two sentences."),
+    ),
+    _tool(
+        "disclose_outside_change",
+        "Tell the operator of one change you made outside the project and your turn's scratch folder. It is shown as a notice until the operator marks it seen.",
+        ("text",),
+        text=_string("The change: what it was, where, and whether it can be undone."),
     ),
 ]
 

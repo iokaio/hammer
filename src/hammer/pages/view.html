@@ -40,6 +40,7 @@
   #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; flex: none; }
   #attention .text { flex: 1 1 22rem; overflow-wrap: anywhere; }
   #attention .explain { font-size: .9rem; }
+  #attention ul { margin: .2rem 0; padding-left: 1.3rem; }
   #start { background: var(--card); border-bottom: 2px solid var(--accent); padding: .1rem 1rem .7rem; }
   #start h2 { padding: .6rem 0 .3rem; }
   #start ol { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: .3rem; }
@@ -430,6 +431,7 @@
       <p>An unclear request block or a report in plain words need not be lost. Unless decisions are off, hammer can ask its own agent, <strong>SysQ</strong>, what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. When an agent completes a turn without reporting or asking a question, hammer reminds it once. Another such turn makes the task silent and hammer tells the agent that assigned it. A question resets the reminder. <strong>Work</strong>, under Agents, lists the tasks. hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
       <p><strong>Open limits</strong>, under Agents, shows gaps, risks, missing checks and deferred work reported by agents. A later task can close a limit with its report. Press <strong>Accept limit</strong> to record that you accept one. Closed and accepted limits stay under <strong>Limit history</strong>. The same actions and records are available with <code data-command="limit accept NAME N"></code> and <code data-command="limit list NAME --all"></code>.</p>
+      <p>Changes agents report outside the project appear in the attention strip at the top. Press <strong>Mark seen</strong> to remove a notice from the strip. The notice stays in <code data-command="notice list NAME --all"></code>. Use <code data-command="notice seen NAME N"></code> to mark one seen from the terminal. A question still needs its own answer.</p>
       <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
       <p>A coordinator can give work to the next free peer writer. Each shared task gets its own turn. Only shared tasks marked <strong>parallel</strong> may run together. Work sent by name can still overlap them. Check which files each writer may change.</p>
       <p><strong>Work</strong> and <code data-command="task list NAME"></code> show why tasks wait and who owes each answer. Use <strong>Withdraw task</strong> or <code data-command="task withdraw NAME N"></code> with the assignment request number. You can withdraw waiting work, or an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Taking back the task input or releasing the blocked writer ends the task too. Retry keeps it with that writer. Outstanding questions still need answers.</p>
@@ -770,7 +772,8 @@
     const on = !!(engine && engine.running);
     const elsewhere = !on && engine && !engine.here ? engine.pid + " on " + engine.host : "";
     const asked = requestsNow();
-    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.suggested.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit]);
+    const notices = campaign.outside_notices || [];
+    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.suggested.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit, notices]);
     if (region.dataset.drawn === wanted) return;
     region.dataset.drawn = wanted;
     const active = document.activeElement;
@@ -813,6 +816,21 @@
       region.append(item);
     });
     if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input and ends any shared task the writer holds. Either way the turn that ended stays on record."));
+    notices.forEach((notice) => {
+      const item = make("div", "item");
+      const text = make("div", "text");
+      const changes = make("ul");
+      notice.changes.forEach((change) => changes.append(make("li", "", change)));
+      text.append(make("strong", "", "Outside-project notice " + notice.number),
+        document.createTextNode(" from " + notice.by + ", turn " + notice.turn), changes);
+      const seen = make("button", "", "Mark seen");
+      seen.dataset.agent = notice.by;
+      seen.dataset.action = "notice-seen-" + notice.number;
+      seen.setAttribute("aria-label", "Mark notice " + notice.number + " seen");
+      seen.addEventListener("click", () => recordAction("notice-seen", notice.number, seen, "said"));
+      item.append(text, seen);
+      region.append(item);
+    });
     // What agents asked for that only the operator can decide. The request itself, under its turn, has the buttons.
     asked.waiting.forEach((request) => {
       const item = make("div", "item");
@@ -988,7 +1006,7 @@
     if (limit.state === "open") {
       const button = make("button", "", "Accept limit");
       button.setAttribute("aria-label", "Accept limit " + limit.number);
-      button.addEventListener("click", () => acceptLimit(limit.number, button));
+      button.addEventListener("click", () => recordAction("accept-limit", limit.number, button, "task-limits-title"));
       row.append(button);
     } else if (limit.closed) {
       const closed = limit.closed;
@@ -999,18 +1017,18 @@
     return row;
   }
 
-  async function acceptLimit(number, button) {
+  async function recordAction(action, number, button, focus) {
     const was = document.activeElement;
     button.disabled = true;
     try {
-      const result = await ask("/api/action", { action: "accept-limit", request: number });
+      const result = await ask("/api/action", { action, request: number });
       say(result.message);
       await refresh();
     } catch (error) {
       say(error.message, true);
     } finally {
       button.disabled = false;
-      if (!button.isConnected && !movedSince(was)) $("task-limits-title").focus();
+      if (!button.isConnected && !movedSince(was)) $(focus).focus();
     }
   }
 

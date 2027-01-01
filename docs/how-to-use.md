@@ -743,6 +743,26 @@ reviewer includes the number when agreeing. If you accept the gap, press
 history** and `hammer limit list notes --all` include closed and accepted
 limits and their dispositions.
 
+#### Outside-change notices
+
+If an agent reports a change outside the project in a report, question or
+standalone disclosure, the notice appears at the top of the campaign page.
+Read it there or run `hammer notice list notes`. Press **Mark seen** or run
+`hammer notice seen notes N` to remove it from the unread list. Use
+`hammer notice list notes --all` to see it again. Answering a question
+leaves its notice unread until you mark it seen.
+
+Every turn's brief gives a scratch folder within the hammer home for
+temporary files. Agents are told to use it and to leave existing files
+outside the project alone. hammer keeps each scratch folder with its turn
+and never deletes it. Run `hammer scratch list notes` to see the bytes each
+folder holds and the total, or add `--json`. The command changes nothing. It
+does not follow links out of a scratch folder and says so when something could
+not be measured. Turns from before scratch folders have none and are not
+listed. You may delete a folder's files yourself when you no longer need
+them. With full access, hammer cannot prevent an
+outside change or know about one the agent does not report.
+
 #### Shared tasks
 
 Tell the coordinator which work any writer can do and what may run

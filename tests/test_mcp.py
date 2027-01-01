@@ -12,7 +12,7 @@ import stand_in
 from hammer import engine, launch, mcp, providers, requests, store, view
 
 SOURCE = str(Path(__file__).resolve().parent.parent / "src")
-TOOLS = ["list_models", "show_campaign", "add_agent", "assign_task", "report_task", "ask_question", "answer_question", "add_note", "record_limit"]
+TOOLS = ["list_models", "show_campaign", "add_agent", "assign_task", "report_task", "ask_question", "answer_question", "add_note", "record_limit", "disclose_outside_change"]
 
 
 def exchange(home, data, arguments=("demo", "writer", "--turn", "1")):
@@ -308,6 +308,34 @@ class CallTests(unittest.TestCase):
             [(limit["number"], limit["by"], limit["task"], limit["text"]) for limit in requests.limits(self.campaign)],
             [(1, "reader", "check", "No test for a missing file."), (2, "reader", "check", "Unicode paths were not run.")],
         )
+
+    def test_outside_changes_in_a_report_question_and_standalone_tool(self):
+        self.lead.call("assign_task", {"to": "writer", "task": "check", "text": "Check the export."})
+        self.finish("lead")
+        store.take_inbox(self.campaign, "writer", store.turn_directory(self.campaign, "writer", 1) / "input")
+        self.writer.call("report_task", {
+            "task": "check", "outcome": "done", "text": "Checked.",
+            "outside_changes": ["Updated a setting in the external fixture."],
+        })
+        self.finish("writer")
+
+        store.add_agent(self.campaign, "helper", role="coordinator-reviewer")
+        self.start("helper", 1)
+        helper = mcp.Server(self.home, "demo", "helper", 1)
+        helper.call("ask_question", {
+            "to": "operator", "text": "May I keep it?",
+            "outside_changes": ["Wrote a temporary result beside the project."],
+        })
+        helper.call("disclose_outside_change", {"text": "Removed an old fixture that I created earlier."})
+        self.finish("helper")
+
+        self.assertEqual(
+            [(notice["number"], notice["by"], notice["changes"]) for notice in requests.outside_notices(self.campaign)],
+            [(2, "writer", ["Updated a setting in the external fixture."]),
+             (3, "helper", ["Wrote a temporary result beside the project."]),
+             (4, "helper", ["Removed an old fixture that I created earlier."])],
+        )
+        self.assertEqual(requests.read(self.campaign, 3)["state"], requests.WAITING)
 
     def test_twenty_requests_across_both_forms_and_one_hundred_calls(self):
         for i in range(20):
