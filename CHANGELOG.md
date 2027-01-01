@@ -3,6 +3,10 @@
 What changed in hammer, newest first. The version stays `9000.42.N` for
 good: each release adds one to the last number.
 
+## 9000.42.2, not released
+
+What the first pair run on a real project showed was missing.
+
 ## 9000.42.1, 2027-01-01
 
 The first release.

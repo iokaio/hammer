@@ -1,4 +1,4 @@
-# Hammer Agent Layer (HAL 9000.42.1)
+# Hammer Agent Layer (HAL 9000.42.2)
 
 hammer runs AI command-line tools as a team. Give a coordinator a goal,
 approve the agents it requests, and follow their work in a browser or
@@ -211,7 +211,7 @@ hammer task list CAMPAIGN [--json]             # the tasks agents gave each othe
 hammer task withdraw CAMPAIGN N                # shared work still waiting or with an idle writer, by request number
 hammer mcp CAMPAIGN AGENT --turn N --home DIR  # serve agent tools over standard input and output
 hammer status examples/plan.json               # show a plan status file
-hammer --version                               # prints HAL 9000.42.1
+hammer --version                               # prints HAL 9000.42.2
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C
 ```
 

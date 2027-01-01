@@ -1257,7 +1257,7 @@ tried.
 
 - `hammer --help`, `hammer COMMAND --help` and
   `hammer COMMAND ACTION --help` explain every command.
-  `hammer --version` prints `HAL 9000.42.1`; the pages show the same.
+  `hammer --version` prints `HAL 9000.42.2`; the pages show the same.
 - [How hammer works](how-it-works.md) explains what happens in a turn, what
   hammer refuses, how sessions are renewed and what the page shows.
 - [Compatibility](compatibility.rst) records which tool versions each
