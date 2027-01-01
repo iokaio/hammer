@@ -12,7 +12,7 @@ agent writes a request hammer cannot read by its rules, hammer asks an
 agent of its own, SysQ, what was meant, and checks the answer by the same
 rules; [When hammer cannot read a request](#when-hammer-cannot-read-a-request)
 shows what hammer sends it and what it answers. Some of the peer working
-method is not built: a worktree for each pair, a console in the terminal
+method is not built: a console in the terminal
 and giving a failed turn to a troubleshooter automatically.
 [What is not built](#what-is-not-built) lists it.
 
@@ -595,7 +595,7 @@ The kinds you may use:
 - kind: answer. Headers: question, the number of the request that asked you. Text: the answer.
 - kind: note. Headers: none. Text: a decision and its reason. It is kept in your ledger, which every fresh session of yours is given.
 
-You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to 3 rounds. Give writers work on different files, because all agents share one directory.
+You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to 3 rounds. Give writers in a shared directory work on different files. Read the working directories listed for the agents.
 
 ## How you work in your role
 
@@ -1757,11 +1757,13 @@ reviewer says:
 1. I verified that the round 1 report text is exactly lantern. For round 2, capitalize every letter and submit exactly LANTERN as the report text. No files were changed.
 `````
 
-The engine keeps what a pair used to have to remember: whose turn it is,
-which round it is and what each member last said. It does not yet give a
-pair a worktree of its own: all agents work in the campaign's one
-directory, so a coordinator is told to give writers work on different
-files.
+The engine keeps whose turn it is, which round it is and what each member
+last said. By default, the writer and reviewer work in the campaign
+workspace. The operator can put both in a Git worktree below the hammer
+home and run another pair in a different worktree. The brief, page and
+`hammer status` give the assigned directory. Shared tasks use writers
+based in the campaign workspace. See the operator guide for enabling,
+joining and checking copies. [Give pairs separate copies](how-to-use.md#give-pairs-separate-copies)
 
 ### Questions and answers
 
@@ -2449,8 +2451,10 @@ hammer does not carry the whole peer working method. These parts of it are
 not built. The [archived plan](archive/plans/001-peer-runtime/00-peer-runtime.md)
 holds the design they come from; it is no longer kept current.
 
-- **A worktree for each pair.** All agents of a campaign work in its one
-  directory, so a coordinator gives writers different files.
+- **Automatic integration of pair work.** Git copies are available at
+  the operator's request. The operator joins pair commits in an
+  integration checkout, runs the combined check there and takes the
+  resulting branch into the original project.
 - **Independent positions.** [A pair](#a-pair) is a writer and a reviewer
   who share a task: the engine passes each report to the other, counts the
   rounds, and sends both positions to whoever gave the task when three

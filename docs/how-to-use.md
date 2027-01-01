@@ -749,8 +749,63 @@ hammer agent add notes writer --role peer-writer --set default
 hammer agent add notes reviewer --role peer-reviewer --set default
 ```
 
-All agents work in the one workspace, so a coordinator is told to give
-writers work on different files.
+Give concurrent writers different files when they share a workspace.
+With Git, the operator can give each pair its own copy.
+
+#### Give pairs separate copies
+
+Open **Copies** on the campaign page. Read and accept the notice that
+Git will add worktree and branch records in the repository's common Git
+directory. Choose **Give this pair its own copy** beside a set, or
+**Give every pair its own copy** to enable each set in the campaign
+today. New sets can be enabled when you add them.
+
+```sh
+hammer copy enable notes --acknowledge-git
+hammer copy enable notes --pair docs --acknowledge-git
+hammer copy list notes
+```
+
+Use the root of a Git repository with a commit and a hammer home outside
+that workspace. A Git worktree can be the original project. hammer
+refuses a dirty checkout, a folder within a repository, and projects
+with submodules. Each worktree starts from a commit. Set up any build
+files or dependencies you need in the copy, since ignored untracked
+files stay in the original. Give the pair a named assignment with
+`pair: SET`. Shared work still goes to free writers based in the original
+workspace.
+
+The writer and reviewer share a directory and branch, which the page,
+`hammer status` and the coordinator's brief show. A turn's brief treats
+the original checkout and other copies as outside its project. Directory
+changes start fresh tool sessions. Copies keep relative file edits
+separate. The AI tool still enforces the campaign's selected access mode,
+including any trust prompts. Run heavy builds and test suites one at a
+time and watch the campaign load as pairs overlap.
+
+Have each writer commit the intended files on the pair's branch and
+complete its review. Select **Join the committed work** or run
+`hammer copy join notes`. Run your project check from the integration
+checkout the command or page gives you. When that check passes, merge the
+reported integration branch into your own branch. You control that last
+step. If Git reports a conflict, resolve and commit it in the integration
+checkout or run `git merge --abort` there. Then run the join again to
+include any remaining pair results and check the combined work.
+
+Choose **Back to the original project** beside a pair or run
+`hammer copy disable notes --pair docs`. Omit `--pair` to disable all
+current copies. Disabling keeps the files and branch for later use.
+Complete affected tasks and settle pending turns before switching.
+Choose **Remove the copy** or run `hammer copy remove notes --pair docs`
+when the checkout is clean, including ignored files, and its work has
+been joined. Removal keeps the Git branch and past turn records.
+
+If creation stops, repeat the enable command for that set. hammer can
+finish a completed checkout or retry if Git left no branch or checkout.
+It refuses ambiguous partial state and keeps the remaining files and
+refs for inspection. If Windows or Git refuses the path length, choose
+a shorter hammer home or campaign name. A copy removed by hand needs its recorded
+worktree restored before a refused turn can be retried.
 
 #### Open limits
 

@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION_LINE, __version__, engine, launch, providers, requests, skills, store, view
+from . import VERSION_LINE, __version__, copies, engine, launch, providers, requests, skills, store, view
 from .compat import MINIMUM_PYTHON, python_problem
 from .plans import format_plan, load_plan
 
@@ -459,6 +459,24 @@ def _parser():
     seen.add_argument("campaign", help="Campaign name.")
     seen.add_argument("number", type=_positive_count, metavar="N", help="Notice number from notice list.")
 
+    copy = parser.groups["copy"] = _add(commands, "copy", "Give a pair set its own copy of the project, a Git worktree in the hammer home, so pairs can work side by side.")
+    actions = copy.add_subparsers(dest="action")
+    enable = _add(actions, "enable", "Enable one pair copy or every current pair set. Git records new worktrees and branches in its common directory.")
+    enable.add_argument("campaign", help="Campaign name.")
+    enable.add_argument("--pair", metavar="SET", default=None, help="The pair set (default: every pair set the campaign has now).")
+    enable.add_argument("--acknowledge-git", action="store_true", help="Allow Git to add worktree and branch records in the project's common Git directory.")
+    join = _add(actions, "join", "Join committed pair work in a dedicated integration worktree and branch under hammer's control.")
+    join.add_argument("campaign", help="Campaign name.")
+    remove = _add(actions, "remove", "Remove a clean, joined pair worktree and keep its branch.")
+    remove.add_argument("campaign", help="Campaign name.")
+    remove.add_argument("--pair", required=True, metavar="SET", help="Pair set whose worktree to remove.")
+    listed = _add(actions, "list", "List pair worktrees and the integration checkout.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+    disable = _add(actions, "disable", "Send a pair's later turns back to the project. The copy and the work in it stay.")
+    disable.add_argument("campaign", help="Campaign name.")
+    disable.add_argument("--pair", default=None, metavar="SET", help="Pair set whose copy to stop using (default: every pair set with a copy).")
+
     scratch = parser.groups["scratch"] = _add(commands, "scratch", "See how much each turn's scratch folder keeps. It changes and deletes nothing.")
     actions = scratch.add_subparsers(dest="action")
     listed = _add(actions, "list", "List the scratch folders, their sizes and the total.")
@@ -672,6 +690,8 @@ def _print_status(campaign):
             session = ""
         assigned = f"{store.SYSQ}, hammer's own agent" if store.is_system(agent) else store.assigned(agent)
         print(f"  {agent['name']}: {store.status(campaign, agent)}, {assigned}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
+        if copy := copies.for_agent(campaign, agent):
+            print(f"    pair copy ({copy['state']}): {copy['directory']}")
         if agent["status"] == "running":
             running = agent.get("running") or {}
             load = engine.read_load(campaign, agent["name"], running.get("turn"), held)
@@ -990,6 +1010,45 @@ def _limit(args):
             print(f"    Accepted by {accepted['by']} at {accepted['at']}.")
     if not args.all:
         print(f"Include the history: hammer limit list {campaign.name} --all")
+    return 0
+
+
+def _copy(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "list":
+        report = copies.summary(campaign)
+        if args.json:
+            print(json.dumps(report, indent=2))
+            return 0
+        print(f"Copies for campaign {campaign.name}")
+        active = {item["set"]: item for item in report["pairs"]}
+        for set_name in report["sets"]:
+            item = active.get(set_name)
+            if item:
+                state = "disabled" if item["state"] == "ready" and not item.get("active", True) else item["state"]
+                print(f"  {set_name} ({state}): {item['directory']} on {item['branch']}")
+            else:
+                print(f"  {set_name}: works in the original project")
+        if item := report["integration"]:
+            print(f"  Integration ({item['state']}): {item['directory']} on {item['branch']}")
+        return 0
+    if args.action == "join":
+        record = copies.join(campaign)
+        print(f"Test the joined result in this integration copy: {record['directory']}")
+        print(f"When the check passes, you can merge branch {record['branch']} into your project yourself.")
+        return 0
+    if args.action == "disable":
+        records = copies.disable(campaign, args.pair)
+        for record in records:
+            print(f"Pair set {record['set']} now works in {campaign.workspace} again. Its copy at {record['directory']} and the work in it are kept.")
+        return 0
+    if args.action == "remove":
+        record = copies.remove(campaign, args.pair)
+        print(f"Removed the pair worktree at {record['directory']}. The branch {record['branch']} is kept.")
+        return 0
+    for record in copies.enable(campaign, args.pair, args.acknowledge_git):
+        print(f"Pair set {record['set']} of campaign {campaign.name} now works in its own copy: {record['directory']}")
+        print(f"The copy uses branch {record['branch']}, created from commit {record['base'][:12]}. Ignored untracked files stay in the original project.")
     return 0
 
 
@@ -1682,7 +1741,7 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "notice": _notice, "scratch": _scratch, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "notice": _notice, "copy": _copy, "scratch": _scratch, "run": _run, "view": _view, "start": _start, "ask": _ask}
     commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
     if args.command is None:
         args = parser.parse_args(["start"])

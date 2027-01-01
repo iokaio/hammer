@@ -67,8 +67,11 @@ For a machine without a browser, follow the
   [Recovery instructions](docs/how-to-use.md#carry-on-after-an-interruption)
   cover restarting the engine, retrying input and releasing an agent.
 
-All agents in a campaign share one directory. Give concurrent tasks
-separate files. One writer and reviewer pair on two models has
+Agents share the campaign workspace by default. Give concurrent tasks
+separate files there. With Git, you can give each pair its own worktree
+under the hammer home and join their commits in a separate checkout.
+See [pair copies](docs/how-to-use.md#give-pairs-separate-copies).
+One writer and reviewer pair on two models has
 [changed a real project through hammer](docs/compatibility.rst#a-pair-that-changed-a-real-project).
 Its agents reported passing tests. An independent review of the changes
 then found two defects and two gaps in the tests.
@@ -197,6 +200,11 @@ hammer campaign agent-tools NAME on|off        # offer hammer's tools or use req
 hammer campaign limit NAME N                   # how many messages agents may pass each other before hammer holds them
 hammer campaign allow-tools NAME on|off        # let the campaign's tools act without asking, or stop
 hammer campaign decisions NAME off|suggest|apply   # what hammer does with a request it cannot read by its rules
+hammer copy list NAME [--json]
+hammer copy enable NAME [--pair SET] --acknowledge-git
+hammer copy disable NAME [--pair SET]
+hammer copy join NAME
+hammer copy remove NAME --pair SET
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent show CAMPAIGN NAME [--turn N] [--sent] [--output] [--list] [--ledger] [--json]

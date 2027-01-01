@@ -19,6 +19,10 @@ What the first pair run on a real project showed was missing.
   project in reports, questions or standalone notices that stay visible
   until the operator marks them seen. `hammer scratch list` shows what the
   scratch folders keep; hammer never deletes them.
+- Operators can give each pair a Git worktree under the hammer home,
+  run pairs side by side and join their commits in a separate checkout
+  for testing. The page and `hammer copy` manage copies, and status and
+  briefs show which directory each agent works in.
 
 ## 9000.42.1, 2027-01-01
 

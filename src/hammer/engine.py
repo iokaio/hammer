@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import launch, process, providers, requests, skills, store
+from . import copies, launch, process, providers, requests, skills, store
 
 LOCK_FORMAT = "hammer engine lock"
 COMMAND_FORMAT = "hammer turn command"
@@ -257,7 +257,7 @@ SHELL_WARNING = (
 )
 
 
-def _brief(campaign, name, number, items, context="", guide="", standing="", warning="", scratch=None):
+def _brief(campaign, name, number, items, context="", guide="", standing="", warning="", scratch=None, copy=None):
     """Return a turn's brief: who the agent is, how it asks hammer for things, what it should know, and its input.
 
     ``guide`` is how the agent asks hammer for something: whole at the
@@ -269,10 +269,16 @@ def _brief(campaign, name, number, items, context="", guide="", standing="", war
         "",
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
         "",
-        f'Work in {campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
+        f'Work in {copy["directory"] if copy else campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
         "The folder containing this brief holds hammer's records, so change nothing there"
         + (", except in the scratch folder below." if scratch else "."),
     ]
+    if copy:
+        lines += [
+            "",
+            f"Your pair shares this copy on branch {copy['branch']}. Keep project work here and commit the intended changes on this branch for the operator to join.",
+            "The original workspace and other pairs' copies are outside your project.",
+        ]
     if scratch:
         lines += [
             "",
@@ -297,11 +303,12 @@ def _brief(campaign, name, number, items, context="", guide="", standing="", war
     return "\n".join(lines) + "\n"
 
 
-def due_for_renewal(campaign, agent, provider=None):
+def due_for_renewal(campaign, agent, provider=None, directory=None):
     """Return why an agent's next turn should start a fresh session, or None.
 
     ``provider`` is the tool the turn will ask: a session made by one tool
-    cannot be continued by another.
+    cannot be continued by another. ``directory`` is where the turn will run:
+    a tool may tie a session to the directory it began in.
     """
     if not agent.get("session"):
         return None
@@ -313,11 +320,29 @@ def due_for_renewal(campaign, agent, provider=None):
             return "the tool that made the agent's session is not on record"
         if made_by != provider:
             return f"the agent's tool was changed from {made_by} to {provider}"
+    if directory:
+        began_in = session_directory(campaign, agent)
+        if os.path.normcase(os.path.abspath(began_in)) != os.path.normcase(os.path.abspath(directory)):
+            return f"the agent's directory was changed from {began_in} to {directory}"
     if agent.get("session_turns", 0) >= campaign.renew_after_turns:
         return f"the session has run {agent['session_turns']} turns"
     if agent.get("session_compactions", 0) >= campaign.renew_after_compactions:
         return f"the session's context was compacted {agent['session_compactions']} times"
     return None
+
+
+def session_directory(campaign, agent):
+    """Return the directory the turn that began an agent's session ran in; the workspace for a session made before copies."""
+    sessions = agent.get("sessions") or []
+    first = sessions[-1].get("first_turn") if sessions and isinstance(sessions[-1], dict) else None
+    if type(first) is int:
+        try:
+            cwd = store.read_state(store.turn_directory(campaign, agent["name"], first) / "command.json", COMMAND_FORMAT).get("cwd")
+        except store.StoreError:
+            cwd = None
+        if isinstance(cwd, str) and cwd:
+            return cwd
+    return campaign.workspace
 
 
 def session_provider(campaign, agent):
@@ -591,16 +616,18 @@ class Engine:
             items = store.take_inbox(self.campaign, name, directory / "input")
             # Read both settings once for the brief and the command. The operator can change them between turns.
             own = store.is_system(agent)
+            copy = None
             try:
                 profile, unusable = store.assignment(self.campaign, agent), None
                 current = store.open_campaign(self.campaign.home, self.campaign.name)
                 allow_all_tools = not own and current.allow_all_tools
+                copy = copies.for_agent(self.campaign, agent)
             except store.StoreError as exc:
                 profile, unusable, allow_all_tools = None, str(exc), False
             warning = SHELL_WARNING if profile and not allow_all_tools and providers.provider(profile.provider).approval_ends_turn else ""
             # hammer's own agent reads one thing at a time and remembers nothing: every turn of it is a
             # fresh session, in its own directory and never with leave to use every tool.
-            renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None)
+            renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None, copy["directory"] if copy else self.campaign.workspace)
             resume = bool(agent.get("session")) and not renewing and not own
             brief = directory / "brief.md"
             context = renewal_context(self.campaign, name, number) if renewing else ""
@@ -611,9 +638,14 @@ class Engine:
         try:
             if unusable:
                 raise store.StoreError(unusable)
+            home = store.agent_directory(self.campaign, name)
+            cwd = self.campaign.workspace
+            if own:
+                cwd = str(home)
+            elif copy:
+                cwd = copies.turn_directory(self.campaign, copy)
             probe = self._probe_once(profile.provider)
             session = agent["session"] if resume else (str(uuid.uuid4()) if launch.documented(probe, "session-id") else None)
-            home = store.agent_directory(self.campaign, name)
             # The brief is outside the workspace. A tool that documents no way
             # to be granted another directory runs without the grant, and the
             # record says so.
@@ -626,7 +658,7 @@ class Engine:
             request = launch.TurnRequest(
                 prompt=f"Read the file {brief} and follow the instructions in it.",
                 # The brief of hammer's own agent is inside the directory it runs in, and it has no business in the workspace.
-                cwd=str(home) if own else self.campaign.workspace,
+                cwd=cwd,
                 model=profile.model,
                 effort=profile.effort,
                 session=session,
@@ -643,7 +675,7 @@ class Engine:
         else:
             using = profile.provider if command and command.agent_tools else None
             guide = self._instructions(agent, resume, using)
-            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning, scratch)
+            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning, scratch, copy)
         brief.write_text(text, encoding="utf-8", newline="\n")
         if command is None:
             self._record(name, number, "refused", unusable, started=started)

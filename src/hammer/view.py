@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION_LINE, engine, launch, providers, records, requests, store
+from . import VERSION_LINE, copies, engine, launch, providers, records, requests, store
 
 ADDRESS = "127.0.0.1"
 TOKEN_HEADER = "X-Hammer-Token"
@@ -42,7 +42,7 @@ EXCERPT_CHARACTERS = 600
 PLACES_LIMIT = 2000
 # Actions that address an assignment or another request by number, or reset the campaign count.
 REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on", "withdraw-task", "accept-limit", "notice-seen")
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", *REQUEST_ACTIONS, "allow-tools", "agent-tools")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", *REQUEST_ACTIONS, "allow-tools", "agent-tools", "copy-enable", "copy-disable", "copy-join", "copy-remove")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
 SCOPES = ("home", "campaign")
@@ -95,6 +95,10 @@ def state(campaign):
     agents = []
     for agent in store.agents(campaign):
         name = agent["name"]
+        copy = copies.for_agent(campaign, agent)
+        workspace = str(store.agent_directory(campaign, name)) if store.is_system(agent) else campaign.workspace
+        if copy:
+            workspace = copy["directory"]
         try:
             profile = store.assignment(campaign, agent)
             tool, model, problem = profile.provider, profile.model, None
@@ -118,6 +122,7 @@ def state(campaign):
         agents.append(
             {
                 "name": name,
+                "directory": workspace,
                 "status": status,
                 "assigned": store.assigned(agent),
                 # hammer's own agent, which takes its input from hammer alone.
@@ -140,7 +145,7 @@ def state(campaign):
                 "sessions": len(agent.get("sessions") or []),
                 "session_turns": agent.get("session_turns", 0),
                 "session_compactions": agent.get("session_compactions", 0),
-                "renewal_due": engine.due_for_renewal(campaign, agent, tool),
+                "renewal_due": engine.due_for_renewal(campaign, agent, tool, workspace),
                 "stop_requested": bool(running) and store.stop_requested(campaign, name, running.get("turn")),
                 # Changes whenever a note is added, so the page knows to read the ledger again.
                 "ledger_bytes": ledger.stat().st_size if ledger.exists() else 0,
@@ -149,6 +154,7 @@ def state(campaign):
     return {
         "campaign": campaign.name,
         "workspace": campaign.workspace,
+        "copies": copies.summary(campaign),
         "engine": held,
         "load_total": engine.total_load([agent["load"] for agent in agents if agent["status"] == "running"]),
         "limits": {
@@ -1031,6 +1037,25 @@ class Viewer:
                     raise Refused(400, "choose on or off for agent tools")
                 store.change_campaign(self.campaign, agent_tools=asked["agent_tools"])
                 message = f"Agent tools {asked['agent_tools']} from each agent's next turn."
+            elif action == "copy-enable":
+                if type(asked.get("acknowledge_git", False)) is not bool:
+                    raise Refused(400, "acknowledge_git must be true or false")
+                made = copies.enable(self.campaign, asked.get("set") or None, asked.get("acknowledge_git", False))
+                message = "; ".join(f"pair set {item['set']} works in {item['directory']} on branch {item['branch']}" for item in made)
+            elif action in ("copy-disable", "copy-remove"):
+                if action == "copy-remove":
+                    if not asked.get("set"):
+                        raise Refused(400, "name the pair set")
+                    item = copies.remove(self.campaign, asked["set"])
+                    message = f"Removed the pair worktree at {item['directory']}. The branch {item['branch']} is kept."
+                else:
+                    message = " ".join(
+                        f"Pair set {item['set']} works in the original project again. Its copy at {item['directory']} and the work in it are kept."
+                        for item in copies.disable(self.campaign, asked.get("set") or None)
+                    )
+            elif action == "copy-join":
+                item = copies.join(self.campaign)
+                message = f"Test the joined result in this integration copy: {item['directory']}. When the check passes, merge branch {item['branch']} into your project yourself."
             elif action == "add":
                 message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""), asked.get("tool", ""), asked.get("model", ""))
             elif action == "withdraw":

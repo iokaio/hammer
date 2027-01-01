@@ -30,7 +30,7 @@ import contextlib
 import json
 import re
 
-from . import providers, store
+from . import copies, providers, store
 
 REQUEST_FORMAT = "hammer request"
 TASK_FORMAT = "hammer task"
@@ -796,6 +796,8 @@ def _shared_queue(campaign, work, state, records):
     blocking = set()
     for writer in writers:
         name = writer["name"]
+        if copies.for_agent(campaign, writer):
+            busy[name].append("works in its own copy, so shared tasks, which use the project directory, cannot go to it")
         status = store.status(campaign, writer)
         if status == "queued":
             busy[name].append("has queued input")
@@ -2164,7 +2166,7 @@ def guide(campaign, agent, offers=None):
             "",
             "You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. "
             f"A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to {ROUNDS} rounds. "
-            "Give writers work on different files, because all agents share one directory.",
+            "Give writers in a shared directory work on different files. Read the working directories listed for the agents.",
         ]
         if offers is not None:
             lines += ["", *_tools(offers)]
@@ -2190,10 +2192,17 @@ def standing(campaign, agent, lookup=False):
     records = listing(campaign)
     if lookup or agent.get("role") == "coordinator":
         lines += ["## The campaign now", "", "Agents:"]
+        has_copies = False
         for other in store.agents(campaign):
             if store.is_system(other):
                 continue  # hammer's own agent takes no work.
-            lines.append(f"- {other['name']}: {store.assigned(other)}" + (" (you)" if other["name"] == name else f", {store.status(campaign, other)}"))
+            copy = copies.for_agent(campaign, other)
+            has_copies |= copy is not None
+            directory = f", works in its pair copy at {copy['directory']}" if copy else ""
+            status = " (you)" if other["name"] == name else f", {store.status(campaign, other)}"
+            lines.append(f"- {other['name']}: {store.assigned(other)}{status}{directory}")
+        if has_copies:
+            lines += ["", "Read copied work in the pair directory shown above. The operator joins committed results in a separate integration checkout."]
         mine = [task for task in every if task["by"] == name]
         if mine:
             reasons = {}

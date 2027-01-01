@@ -263,8 +263,8 @@ The design
 ----------
 
 The sections below give the reasons for what the modules do. Each says
-where the program stops short of the design: there is no console and no
-worktree for each pair, and no failed turn is given to a troubleshooter
+where the program stops short of the design: there is no console, and no
+failed turn is given to a troubleshooter
 automatically.
 
 The design follows from how the peer skills were actually used over several
@@ -408,7 +408,9 @@ to give each waiting task its own turn. Engines restricted to selected
 agents make no new assignments. Only tasks explicitly marked
 ``parallel: yes`` can overlap other marked tasks. A failed turn or silence
 keeps the writer and the restriction until resolution. Named work is
-independent. The coordinator must check for workspace conflicts.
+independent. The coordinator must check for workspace conflicts. The
+shared list skips writers using a copy because its tasks run in the
+original workspace.
 
 Under the requests lock, then the writer's lock, the engine checks for
 an empty inbox and reserves an input number. One atomic replacement of
@@ -554,12 +556,38 @@ copied alone. The program and its data are then one folder to copy to
 another machine and one folder to remove, and hammer's records put nothing
 in the user profile. A hammer installed into Python's own package folder
 keeps it in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory.
-Skills are the one thing hammer writes elsewhere, and only where
-``hammer skills install`` is told to. hammer itself writes nothing into a
-workspace, so adopting it adds no file to a project and needs no ignore
-rule there. All agents of a campaign work in its one workspace, so a
-coordinator gives writers different files. A worktree for each pair is not
-built.
+Skills can be installed elsewhere with ``hammer skills install``. With
+copies off, hammer leaves the workspace to the agents. By default, they
+work from the original directory, so a coordinator gives concurrent
+writers different files.
+
+Pair copies
+~~~~~~~~~~~
+
+``copies`` owns the opt-in Git worktrees. The operator can enable one set
+or all current sets. Pair and integration worktrees and their records
+live in the hammer home. With the operator's acknowledgement, Git
+registers worktrees and creates branches in the repository's common Git
+directory. The original branch, index and checkout stay under the
+operator's control. The Git probe runs only when a copy operation or a
+copied turn needs it.
+
+Mode changes hold the campaign's request lock and affected agents' locks
+in that order. Open work prevents a mode change. The creation record
+precedes the Git command. If creation stops, an explicit retry can adopt
+the matching clean worktree at its recorded commit or retry with an
+unused path and branch. Ambiguous Git or filesystem remnants stay in
+place. Before starting a copied turn, the engine checks the directory,
+repository and branch. It records the working directory in the launch
+record and renews a session that began in a different directory.
+
+The operator joins commits with ``hammer copy join`` or the page. Merges
+run in a dedicated integration worktree. Conflict resolution and the
+project check run there under the operator's direction. The operator
+takes the integration branch into their project. Removal checks for dirty
+or untracked files, including ignored files, and for commits outside the
+integration branch before asking Git to remove the worktree. The branch
+and turn records are retained.
 
 Pairs
 ~~~~~

@@ -46,8 +46,10 @@ and hammer tells whoever assigned it. A question resets the reminder.
 
 ## If you are the writer
 
-- Read the whole task before you change anything. Change only what it allows:
-  other agents work in the same directory on other files.
+- Read the whole task before you change anything. Edit only the files it
+  allows, in the working directory named at the top of the brief. If it is
+  a pair copy, commit the intended files on its branch for the operator
+  to join. Report the commit and the checks you ran in the copy.
 - If the task is unclear in a way that changes the work, ask before you
   start, with a request of kind ask, and end your turn.
 - Do the work, then run the checks the task names. Read your own change once

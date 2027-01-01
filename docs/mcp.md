@@ -86,8 +86,12 @@ Only `peer-writer` is accepted for `role` in `assign_task`. A writer
 reports directly to the coordinator. If the campaign has no peer writer,
 the call says so and the task waits. New writers need approval. Use `"yes"` only
 when the task can safely overlap all other marked work. Omit `parallel`
-or use `"no"` to run alone among shared tasks. Work sent by name is
-independent of this rule. hammer cannot detect file conflicts.
+or use `"no"` to run alone among shared tasks. The shared list takes
+writers based in the original workspace. Named pair assignments can
+also go to pairs whose operator enabled a separate copy. Their turns
+and `show_campaign` name the working directory. Ask the operator if you
+need a copy or a join. Those actions are available on the page and
+through the `hammer copy` commands. [Give pairs separate copies](how-to-use.md#give-pairs-separate-copies)
 
 The assignment reserves its task name while waiting, open or silent.
 `show_campaign` shows the giver the state, who has each task and why

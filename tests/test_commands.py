@@ -544,6 +544,9 @@ class ReadingTests(CommandCase):
                     parsed = parser.parse_args(["notice", "seen", "work", "7"])
                     self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("seen", "work", 7))
                     continue
+                if action.startswith("copy-"):
+                    self.assertIn(action.removeprefix("copy-"), parser.groups["copy"]._subparsers._group_actions[0].choices)
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)

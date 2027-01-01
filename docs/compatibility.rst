@@ -585,6 +585,36 @@ permissions. Copilot and Claude Code reported that the write needed
 approval. Grok's write needed approval and its headless turn ended
 cancelled. The trials kept the installed tools' permission rules.
 
+Pair copies
+-----------
+
+On Windows 11 build 26300 with Python 3.12.10 and Git
+2.51.0.windows.1, two stand-in pairs worked in separate Git worktrees.
+Both writers created their files before checking that the other writer's
+file was absent. The two reviewers saw their own pair's result. The
+joined checkout held both files and the project check passed there. The
+concurrent run took 6.90 seconds, including provisioning, joining and
+checking. The sequential run took 10.48 seconds with the same work and
+checks. The writers overlapped for 2.13 seconds in the concurrent run.
+These times describe the scripted workload.
+
+In one small full-access campaign, Copilot CLI 1.0.125 wrote and Codex
+CLI 0.180.0 reviewed in one copy. Claude Code 2.1.358 wrote and
+Antigravity 1.6.7 reviewed in the other. The requested models were
+``claude-sonnet-5.5``, ``gpt-6.2-sol``, ``claude-opus-5-6`` and
+``gemini-4-neon-high``, respectively. Both pairs agreed and the
+integration check passed. Grok 1.0.122, asked for ``grok-4.7``, wrote
+a marker in an additional full-access turn in one of those copies.
+
+With restricted access in the same worktrees, all five tools read the
+probe input. Codex and Antigravity wrote the marker. Copilot and Claude
+Code reported that the write needed permission. Grok cancelled its turn
+on write approval. Antigravity's restricted shell also failed to read
+the shared Git metadata even though its file tools could read and write
+in the copy. These observations apply to the recorded tool versions and
+machine's access settings. Permission and trust prompts remain under
+the AI tool's own rules.
+
 Full access
 ~~~~~~~~~~~
 

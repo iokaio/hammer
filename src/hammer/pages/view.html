@@ -228,6 +228,7 @@
     button:disabled, button[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
     #log { border: 1px solid CanvasText; }
   }
+  #copies > .body { max-height: min(45vh, 26rem); overflow: auto; }
 </style>
 </head>
 <body>
@@ -292,6 +293,16 @@
   <section aria-labelledby="agents-title">
     <h2 id="agents-title">Agents</h2>
     <div class="scroll" id="agents"></div>
+    <details class="turn" id="copies" hidden>
+      <summary id="copies-title">Copies</summary>
+      <div class="body">
+        <p class="hint">Give pairs separate working directories to keep ordinary edits apart. Check the joined results in the integration copy.</p>
+        <label class="field"><input type="checkbox" id="copies-ack"> <span>I allow hammer to add worktrees and branches to this project's Git repository (its common Git directory).</span></label>
+        <p class="row"><button id="copies-enable">Give every pair its own copy</button> <button id="copies-disable">Send every pair back to the original project</button> <button id="copies-join">Join the committed work</button></p>
+        <p id="copies-said" role="status" aria-live="polite"></p>
+        <div id="copies-list"></div>
+      </div>
+    </details>
     <details class="turn" id="work" hidden>
       <summary><span id="work-title">Work</span></summary>
       <div class="body" id="work-list"></div>
@@ -437,6 +448,9 @@
       <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
       <p>A coordinator can give work to the next free peer writer. Each shared task gets its own turn. Only shared tasks marked <strong>parallel</strong> may run together. Work sent by name can still overlap them. Check which files each writer may change.</p>
       <p><strong>Work</strong> and <code data-command="task list NAME"></code> show why tasks wait and who owes each answer. Use <strong>Withdraw task</strong> or <code data-command="task withdraw NAME N"></code> with the assignment request number. You can withdraw waiting work, or an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Taking back the task input or releasing the blocked writer ends the task too. Retry keeps it with that writer. Outstanding questions still need answers.</p>
+      <h3>Pairs in separate copies</h3>
+      <p>By default every agent works in the campaign's directory. Under <strong>Copies</strong>, each pair can work in its own Git worktree below the hammer home on its own branch. Separate directories keep ordinary overlapping edits apart. The tool's selected access rules still apply in a copy. Tick the box to let Git add worktree and branch records in the repository's common Git directory. Use a clean repository root with a commit and a hammer home outside the original project. Ignored untracked files stay in the original, and hammer refuses projects with submodules. Finish the pair's open work before switching directories. Git needs an identity when creating commits.</p>
+      <p>Pairs commit what they mean to keep. <strong>Join the committed work</strong> merges every pair's commits in a separate integration copy and never touches your project or its branch. Run your own checks in that directory and merge its branch yourself. A conflict stays open there for you to resolve or abort. <strong>Back to the original project</strong> sends a pair's later turns to the project and keeps the copy and its work. <strong>Remove the copy</strong> refuses unless all of its work is joined and it has no uncommitted or ignored files; the branch stays. <code data-command="copy enable NAME --acknowledge-git"></code>, <code data-command="copy join NAME"></code>, <code data-command="copy disable NAME"></code>, <code data-command="copy remove NAME --pair SET"></code> and <code data-command="copy list NAME"></code> do the same from a terminal.</p>
       <h3>The words used here</h3>
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
@@ -948,6 +962,7 @@
     if (agent.name !== selected && drafts.get(agent.name)) parts.push("text typed here and not sent");
     if (agent.provider) parts.push(agent.provider + ", " + agent.model);
     parts.push(agent.assigned);
+    if (agent.directory && agent.directory !== campaign.workspace && !agent.system) parts.push("copy at " + agent.directory);
     if (agent.renewal_due) parts.push("fresh session next turn, because " + agent.renewal_due);
     return parts.join(" · ");
   }
@@ -2027,6 +2042,65 @@
     finally { shown.busy = false; }
   }
 
+  // The pair copies: each set's directory, branch and state, with the operator's actions on them.
+  let copiesShown = "";
+  const copiesSaid = (text, bad) => { $("copies-said").className = bad ? "bad" : ""; $("copies-said").textContent = text || ""; };
+  async function copyAction(change, button) {
+    button.disabled = true;
+    try { copiesSaid((await ask("/api/action", change)).message); copiesShown = ""; await refresh(); }
+    catch (error) { copiesSaid(error.message, true); }
+    finally { button.disabled = false; }
+  }
+  function enableButton(name, label) {
+    const button = make("button", null, label);
+    button.addEventListener("click", () => {
+      if (!$("copies-ack").checked) { copiesSaid("Tick the box first: creating a copy writes to the project's Git repository.", true); return; }
+      copyAction({ action: "copy-enable", set: name, acknowledge_git: true }, button);
+    });
+    return button;
+  }
+  function drawCopies() {
+    const data = campaign.copies, panel = $("copies");
+    panel.hidden = !data.sets.length;
+    const key = JSON.stringify(data);
+    if (panel.hidden || key === copiesShown) return;
+    copiesShown = key;
+    const list = $("copies-list");
+    list.replaceChildren();
+    const byName = new Map(data.pairs.map((item) => [item.set, item]));
+    data.sets.forEach((name) => {
+      const item = byName.get(name), row = make("p", "row");
+      if (!item || item.state === "removed") {
+        row.append(make("span", null, "Pair set " + name + ": works in the original project. "));
+        if (item) row.append(make("span", "hint", "Its branch " + item.branch + " is kept. "));
+        row.append(enableButton(name, "Give this pair its own copy"));
+      } else {
+        const on = item.active !== false;
+        row.append(make("span", null, "Pair set " + name + " (" + (on ? item.state : "disabled") + "): " + item.directory + " on branch " + item.branch + ". "));
+        if (on) {
+          const off = make("button", null, "Back to the original project");
+          off.addEventListener("click", () => copyAction({ action: "copy-disable", set: name }, off));
+          row.append(off);
+        } else {
+          row.append(enableButton(name, "Use this pair's copy again"));
+        }
+        const gone = make("button", null, "Remove the copy");
+        gone.addEventListener("click", () => copyAction({ action: "copy-remove", set: name }, gone));
+        row.append(" ", gone);
+      }
+      list.append(row);
+    });
+    if (data.integration && data.integration.state === "ready") {
+      list.append(make("p", null, "Integration copy, where you check the joined result: " + data.integration.directory + " on branch " + data.integration.branch + "."));
+    }
+  }
+  $("copies-enable").addEventListener("click", () => {
+    if (!$("copies-ack").checked) { copiesSaid("Tick the box first: creating a copy writes to the project's Git repository.", true); return; }
+    copyAction({ action: "copy-enable", set: "", acknowledge_git: true }, $("copies-enable"));
+  });
+  $("copies-disable").addEventListener("click", () => copyAction({ action: "copy-disable", set: "" }, $("copies-disable")));
+  $("copies-join").addEventListener("click", () => copyAction({ action: "copy-join" }, $("copies-join")));
+
   async function refresh() {
     let latest;
     try {
@@ -2051,6 +2125,7 @@
     drawStart();
     drawHeader();
     drawAgents();
+    drawCopies();
     drawWork();
     drawTaskLimits();
     drawAdding();

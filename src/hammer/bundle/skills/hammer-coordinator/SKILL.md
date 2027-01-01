@@ -96,8 +96,12 @@ The text is the agent's whole brief: it sees nothing else of yours. Include:
   throws, incomplete cleanup or untrusted input;
 - what to put in the report.
 
-All agents work in the same directory. Never let two tasks that are open at
-once change the same files. State each writer's files in its task.
+Check the agents' working directories in the campaign view. Keep concurrent
+writers in a shared directory on separate files. State each writer's files
+in its task. Give work to a copied pair by its set name, and inspect its
+results in the directory named for that pair. Shared tasks use writers
+in the original workspace. Ask the operator if a pair needs a copy or if
+results are ready to join.
 
 ## Read what comes back
 
