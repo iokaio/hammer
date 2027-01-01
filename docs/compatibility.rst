@@ -336,9 +336,9 @@ headers listed for it.
 
 What these runs show is that the agent of each tool can write every kind
 of request from the brief alone and act on what hammer gives back. The
-agents were told what to ask for, passed words and changed no file. Not
-observed on a real tool: a coordinator that plans work from a goal alone;
-a pair that writes and reviews a change to files; an agent that stays
+agents were told what to ask for, passed words and changed no file. A
+later run had `a pair that changed a real project`_. Not observed on a real
+tool: a coordinator that chooses its agents from a goal alone; an agent that stays
 silent after its reminder; a pair that does not agree in three rounds;
 and messages held at the limit. The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
@@ -519,6 +519,37 @@ In two runs Claude Code also wrote a malformed ``note``, once in a first
 turn and once in a continued session. With SysQ off, hammer refused each
 note and kept both requests for approval. The reason for refusal goes
 in the agent's next brief.
+
+A pair that changed a real project
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On 2027-01-01 a pair of two models wrote and reviewed changes to a real C#
+project through hammer, on Windows 11 with Python 3.12.10. The program had
+the same source as the 9000.42.1 release, and the campaign had full access.
+This is what hammer's records of the run show:
+
+- The coordinator ran on Grok 1.0.122, model ``grok-4.7``. In an earlier
+  turn it had reviewed the project and proposed improvements. Asked in
+  plain words for a writer on Opus 5.6 and a reviewer on Antigravity Neon,
+  it requested both, and the operator approved them.
+- The writer ran on Claude Code 2.1.358, model ``claude-opus-5-6``. The
+  reviewer ran on Antigravity 1.6.7, model ``gemini-4-neon-high``.
+- The coordinator turned its proposals into six tasks and gave them to the
+  pair one at a time. In one of them the writer found that the task
+  contradicted itself, asked, and went on after the coordinator answered.
+- All 23 turns completed, in just under an hour and a half. The reviewer
+  agreed to each of the six tasks in the first round.
+
+The writer reported that the project's whole unit suite passed on .NET 10
+and .NET Framework 4.8, and the reviewer reported passing runs of selected
+tests. These are the agents' reports: the tests were not run again, and
+nobody has independently reviewed the changes yet.
+
+The writer also reported deleting a temporary file outside the project
+that it had not made. Full access allows that.
+
+hammer reports no answering model for Grok or Antigravity, so those models
+are the ones requested.
 
 Full access
 ~~~~~~~~~~~

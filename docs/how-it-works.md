@@ -2510,19 +2510,19 @@ Not verified:
 - **Python 3.14.5.** It is not installed here. The suite has not run on it.
 - **Restricted access.** The checks did not establish every command or
   file operation that each tool allows under its own rules.
-- **Real work on three of the tools.** The live turns of Copilot, Claude
-  Code and Grok were short: recall a word, repeat a word, pass a request.
-  Codex and Antigravity have each done a long turn through hammer, and
-  both only read.
-- **Agents deciding by themselves what to ask.** In the live request checks
-  the agents were told in plain words what to ask for. No real coordinator
-  has yet planned work, chosen its agents and given tasks from a goal
-  alone.
-- **A pair doing real work.** The live pairs passed a word back and forth.
-  No pair of two models has written and reviewed a change to files through
-  hammer, and all agents share one directory.
+- **Real work on Copilot, and changes to files by Codex.** Copilot's live
+  turns were short: recall a word, repeat a word, pass a request. Codex has
+  done long turns through hammer that only read.
+- **A coordinator choosing its own agents.** In
+  [one real project](compatibility.rst#a-pair-that-changed-a-real-project)
+  a coordinator proposed improvements, then planned them as tasks for a
+  pair. The operator had asked for the pair and named its models. No real
+  coordinator has chosen its agents from a goal alone.
+- **How good a pair's work is.** One pair of two models has written and
+  reviewed changes to a real project. Its results are the agents' own
+  reports, and nobody has independently reviewed the changes yet.
 - **Silence, disagreement and the limit on a real tool.** Each is
-  driven in the suite with scripted agents. On real tools no agent stayed
+  driven in the suite with scripted agents. In the recorded runs no agent stayed
   silent after its reminder, no pair failed to agree and no message was
   held at the limit.
 - **SysQ on mistakes nobody asked for, and SysQ going wrong.** In the
