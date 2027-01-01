@@ -1,5 +1,12 @@
 # Plan 001, Increment 2: Turn engine
 
+> **Archived: this increment is not current.** Its work was merged and
+> released in hammer 9000.42.1; the status below was not updated. It is kept
+> as the record of the engine's contract and of the two independent
+> reviews. [How hammer works](../../../how-it-works.md) and the
+> [architecture](../../../architecture.rst) describe the engine as it is, and
+> [compatibility](../../../compatibility.rst) records what was observed.
+
 **In progress.** Implemented on the `feat/build` branch; not reviewed or
 landed. Depends on [Increment 1: Foundations](01-foundations.md). Enables
 messages and pairs, which add what agents say to each other on top of the
@@ -166,7 +173,7 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E8 | The tool reports a model other than the one requested | Agent `blocked`, naming requested and reported models |
 | E9 | Three agents with queued input and a concurrency limit of 2 | Never more than two turns at once, never two for one agent, all three finish |
 | E10 | Malformed profiles and unrecognized state files | Refused with the file and key named; files unchanged |
-| E11 | Two turns of one agent on live Copilot 1.0.125 | Both `completed`, same session; recorded in [compatibility](../../compatibility.rst), not in the suite |
+| E11 | Two turns of one agent on live Copilot 1.0.125 | Both `completed`, same session; recorded in [compatibility](../../../compatibility.rst), not in the suite |
 | E12 | The engine stops after recording a result and before the agent's state, for a failed and for a completed turn | The next engine applies the result: the block or the session is kept and no turn reruns |
 | E13 | Senders queue input while a consumer takes it; a retry is cut short; a release follows a cut-short retry | Every number is used once, no input is lost or replaced, and a released input is not delivered |
 | E14 | Two engines find a record left by a dead engine | Exactly one takes the campaign |
@@ -197,7 +204,7 @@ answer, resume, fail, print nothing, hang or report a different model.
 | E15 | `FailureTests.test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine`, `test_stopping_the_engine_before_the_tool_starts_leaves_no_agent_marked_running` | Passes |
 | E16 | `tests/test_roles.py`: `RoleTests`, `AgentRoleTests`, `RoleTurnTests` | Passes |
 | E17 | `tests/test_roles.py`: `EditTests`, `RoleCommandTests`; `tests/test_view.py`: `SettingsTests` | Passes |
-| E18 | `tests/test_view.py`: `ActionTests`; in Chrome, recorded in [compatibility](../../compatibility.rst) | Passes |
+| E18 | `tests/test_view.py`: `ActionTests`; in Chrome, recorded in [compatibility](../../../compatibility.rst) | Passes |
 | E19 | `tests/test_view.py`: `ProtectionTests`, `StateTests`, `ActionTests`, `CommandTests`; in Chrome, recorded in compatibility | Passes |
 
 ### Independent review
@@ -229,7 +236,7 @@ seven suggestions were built, one of them in part: the page has a larger
 text button and leaves a single-pane layout and a high-contrast theme to
 the browser and to Windows. The seventh, checking the page with Narrator
 and NVDA, could not be done where the work was done, and
-[compatibility](../../compatibility.rst) records it as not observed.
+[compatibility](../../../compatibility.rst) records it as not observed.
 
 ## Uncertainties
 

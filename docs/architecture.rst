@@ -2,19 +2,20 @@ Architecture
 ============
 
 hammer runs coordinated AI work with nothing but Python and an AI
-command-line tool. It is meant to be its own runtime: to start the agents,
-carry their messages, keep their records and replace them when their context
-ages. Today it starts agents, carries what they ask of each other, keeps
-their records and replaces an agent's session when it has aged. It does not use, call or require Orca, Node.js or
+command-line tool. It is its own runtime: it starts the agents, carries
+what they ask of each other, keeps their records and replaces an agent's
+session when it has aged. It does not use, call or require Orca, Node.js or
 any package outside the Python standard library.
 
-This page describes the parts that exist and the design of the parts still to
-be built. `The plan <plans/001-peer-runtime/00-peer-runtime.md>`_ owns the
-order of work and each increment's acceptance; `compatibility
-<compatibility.rst>`_ owns what has been verified on which versions; `how
-hammer works <how-it-works.md>`_ shows the built parts in diagrams.
+This page describes the modules and the design behind them.
+`Compatibility <compatibility.rst>`_ owns what has been verified on which
+versions; `how hammer works <how-it-works.md>`_ shows the same parts in
+diagrams and `lists what is not built
+<how-it-works.md#what-is-not-built>`_. The `plan
+<archive/plans/001-peer-runtime/00-peer-runtime.md>`_ this design came from
+is archived and no longer kept current.
 
-What exists
+The modules
 -----------
 
 ``providers``
@@ -236,23 +237,22 @@ What exists
     Python gets one clear sentence instead of a syntax error.
 
 ``plans``
-    Reads and prints a plan status file. It is the earliest scaffold and will
-    become the read model of the console.
+    Reads and prints a plan status file for ``hammer status FILE`` and
+    ``hammer monitor``. It is the earliest part of the program and knows
+    nothing of campaigns.
 
 ``tools/build_pyz.py`` packs the package and its skills into one file that
 runs with ``python hammer.pyz``. ``tools/sync_skills.py`` refreshes skills
 copied unchanged from the peer skills project and records their source commit
 and digests.
 
-The runtime to be built
------------------------
+The design
+----------
 
-Of the sections below, turns, campaigns, records and session renewal exist
-as described under ``engine`` and ``store``, and requests between agents,
-tasks and pairs as described under ``requests``. The console does not, and
-each section says what else of it is still design. The browser view
-described under ``view`` exists and is not the console: it shows and steers
-agents and decides what they asked for.
+The sections below give the reasons for what the modules do. Each says
+where the program stops short of the design: there is no console and no
+worktree for each pair, and no failed turn is given to a troubleshooter
+automatically.
 
 The design follows from how the peer skills were actually used over several
 weeks of multi-day runs: an operator talks to one coordinator, the coordinator
@@ -436,8 +436,9 @@ called SysQ. It is added the first time it is needed. Its turns run like
 any other agent's and are recorded the same way, so the operator can read
 exactly what hammer sent it and what it answered. It differs in four
 things: it runs in its own folder and not in the workspace, every turn
-is a fresh session given one whole brief, its tools never act without
-asking, and it can make no request of its own.
+is a fresh session given one whole brief, it always has restricted
+access, which leaves its tool's own rules in force, and it can make no
+request of its own.
 
 SysQ is asked in two cases only: a block whose form is wrong, and a
 completed turn that owed a report and held neither a report nor a
@@ -484,8 +485,10 @@ can be repeated: the input for SysQ is queued once for each turn it
 concerns, a reading is recorded before it is carried out, and a request
 left between the two is finished when SysQ's turn is read again.
 
-SysQ is not the troubleshooting agent designed for failed turns, which
-is still not built. It reads requests and nothing else.
+SysQ is not the troubleshooting designed for failed turns. The
+``troubleshooter`` role exists and an agent with it is given work like any
+other, but hammer gives no failed turn to one by itself. SysQ reads
+requests and nothing else.
 
 Because every prompt reaches an AI tool as a command-line argument, a prompt
 is always a short single line that points to a brief file. Windows limits the
@@ -496,24 +499,28 @@ Campaigns and records
 ~~~~~~~~~~~~~~~~~~~~~
 
 A **campaign** is one body of coordinated work and the directory that holds
-all of its state: the agents and their sessions, every turn's brief and
-captured output, the mailboxes, the pairs' positions, handoffs and checks, and
-the succession records. State files are JSON written atomically; briefs and
-reports are Markdown. The engine can stop at any point and resume the campaign
+all of its state: the agents and the sessions each has had, every turn's
+brief and captured output, the inboxes, and the requests and tasks with a
+pair's reports and rounds. State files are JSON replaced whole; input,
+briefs and the ledger are Markdown. The engine can stop at any point and resume the campaign
 from that directory, because sessions are resumed by identity and nothing
-essential lives in memory.
+essential lives in memory. The conversation itself stays in the AI tool's
+own session store, so a saved identity continues a session only while the
+tool still has that session's data.
 
 Campaigns are kept in the hammer home, one folder of plain text files. By
 default it is ``.hammer`` beside the program: next to ``hammer.pyz``, at the
 top of a copy of the source folder, or beside the ``hammer`` package folder
 copied alone. The program and its data are then one folder to copy to
-another machine and one folder to remove, and nothing is written to the
-user profile. A hammer installed into Python's own package folder keeps it
-in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory. The home is
-never inside a project, so adopting hammer adds no file to one and needs no
-ignore rule there. All agents of a campaign work in its one workspace
-today, so a coordinator gives writers different files. A worktree for each
-pair is designed and not built.
+another machine and one folder to remove, and hammer's records put nothing
+in the user profile. A hammer installed into Python's own package folder
+keeps it in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory.
+Skills are the one thing hammer writes elsewhere, and only where
+``hammer skills install`` is told to. hammer itself writes nothing into a
+workspace, so adopting it adds no file to a project and needs no ignore
+rule there. All agents of a campaign work in its one workspace, so a
+coordinator gives writers different files. A worktree for each pair is not
+built.
 
 Pairs
 ~~~~~
@@ -528,14 +535,14 @@ reviewer judges the files and changes nothing, and that neither agrees to
 end the rounds. The engine carries the mechanics: whose turn it is and how
 many rounds the task has used.
 
-The peer protocols ask for more, which is designed and not built: the two
+The peer protocols ask for more, which hammer does not do: the two
 record independent positions before seeing each other's, alternate as
 driver through small observable checks, and claim completion only when
 both assess every requirement against the final work.
 
 On a machine with a single AI tool, the two members of a pair differ by model
-rather than by tool. Roles are assigned to operator-defined profiles of tool,
-model and effort. hammer suggests model names and fixes none.
+rather than by tool. The operator sets the tool, model and effort of each
+member in the pair set. hammer suggests model names and fixes none.
 
 Session renewal
 ~~~~~~~~~~~~~~~
@@ -551,8 +558,9 @@ compactions a tool reports in its output. No hook has to fire. When a session
 reaches the campaign's limits, by default 40 turns or 3 compactions, or when
 the operator asks, the agent's next turn runs in a new session whose brief
 holds the original instructions word for word, the ledger of recorded
-decisions and reasons, one line for every earlier turn with the path of its
-full record, and the latest turns in full. No model summarizes any of it.
+decisions and reasons, one line for every earlier turn with the opening
+words of its input and reply and the path of its full record, and the
+latest five turns in full. No model summarizes any of it.
 The session the tool reports becomes the agent's session; earlier sessions
 stay listed in the agent's record.
 
@@ -565,14 +573,14 @@ with a request of kind ``note``. Renewal applies to any long-lived agent.
 Console
 ~~~~~~~
 
-The operator works in one console: a conversation with the coordinator, a
-status board of agents, pairs, turn counts and generations, and a queue of
-questions waiting for the operator. It is line-oriented and uses only the
-standard library, because Python has no full-screen terminal library on
-Windows. It is not built. The browser view is where the operator reads what
-an agent did, and where the requests and questions that wait for the
-operator appear, each with the means to decide it; ``hammer request`` does
-the same in a terminal.
+The design gave the operator one console in the terminal: a conversation
+with the coordinator, a status board of agents, pairs, turn counts and
+generations, and a queue of questions waiting for the operator. It was to
+be line-oriented, because Python's standard library has no full-screen
+terminal library on Windows. It is not built. The browser view is where
+the operator reads what an agent did, and where the requests and questions
+that wait for the operator appear, each with the means to decide it;
+``hammer request`` does the same in a terminal.
 
 Skills
 ~~~~~~

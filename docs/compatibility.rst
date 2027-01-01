@@ -262,7 +262,8 @@ each with its default permissions:
 
 These turns were short and changed no file. They show that hammer starts,
 resumes and reads each tool, alone and beside the others; they do not show
-any of the four tools other than Codex doing long work through hammer. In
+any tool doing long work through hammer. The only long turns recorded are
+the two reviews under `The engine`_, one on Codex and one on Antigravity. In
 these three checks the script carried each reply from one agent to the
 next. The next section records agents passing work through hammer.
 
@@ -695,6 +696,21 @@ with both named, on the tools that report one.
 
 The browser view
 ----------------
+
+For the documentation update, Chrome 159.0.8154.113 in headless mode on
+Windows 11 with Python 3.13.12 displayed the chooser, tutorial, empty
+campaign, blocked agent, pending requests and a SysQ reading in the
+screenshots. These used invented data and the test suite's stand-in.
+The controls were not exercised again for these captures.
+
+In a separate run for the same update, the same Chrome, Python and
+stand-in were used to press "How this works", read the edited help and
+close the dialog, expand "Everything hammer sent" on a turn, and follow
+each of the eight links at the top of the tutorial. The help and the
+tutorial held the corrected sentences, the expanded turn showed its note
+on the guide files, and each link reached its section. No AI tool ran.
+
+The earlier checks below used a separate browser run.
 
 ``hammer view`` was driven in Chrome 159 on Windows 11 with Python 3.12.10,
 against a campaign of three agents whose turns the suite's stand-in tool

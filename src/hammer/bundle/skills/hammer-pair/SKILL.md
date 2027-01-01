@@ -26,8 +26,9 @@ used another one. Run no command to contact hammer or your peer.
   peer's answer in files: hammer starts your next turn when it is there.
 - Make a request of kind report with the exact task name.
 
-A task owes a report. If your turn ends without one, hammer reminds you once.
-After another such turn the task is marked silent and whoever gave it is told.
+A task owes a report. If you complete a turn without reporting or asking
+a question, hammer reminds you once. Another such turn makes the task silent
+and hammer tells whoever assigned it. A question resets the reminder.
 
 ## The rounds
 

@@ -25,13 +25,13 @@ hammer runs AI command-line tools on your machine with your account, and
 keeps its records as files you own. These are the boundaries it is built to
 hold, and a way through any of them is a vulnerability:
 
-- **The browser view.** `hammer`, `hammer view` and `hammer run --view`
-  listen on `127.0.0.1` only. Every request for data or for a change must
-  carry a token made when the view starts; a request must name the view as
-  its host; a change must come from the view's own page as JSON; the page
-  cannot be framed and runs no script or style but its own; and, for a
-  campaign, no file path is taken from a request.
-- **The choice of a campaign.** Started with no command, hammer's page can
+- **The browser view.** The view listens on `127.0.0.1` only. Every
+  request must name the view as its host. The page, tutorial and bundled
+  picture can load without a token. The API requires a token made when the
+  view starts. Changes also require JSON and the view's own origin. The
+  page cannot be framed and runs only its own script and styles.
+- **The choice of a campaign.** With `hammer start` or plain `hammer` in a terminal,
+  the page can
   list the names of the folders inside a directory and start a campaign in
   one. It is given folder names only and no file's name or contents. Both
   requests are refused once a campaign is chosen. A page opened for one
@@ -52,17 +52,19 @@ hold, and a way through any of them is a vulnerability:
   tool's own listing and help commands. The request names one of the tools
   hammer knows and nothing else: no command, option or path is taken from
   it, and it needs the token like any other.
-- **The tutorial page.** It is served without the token because it holds
-  nothing of yours: it is the same text on every machine, runs no script
-  and asks the server for nothing.
-- **Ending a tool.** On Windows a turn's tool and everything it started are
-  ended when the turn is stopped, runs past its time limit, or loses its
-  engine.
+- **Ending a tool.** On Windows hammer tries to put the tool and its
+  children in a job before the tool starts working. Closing that job
+  ends the processes, including when the engine dies. If Windows refuses
+  the job, hammer still runs the tool. It asks Windows to end the process
+  tree on stop or timeout. In that case a lost engine can leave processes
+  running.
 - **The configuration file.** A change made by `hammer config set` or by
   the browser view writes only the values that were changed and refuses a
   change it cannot make safely.
-- **No silent substitution.** hammer refuses a turn it cannot run with the
-  tool, model and effort that were asked for.
+- **Tool and model selection.** hammer refuses a turn when it cannot
+  request the chosen settings. It blocks the agent when the tool reports
+  a different model. Some tools omit the model, and hammer cannot verify
+  a choice the tool does not report.
 
 These are outside what hammer can protect, and are not vulnerabilities in
 it:

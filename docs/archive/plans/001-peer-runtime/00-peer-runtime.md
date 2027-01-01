@@ -1,5 +1,14 @@
 # Plan 001: Peer runtime
 
+> **Archived: this plan is not current.** It was written before and while
+> hammer 9000.42.1 was built, and its statuses, open decisions and list of
+> what is unverified stopped being updated at that release. It is kept for
+> the reasons behind the design. For what hammer does read
+> [How hammer works](../../../how-it-works.md), whose section
+> [What is not built](../../../how-it-works.md#what-is-not-built) lists what
+> remains of this plan; [compatibility](../../../compatibility.rst) records
+> what was observed.
+
 [Increment 1](01-foundations.md) is **Delivered**.
 [Increment 2](02-turn-engine.md) is **In progress**: implemented, and
 reviewed twice by an independent agent with each review's findings acted
@@ -80,7 +89,7 @@ all. That use, not only the skill text, sets the requirements:
 
 ## Design decisions
 
-These hold for the plan. [Architecture](../../architecture.rst) describes the
+These hold for the plan. [Architecture](../../../architecture.rst) describes the
 resulting design.
 
 - **The engine waits; agents take turns.** hammer runs each agent one headless
@@ -226,7 +235,7 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    if it passes the rules an agent's own request passes, keeps the kind
    the agent wrote and uses only the agent's own names and lines, so it
    stays inside constraints 4 and 6 in the same way. It is never given a
-   failed turn. [How hammer works](../../how-it-works.md#when-hammer-cannot-read-a-request)
+   failed turn. [How hammer works](../../../how-it-works.md#when-hammer-cannot-read-a-request)
    describes it.
 
 ## Whole-plan acceptance outcomes
@@ -257,7 +266,7 @@ where noted.
    happen. Still open: whether the target machine lets a program listen on
    `127.0.0.1` and a browser open that address. Where it does not, every
    intervention exists as a command, and the terminal watchers and static
-   report described in [how hammer works](../../how-it-works.md#where-a-local-server-is-not-allowed)
+   report described in [how hammer works](../../../how-it-works.md#what-is-not-built)
    would be built.
 2. **Permissions for headless turns.** A headless Copilot turn denies any tool
    use that no allow rule covers. Recommended: allow all tools inside a pair's
@@ -287,7 +296,7 @@ where noted.
 - No live turn on any tool has used the option that runs tools without
   confirmation, and no live turn has changed a file.
 - Claude Code, Codex and Antigravity turns are verified on one version each;
-  [compatibility](../../compatibility.rst) names them.
+  [compatibility](../../../compatibility.rst) names them.
 - Linux and macOS.
 - The browser view has shown the suite's stand-in tool and one real Codex
   turn, in Chrome on the development machine. How promptly the other tools

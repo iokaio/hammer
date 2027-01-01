@@ -1,5 +1,12 @@
 # Plan 001, Increment 1: Foundations
 
+> **Archived: this increment is not current.** It was delivered before
+> hammer 9000.42.1 and is kept as the record of what it had to show. Its
+> "Still to verify" list was not updated afterwards.
+> [Compatibility](../../../compatibility.rst) records what was observed
+> since, and [How hammer works](../../../how-it-works.md) describes what was
+> built.
+
 **Delivered** in pull request 2, with F18 not met and the two items under
 [Still to verify](#still-to-verify) open. Depends on nothing. Enables
 [Increment 2: Turn engine](02-turn-engine.md).
@@ -82,7 +89,7 @@ Codex, Antigravity and Grok.
 | F9 | `doctor` exits 0 only when Python is supported and a tool can be launched | `tests/test_entry.py`: `DoctorTests` |
 | F10 | Text the console cannot encode does not end the program | `tests/test_entry.py`: `OutputEncodingTests` |
 | F11 | Nothing shipped depends on another runtime | `tests/test_independence.py` |
-| F12 | A new turn and a resumed turn run on live Copilot 1.0.125 through `launch`, and the resumed turn recalls the first | Live check on Windows 11, recorded in [compatibility](../../compatibility.rst); not in the suite |
+| F12 | A new turn and a resumed turn run on live Copilot 1.0.125 through `launch`, and the resumed turn recalls the first | Live check on Windows 11, recorded in [compatibility](../../../compatibility.rst); not in the suite |
 | F13 | Copilot 1.0.125 lists skills hammer installed into a project as enabled | Live check, recorded in compatibility |
 | F17 | A new turn and a resumed turn run on live Claude Code, Codex and Antigravity through `launch`, and the resumed turn recalls the first | Live checks, recorded in compatibility with each version; not in the suite |
 | F18 | A new turn and a resumed turn run on live Grok | **Not met.** The service refused the turn because the account's usage balance was exhausted |

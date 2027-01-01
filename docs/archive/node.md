@@ -1,5 +1,14 @@
 # A second hammer in TypeScript and Node.js
 
+> **Archived: a study, not a description of hammer.** It weighs writing a
+> second hammer in TypeScript for Node.js. No such program exists and none
+> was started, and nothing replaces this study. hammer is the Python program
+> that [How hammer works](../how-it-works.md) describes, and it needs only
+> Python and an AI command-line tool that is already installed. The line and
+> test counts below were taken from the code at different times while it was
+> being developed. They do not all describe the released 9000.42.1 and are
+> not kept up to date.
+
 **A full port is feasible if the rules allow a separate Node distribution
 and the target lets Node call the operating system directly.** Budget
 **17,000 to 26,500 new lines** including tools and tests. I would fund a
@@ -79,7 +88,7 @@ published API, with no local execution evidence.
 
 Build the release on a development machine. A folder of erasable TypeScript
 and assets could run directly, but type stripping neither combines modules
-nor supplies the pages and skills. Python's [builder](../tools/build_pyz.py)
+nor supplies the pages and skills. Python's [builder](../../tools/build_pyz.py)
 uses `zipapp` with `hammer.entry:run` and reads resources inside the archive.
 Node has no corresponding command that runs this tree from a zip.
 
@@ -107,7 +116,7 @@ machine already permits.
 
 ### Rules that would change
 
-Keep the Python distribution independent. Amend [AGENTS.md](../AGENTS.md)
+Keep the Python distribution independent. Amend [AGENTS.md](../../AGENTS.md)
 and the scope and acceptance checks of [Plan 001](plans/001-peer-runtime/00-peer-runtime.md)
 before starting the port.
 
@@ -138,7 +147,7 @@ the work from disk.
 
 ### Program
 
-These 16 files in [src/hammer](../src/hammer) total **9,180 lines**.
+These 16 files in [src/hammer](../../src/hammer) total **9,180 lines**.
 
 | File | Lines | Responsibility | Python facilities |
 | --- | ---: | --- | --- |
@@ -159,8 +168,8 @@ These 16 files in [src/hammer](../src/hammer) total **9,180 lines**.
 | `skills.py` | 382 | Validates the bundle, supplies role text and installs, verifies or removes copies by digest. | `importlib.resources`, `hashlib`, `json`, `pathlib`, `os`, `shutil`, `re`, `dataclasses` |
 | `plans.py` | 49 | Validates printable fields in a separate plan snapshot and formats its status. | `json`, `pathlib`, Unicode string methods |
 
-Agent tools add the [stdio server](../src/hammer/mcp.py) and
-[offline tests](../tests/test_mcp.py) with a client in the stand-in tool.
+Agent tools add the [stdio server](../../src/hammer/mcp.py) and
+[offline tests](../../tests/test_mcp.py) with a client in the stand-in tool.
 Keep the [call and recovery rules](#agent-tools-and-request-recovery)
 when porting them.
 
@@ -168,11 +177,11 @@ The scope includes requests, a coordinator, writer and reviewer exchanges,
 the page that decides requests, and SysQ, hammer's own agent for a
 request it cannot read. The planned console, separate worktrees,
 independent positions before review and automatic troubleshooting are future
-work. The [architecture](architecture.rst) and the plan distinguish them.
+work. The [architecture](../architecture.rst) and the plan distinguish them.
 
 ### Development tools and tests
 
-Only the packaging tool has to be different. The three [tools](../tools)
+Only the packaging tool has to be different. The three [tools](../../tools)
 total **956 lines**. Keep one maintainer workflow for refreshing the bundle.
 Give the live scenarios a choice of command to run.
 
@@ -182,7 +191,7 @@ Give the live scenarios a choice of command to run.
 | `sync_skills.py` | 73 | Uses `argparse`, `sys`, `pathlib`, `subprocess`, `shutil`, `json` and `hashlib` to read committed Git blobs, licence and source revision, then record digests. | Keep the Python refresher. An independent refresher would use `child_process.execFile` with Git, raw buffers, `fs`, JSON and `crypto`. Neither build needs a refresh. |
 | `live_check.py` | 845 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run nine scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
 
-The [tests](../tests) total **8,564 lines** including two helpers.
+The [tests](../../tests) total **8,564 lines** including two helpers.
 The 13 test modules define **484 tests**. All use `unittest` and
 `pathlib`. The table lists their other main dependencies. The helpers run
 a real child without an AI account.
@@ -226,7 +235,7 @@ Use the same OS locks, even if the first release supports switching
 implementations only while a campaign is stopped. A CLI sender, a separate
 viewer and an engine can all be running at once in a single implementation.
 
-- [store.py](../src/hammer/store.py) opens a persistent guard file. On
+- [store.py](../../src/hammer/store.py) opens a persistent guard file. On
   Windows `msvcrt.locking` takes a nonblocking lock on one byte at offset
   zero. On POSIX `fcntl.flock` takes an exclusive nonblocking lock on the
   file. Closing the handle or losing the process releases the lock.
@@ -275,7 +284,7 @@ or establish durability after power loss.
 The Windows job belongs to **one turn**. Killing a child PID alone leaves
 no way to account for every helper it started.
 
-[process.py](../src/hammer/process.py) uses `Popen` with a new process
+[process.py](../../src/hammer/process.py) uses `Popen` with a new process
 group and suspended creation. Through `ctypes` it creates a kill-on-close
 job, assigns the suspended tool and finds its threads to resume them.
 A failed resume ends the child. A stop or timeout terminates the job.
@@ -395,9 +404,9 @@ out of the shell. Test arguments received, including trailing backslashes
 and Unicode, for probes and turns. Refuse any invocation that cannot be
 passed faithfully.
 
-Keep the two output readers. [launch.py](../src/hammer/launch.py) extracts
+Keep the two output readers. [launch.py](../../src/hammer/launch.py) extracts
 the final result from JSON objects split on LF and skips noise.
-[records.py](../src/hammer/records.py) also describes intermediate events
+[records.py](../../src/hammer/records.py) also describes intermediate events
 and shows unknown or malformed records. Use positional `fs.read`, `fstat`
 and `Buffer` to advance by bytes. Read 1 MiB at a time, extending to
 32 MiB when no LF appears. Leave a partial line for the next poll, accept
@@ -442,7 +451,7 @@ Use [`node:http`](https://nodejs.org/download/release/v24.15.0/docs/api/http.htm
 and `URL` with a fixed base. Match Python's last nonblank query value
 where a key repeats. Test URL normalization, duplicate headers and early
 parser errors. Preserve the following boundaries in
-[view.py](../src/hammer/view.py).
+[view.py](../../src/hammer/view.py).
 
 - Bind only `127.0.0.1`, normally on port zero, then use the actual
   port. Windows Python sets `SO_EXCLUSIVEADDRUSE`. Node's
@@ -510,7 +519,7 @@ Share the files a person reads, the files a tool produces and the rules
 for changing campaign state. Implement those rules twice. Neither program
 should need the other's executable, source or package manager once built.
 
-- Keep [pages](../src/hammer/pages) and [bundle](../src/hammer/bundle)
+- Keep [pages](../../src/hammer/pages) and [bundle](../../src/hammer/bundle)
   as the single originals in the Python resource tree. Read them as data
   at Node build time. This keeps Python package data, the independence
   scan and the bundle's LF rules in place. Put TypeScript and its tests in `node/src`
@@ -543,7 +552,7 @@ should need the other's executable, source or package manager once built.
   and nested links on Windows. Stage and verify beside the old directory,
   move the old copy aside and roll back a failed replacement or manifest
   update. Verify and uninstall across implementations.
-- Share the **154 lines** in [fixtures](../tests/fixtures). Copilot has
+- Share the **154 lines** in [fixtures](../../tests/fixtures). Copilot has
   86 lines of help and two six-line turns. Codex has four lines each for
   new and resumed turns and five for failure. Claude has nine, Antigravity
   four and Grok 11, 16 and three for new, cancelled and refused turns.
@@ -568,7 +577,7 @@ a copied package and uses the personal home for a package in
 and user profile. The default workspace offered by the page is the
 launch directory.
 
-Specify [the on-disk layout](how-to-use.md#where-everything-is-kept)
+Specify [the on-disk layout](../how-to-use.md#where-everything-is-kept)
 down to file names, JSON types, required and optional fields, defaults,
 ordering and when a reader may act. Each state file below carries
 `version` 1 and the indicated `format`. This version is independent of HAL's.
@@ -594,7 +603,7 @@ numbers and release drops unfinished input. Both keep new input.
 Treat the order of writes as part of the file format. A turn can be
 complete before its consequences have reached the next agent.
 
-[The engine](../src/hammer/engine.py) schedules at most one turn per agent
+[The engine](../../src/hammer/engine.py) schedules at most one turn per agent
 within the campaign limit. It writes a brief with guidance, current work
 and input, marks the agent running, checks for refusal or a stop before
 launch and records the command. It resumes by reported identity. A new
@@ -616,8 +625,8 @@ automatically.
 
 ### Agent tools and request recovery
 
-Port [the server](../src/hammer/mcp.py) as an entry point for one turn.
-Keep the [tool names, inputs and answers](mcp.md) compatible.
+Port [the server](../../src/hammer/mcp.py) as an entry point for one turn.
+Keep the [tool names, inputs and answers](../mcp.md) compatible.
 The AI tool launches it with the campaign, agent, turn and home. Reserve
 standard output for UTF-8 JSON-RPC lines. Keep the definition local to
 that turn and probe the options for both new and resumed sessions.
@@ -631,7 +640,7 @@ flag. Take the campaign requests lock before the agent lock when checking
 the running turn and recording a call. Use the agent lock to close the
 turn. A lookup that releases the locks must check the turn again.
 
-[The request channel](../src/hammer/requests.py) processes accepted calls
+[The request channel](../../src/hammer/requests.py) processes accepted calls
 before fenced `hammer-request` blocks in a completed, unblocked turn.
 Use the same checks for both. A refused call takes no request number.
 An identical retry or a block repeating a call makes no second request.
@@ -699,7 +708,7 @@ where it roughly doubles the rules a port must reproduce exactly:
 What it does: when a request block's form is wrong, or a completed turn
 owed a report and made none, hammer asks an agent of its own what the
 sender meant, and takes the answer only if it passes fixed checks.
-[How hammer works](how-it-works.md#when-hammer-cannot-read-a-request)
+[How hammer works](../how-it-works.md#when-hammer-cannot-read-a-request)
 walks through it with real records. A Node program must match the
 following, and each item needs shared cases.
 
@@ -880,7 +889,7 @@ either writer uses it.
 
 Budget **about 230 to 242 real turns per implementation**, or **460 to
 484 for both**, for one successful pass with all five tools. These are
-estimates from the intended exchanges in [live_check.py](../tools/live_check.py).
+estimates from the intended exchanges in [live_check.py](../../tools/live_check.py).
 
 | Scenario | Calculation | Turns |
 | --- | --- | ---: |
@@ -904,7 +913,7 @@ agents takes three turns to ask, answer and record the answer.
 A decisions campaign takes five coordinator turns, five turns of the
 three agents and two or three turns of SysQ, which reads two agents'
 replies in one turn when they end together. The six campaigns of the
-Python run recorded in the [compatibility record](compatibility.rst)
+Python run recorded in the [compatibility record](../compatibility.rst)
 took 64 to 198 seconds each.
 
 Unready tools and failures can shorten the run. Extra requests, reminders,
@@ -914,7 +923,7 @@ Both runs use real accounts and quotas. Run the affected scenarios when
 an adapter changes and the full matrix before a supported release. Record
 tool, model, permissions, OS and interpreter alongside the result.
 
-The [compatibility record](compatibility.rst) documents Windows 11 Python
+The [compatibility record](../compatibility.rst) documents Windows 11 Python
 runs with Copilot 1.0.125, Claude Code 2.1.358, Codex 0.180.0,
 Antigravity 1.6.7 and Grok 1.0.122. The [plan](plans/001-peer-runtime/00-peer-runtime.md)
 also reports live assignment and reporting on all five. The earlier

@@ -12,11 +12,12 @@ agent writes a request hammer cannot read by its rules, hammer asks an
 agent of its own, SysQ, what was meant, and checks the answer by the same
 rules; [When hammer cannot read a request](#when-hammer-cannot-read-a-request)
 shows what hammer sends it and what it answers. Some of the peer working
-method is still designed and not built: a worktree for each pair, the
-console and the troubleshooting agent for a turn that fails.
+method is not built: a worktree for each pair, a console in the terminal
+and giving a failed turn to a troubleshooter automatically.
+[What is not built](#what-is-not-built) lists it.
 
-This page shows both and marks which is which. The last two sections list the
-evidence behind each claim and the commands that let you check it yourself.
+The last two sections list the evidence behind each claim and the commands
+that let you check it yourself.
 
 The diagrams are PNG files in [diagrams](diagrams), each beside the Mermaid
 source it was drawn from. To change one, edit its `.mmd` file and draw it
@@ -26,39 +27,33 @@ again on a development machine:
 npx --yes @mermaid-js/mermaid-cli@11 -i docs/diagrams/NAME.mmd -o docs/diagrams/NAME.png -b white -s 2 -w 1600
 ```
 
-Pictures 14 and 15 are screenshots of the mockup pages in [mockups](mockups),
-which hold invented sample data. To change one, edit its HTML file and take
-the screenshot again with a browser. Pictures 16 and 18 to 21 are captures
-of the real browser view in Chrome, showing a demonstration campaign whose
-turns were run by the test suite's stand-in tool, and so are pictures 26,
-27, 29 and 30.
+The browser captures use Chrome and invented campaign data. The
+[walkthrough](how-to-use.md#in-your-browser-hammer) shows the chooser,
+the tutorial and first steps. Its [examples of requests](how-to-use.md#7-let-agents-work-together)
+show the operator's decisions. The test suite's stand-in ran the turns.
 
 To use hammer, read [How to use hammer](how-to-use.md) first. It walks
 through a first campaign and through carrying on after an interruption.
 
-## What is built and what is not
+## The parts of hammer
 
-Solid boxes exist and are tested. Dashed boxes are design only.
+Every part in this table exists and is tested.
 
-![The parts of hammer that are built and tested, the parts that are designed and not built, and how they connect](diagrams/01-built-and-planned.png)
-
-| Part | Where | State | What it does |
-| --- | --- | --- | --- |
-| Interpreter check | `src/hammer/compat.py`, `entry.py` | Built | Refuses Python older than 3.12 in one sentence before anything else loads |
-| Command line | `src/hammer/cli.py` | Built | `start` (which `hammer` alone runs), `ask`, the short forms `send`, `show`, `withdraw`, `stop`, `retry`, `release`, `renew` and `note`, and `doctor`, `providers`, `models`, `config`, `campaign`, `agent`, `request`, `task`, `run`, `view`, `skills`, `status`, `monitor` |
-| Tool probing | `src/hammer/providers.py` | Built | Finds each AI tool and reads its version and documented options |
-| Turn command and reader | `src/hammer/launch.py` | Built | Turns a request into one command for one tool, and reads the session, reply and outcome from what the tool printed |
-| Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Built | Carries five skills, installs them without touching files it does not own, and gives a coordinator and the members of a pair the skill of their role with each turn |
-| Single-file build | `tools/build_pyz.py` | Built | Packs the program and its skills into `dist/hammer.pyz` |
-| Plan status display | `src/hammer/plans.py` | Built (the original scaffold) | Prints a plan status file |
-| Campaign storage and configuration | `src/hammer/store.py` | Built | Keeps campaigns, agents, inboxes and turn records on disk; reads the tool and model of each role from `config.toml`, and changes that file without losing its comments |
-| Process control | `src/hammer/process.py` | Built | Runs a tool to its end, its time limit or a stop, and ends everything it started |
-| Engine | `src/hammer/engine.py` | Built | Runs agents turn by turn, records each outcome, blocks an agent when a turn goes wrong, and renews an agent's session from its records |
-| Browser view | `src/hammer/view.py`, `records.py`, `pages/view.html` | Built | Serves one page to this machine only: every agent, every turn, the running turn's output as it is written, the controls that steer an agent or stop its turn, and the tool and model of each role |
-| Agent tools | `src/hammer/mcp.py` | Built | Answers lookups during a turn and records what the agent asked for and the answer it received |
-| Requests between agents | `src/hammer/requests.py` | Built | Checks requests from tool calls and replies, holds for you a new agent and a question put to you, queues tasks, reports, questions and answers as input for the agent they name, checks that a task is reported, runs a pair's rounds, holds messages past the campaign's limit, and asks hammer's own agent, SysQ, what an agent meant by a request that does not fit the rules |
-| A worktree for each pair, positions taken apart, adapted peer skills, console, troubleshooting agent | [The plan's increments](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The rest of the peer working method |
-| Spy consoles, static report | [Watching and steering a campaign](#watching-and-steering-a-campaign) | Proposed, not built | The same reading in a terminal, and as one file where a local server is not allowed |
+| Part | Where | What it does |
+| --- | --- | --- |
+| Interpreter check | `src/hammer/compat.py`, `entry.py` | Refuses Python older than 3.12 in one sentence before anything else loads |
+| Command line | `src/hammer/cli.py` | `start` (which `hammer` alone runs in a terminal), `ask`, the short forms `send`, `show`, `withdraw`, `stop`, `retry`, `release`, `renew` and `note`, and `doctor`, `providers`, `models`, `config`, `campaign`, `agent`, `request`, `task`, `run`, `view`, `skills`, `status`, `monitor`, and `mcp`, which the AI tool starts for a turn |
+| Tool probing | `src/hammer/providers.py` | Finds each AI tool and reads its version and documented options |
+| Turn command and reader | `src/hammer/launch.py` | Turns a request into one command for one tool, and reads the session, reply and outcome from what the tool printed |
+| Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Carries five skills, installs them without touching files it does not own, and gives a coordinator and the members of a pair the skill of their role with each turn |
+| Single-file build | `tools/build_pyz.py` | Packs the program and its skills into `dist/hammer.pyz` |
+| Plan status display | `src/hammer/plans.py` | Prints a plan status file |
+| Campaign storage and configuration | `src/hammer/store.py` | Keeps campaigns, agents, inboxes and turn records on disk; reads the tool and model of each role from `config.toml`, and changes that file without losing its comments |
+| Process control | `src/hammer/process.py` | Runs a tool to its end, its time limit or a stop, and ends everything it started |
+| Engine | `src/hammer/engine.py` | Runs agents turn by turn, records each outcome, blocks an agent when a turn goes wrong, and renews an agent's session from its records |
+| Browser view | `src/hammer/view.py`, `records.py`, `pages/view.html` | Serves one page to this machine only: every agent, every turn, the running turn's output as it is written, the controls that steer an agent or stop its turn, and the tool and model of each role |
+| Agent tools | `src/hammer/mcp.py` | Answers lookups during a turn and records what the agent asked for and the answer it received |
+| Requests between agents | `src/hammer/requests.py` | Checks requests from tool calls and replies, holds for you a new agent and a question put to you, queues tasks, reports, questions and answers as input for the agent they name, checks that a task is reported, runs a pair's rounds, holds messages past the campaign's limit, and asks hammer's own agent, SysQ, what an agent meant by a request that does not fit the rules |
 
 **hammer runs agents, and the agents reach each other through hammer.** You
 give an agent its input, `hammer run` gives it a turn, and you read the
@@ -77,7 +72,10 @@ replaces, so each must be adapted to hammer's requests first.
 
 ![Building one file on a development machine, copying it to the locked-down machine, and installing skills from it](diagrams/02-deployment.png)
 
-The archive carries the skills, so the copy is the whole installation. It
+The file is also on the
+[release page](https://github.com/iokaio/hammer/releases/tag/9000.42.1), so
+building it is needed only for a change of your own. The archive carries
+the skills, so the copy is the whole installation. It
 needs no `pip`, no network and no link. Two other routes give the same
 program: copy the `src/hammer` folder and run `python -m hammer` beside it, or
 run `python -m pip install .` where `pip` is allowed.
@@ -128,6 +126,10 @@ turns.
 
 ![A first turn and a later turn between the engine, launch and the AI tool](diagrams/06-turn-sequence.png)
 
+The picture is an example: two turns that both complete. A turn that
+fails, is stopped or runs past its time limit ends differently, as
+[An agent's states](#an-agents-states) describes.
+
 ### The command for each tool
 
 `P` is the prompt, `S` the session and `DIR` the working directory.
@@ -157,8 +159,9 @@ without confirmation, and access to further directories:
 
 hammer chooses no model. It offers names to choose from,
 [the tool's own list where it prints one](#which-models-are-offered), and
-uses none that was not chosen. A turn with no model set uses the tool's
-default model.
+uses none that was not chosen. An agent whose role or profile has no
+model set, and whose tool has none under `[models]`, is refused its turn
+with the places that can set one.
 
 New campaigns start with **Full access**. For your agents hammer requests
 the option in the fourth column on every turn. They can run commands and
@@ -316,7 +319,9 @@ agent may ask hammer for: a coordinator may ask for new agents and give
 tasks, and a peer writer and a peer reviewer of one pair set are a pair
 that can be given a task together.
 [How agents work together](#how-agents-work-together) describes both. A
-troubleshooter has no behavior of its own yet.
+troubleshooter has no behavior of its own: an agent with that role is
+given work like any other, and hammer gives it nothing by itself when a
+turn fails.
 
 ### Where a campaign lives
 
@@ -325,8 +330,10 @@ default it is `.hammer` in the folder the program was copied to: beside
 `hammer.pyz`, at the top of a copy of the source folder, or beside the
 `hammer` package folder copied alone. The data therefore moves when the
 folder is copied to another machine and goes when the folder is removed,
-and nothing lands in the user profile. Only a hammer installed with `pip`
-into Python's own package folder keeps it in `~/.hammer`. `HAMMER_HOME`
+and hammer's records put nothing in the user profile. Only a hammer
+installed with `pip` into Python's own package folder keeps it in
+`~/.hammer`. Skills go where `hammer skills install` is told to put them,
+by default the AI tool's personal skill folder. `HAMMER_HOME`
 names another directory, and `hammer doctor` prints the one in use. Nothing
 is written into the project.
 
@@ -369,11 +376,25 @@ the ledger are Markdown, and a turn's output is the tool's own JSON lines.
 
 A finished turn's directory is never changed. hammer does not hold the
 conversation itself: that stays in the AI tool's own session store, and
-hammer keeps the session's identity and resumes it by that.
+hammer keeps the session's identity and resumes it by that. A saved
+identity is therefore of use only while the tool still has that session's
+data.
 
 ### What happens to queued input
 
 ![The path from queued input through a turn to a completed turn or a blocked agent](diagrams/13-engine-turn.png)
+
+The diagram uses an agent with a configured tool and model. When you
+read a turn record, keep these cases in mind.
+
+- A role with no tool or no model is refused before any command is built.
+- SysQ's turn follows the same path in a folder of its own.
+- A turn you stop is recorded as interrupted, like one the engine's own
+  stop ends.
+- A completed turn leaves the agent queued, not idle, when input arrived
+  meanwhile.
+- If the tool omits the model, hammer records the requested model but
+  cannot confirm which one ran. A reported mismatch blocks the agent.
 
 One turn normally takes everything queued for the agent in order. A shared
 task gets a turn of its own, so later input waits for the next turn. The
@@ -384,9 +405,12 @@ the agent that "this directory" and "the project" mean that folder. It
 asks the agent to leave the records beside the brief alone. SysQ works
 outside the workspace and gets a separate brief.
 
-The engine is the only thing that waits, and it holds no state of its own
-between passes: it reads the files each time, so `hammer agent send` works
-while it runs and a new engine continues where a stopped one left off.
+The engine is the only thing that waits, and it keeps nothing about the
+campaign in memory between passes: it reads the files each time, so
+`hammer agent send` works while it runs and a new engine continues where
+a stopped one left off. What it does hold in memory is the turns that are
+running and what it has read of each tool, and neither outlives it: a
+turn that was running when the engine stopped is recorded as interrupted.
 
 One engine runs a campaign at a time. The engine holds an operating-system
 lock on `engine.guard` for as long as it lives, and whether an engine is
@@ -410,11 +434,16 @@ interrupted, with whatever session the tool had already reported.
 
 ![An agent's states: idle, queued, running and blocked, and what moves it between them](diagrams/10-agent-states.png)
 
+The picture shows the usual moves and not every one. A released agent
+that has input queued goes to queued, not idle, and a queued agent whose
+last input you take back goes to idle.
+
 A blocked agent carries its reason and runs nothing until you act.
 `hammer agent retry` delivers the unfinished input again in a new turn of
 the same session, or of a fresh one with `--new-session`;
-`hammer agent release` clears the block without delivering it again and
-leaves input queued since then in place. The engine never retries by itself
+`hammer agent release` clears the block without delivering it again,
+ends any shared task the agent holds and leaves input queued since then
+in place. The engine never retries by itself
 and never changes a model, effort or permission to make a turn succeed.
 
 When a tool fails and explains itself only on standard error, the reason
@@ -522,8 +551,8 @@ The records below are of a real run on Codex 0.180.0 with the model
 `gpt-6.3-astra`. The campaign `notes` has a coordinator, `lead`, and a
 second agent, `checker`. Its workspace holds one file, `README.md`.
 The briefs below predate the workspace instructions and agent tools.
-Today each brief tells the agent how to ask in that turn, even in a
-continued session. The guide to request blocks includes model suggestions
+Today a brief that offers agent tools tells the agent how to ask in
+every turn, even in a continued session. The guide to request blocks includes model suggestions
 so the coordinator can check a name without running a shell command.
 
 **1. You say what you want, in plain words.** You do not write a request:
@@ -589,7 +618,9 @@ Four parts of it make requests work:
 - **The form**, under "How to ask hammer for something". It is the only
   thing that tells an agent how to write a request. hammer writes the same
   text to `guide.md` in the agent's directory. The first turn of a session
-  carries it in full; later turns of that session say where the file is.
+  carries it in full. A later turn of that session says where the file is
+  when the agent asks with request blocks, as in this run. Where agent
+  tools are offered, every turn carries the guide to the tools in full.
 - **The kinds this agent may use.** A coordinator is told all six. Any
   other agent is told four, without `add-agent` and `assign`, and that a
   question with no addressee goes to the coordinator.
@@ -1306,8 +1337,9 @@ things differ from another agent's turn:
 - **It never resumes a session.** `resume` is `false` at every turn and
   the session is new each time, so one agent's reply cannot colour the
   reading of the next.
-- **Its tools never act without asking**, whatever the campaign allows
-  its other agents.
+- **It always has restricted access**, whatever the campaign allows its
+  other agents. Its tool's own rules stay in force; they may still let
+  a step through without asking.
 - **It gets no guide to asking hammer for something and no skill.** SysQ
   cannot make a request: a `hammer-request` block in its reply is read as
   nothing.
@@ -1581,7 +1613,7 @@ read, and a request that was taken and not yet carried out is finished
 when SysQ's turn is read again.
 
 `tests/test_requests.py` drives each of these with scripted agents: the
-six checks on an answer one by one, both settings, the fall-backs, the
+six checks on an answer one by one, the settings, the fall-backs, the
 stops, and the kept name.
 
 ### A pair
@@ -1773,66 +1805,22 @@ your own decision is not counted.
 
 `tools/live_check.py` tells agents in plain words what to ask for and
 reads from hammer's records whether each thing arrived and was carried
-out. In the runs below the brief taught agents to use blocks. It ran
-once for each tool, with every agent of the campaign on that tool, on
-Windows 11 with Python 3.12.10:
+out. Two of its checks were run once on each of the five tools, with
+every agent of the campaign on that tool, and once in a campaign that
+mixed the tools:
 
-| What was checked | Codex 0.180.0, `gpt-6.3-astra` | Copilot 1.0.125, `claude-sonnet-5.5` | Claude Code 2.1.358, `claude-haiku-5-5` | Antigravity 1.6.7, `gemini-4-carbon-low` | Grok 1.0.122, `grok-4.7` |
-| --- | --- | --- | --- | --- | --- |
-| A coordinator asks for a new agent, and the request waits for you | yes | yes | yes | yes | yes |
-| A coordinator gives an agent a task, the agent reports it done, and the coordinator is told | yes | yes | yes | yes | yes |
-| An agent reports a task as failed | yes | yes | yes | yes | yes |
-| A coordinator gives a pair a task; the reviewer asks for changes, the writer changes it, and the reviewer agrees | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds |
-| An agent records a note in its own ledger | yes | yes | yes | yes | yes |
-| An agent asks you a question, and is given your answer | yes | yes | yes | yes | yes |
-| The agent you approved is given a task and reports it | yes | yes | yes | yes | yes |
-| An agent asks another agent a question, and is given its answer | yes | yes | yes | yes | yes |
-| Every turn completed | yes | yes | yes | yes | yes |
-| Requests read, and refused | 20, 0 | 18, 0 | 18, 0 | 18, 0 | 20, 0 |
-| Time for the whole check | 258 s | 285 s | 81 s | 307 s | 212 s |
-
-The same check then ran in one campaign with each agent on a different
-tool: `lead` on Codex, `checker` on Copilot, `writer` on Claude Code,
-`reviewer` on Antigravity, and `helper`, the agent the coordinator asked
-for, approved onto Grok. Every request therefore passed from one tool to
-another. All nine lines passed, with 18 requests read and none refused,
-in 214 s.
-
-A second check covers SysQ. A coordinator gives three agents a task
-each, and each task says which mistake to make: a report with a wrongly
-named header, a report in plain words with no block, and a first turn
-that reports nothing. The coordinator is then told to give a task under
-a name that is not a task name. It ran once for each tool with every
-agent of the campaign on that tool, SysQ included, in campaigns set to
-`apply`:
-
-| What was checked | Codex 0.180.0, `gpt-6.3-astra` | Copilot 1.0.125, `claude-sonnet-5.5` | Claude Code 2.1.358, `claude-haiku-5-5` | Antigravity 1.6.7, `gemini-4-carbon-low` | Grok 1.0.122, `grok-4.7` |
-| --- | --- | --- | --- | --- | --- |
-| A report whose header is named wrongly is read by SysQ and carried out | yes | yes | yes | yes | yes |
-| A reply that reports in plain words, with no block, is read by SysQ as the report it owed | yes | yes | yes | yes | yes |
-| Where a reply reports nothing, SysQ finds nothing, and the agent is reminded as usual and then reports | yes | yes | yes | yes | yes |
-| New work that SysQ reads waits for you, and is given when you apply it | yes | yes | yes | yes | yes |
-| Every turn completed | yes | yes | yes | yes | yes |
-| Turns of SysQ | 3 | 3 | 3 | 3 | 3 |
-| Requests recorded, taken as SysQ read them, and refused | 10, 3, 0 | 9, 3, 0 | 12, 3, 0 | 11, 3, 0 | 11, 3, 0 |
-| Time for the whole check | 150 s | 150 s | 64 s | 112 s | 198 s |
-
-On every tool SysQ read the task name `Say The Word` as `say-the-word`.
-The same check then ran in one campaign with `lead` on Codex, `checker`
-on Copilot, `fixer` and `waiter` on Claude Code and SysQ on Antigravity,
-so SysQ read replies that other tools wrote. All five lines passed, with
-11 requests recorded, 3 taken as SysQ read them and none refused, in
-131 s.
-
-The first run of this check, on Claude Code, passed four lines of five.
-SysQ answered `none` for the badly named task, because its brief then
-said that every name must be one the agent wrote, and the agent had not
-written `say-the-word`. The third rule of the brief was reworded to say
-how the name of a new task is read, and every run recorded here came
-after that. The figures above are from the second whole run, made after
-hammer began to take a line of SysQ's text only where it is a whole line
-of the agent's reply. The run before that change passed the same 30
-lines.
+- **Every kind of request.** On Codex 0.180.0, Copilot 1.0.125, Claude
+  Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122 all nine lines
+  passed, and no request was refused. The brief taught the agents to use
+  blocks.
+  [What agents ask hammer for](compatibility.rst#what-agents-ask-hammer-for)
+  has the table, the models, the counts and the times.
+- **Four mistakes for SysQ to read.** On the same five versions all five
+  lines passed, with SysQ on the same tool as the agents, and again with
+  SysQ on a different tool from the agents whose replies it read.
+  [What SysQ makes of a request hammer cannot read](compatibility.rst#what-sysq-makes-of-a-request-hammer-cannot-read)
+  has the table, the first run that passed four lines of five, and what
+  was changed after it.
 
 The agents were told what to ask for, so the first check shows that each
 tool's agent can write every kind of request from the brief alone and
@@ -1864,24 +1852,20 @@ on a choice of campaigns and then runs the one you choose. In all three you
 steer hammer and hammer steers the agents: nothing types into an agent's
 tool or attaches to its session.
 
-The pictures of the page in this section are captures of the real page in
-Chrome 159. They show a demonstration campaign whose turns were run by the
-test suite's stand-in tool, so its names, paths and models are invented. The
-pictures of the console and of the spy consoles further down are mockups and
-say so.
+In the picture below the campaign has no engine running. The failed
+turn can still be read and decided on; another turn needs the engine
+started.
 
-![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open, the button Everything hammer sent beside its input. On the right the running turn's output fills most of the column, with an Options button above it. Under it are the heading Steer impl-a with the label of the text box and the session's count of turns and compactions, the text box, and the buttons Send to impl-a, Save Note, New Session and Stop turn 3](diagrams/16-browser-view.png)
+![The orchard campaign with checker blocked, its failed turn open, and a question from lead waiting for an answer](diagrams/16-browser-view.png)
 
 ### Where a newcomer starts
 
-`hammer` with no command, or `hammer start`, is meant for someone who has
+`hammer` with no command in a terminal, or `hammer start`, is meant for someone who has
 never used hammer. It asks nothing in the terminal and opens the page on a
 choice: the campaigns there are, each with its directory and agents, and a
 directory to start a new one in. The directory hammer was started in is filled in. Folders are
 listed by name and chosen one at a time, or a path is typed; the directory
 can be one repository or a folder that holds several.
-
-![The page hammer opens on. Under "Your campaigns" is the campaign billing with its directory and its one agent, and a button to open it. Under "A new campaign" is the directory hammer was started in, buttons to go up, to the home folder or to a drive, the three folders inside it, a name for the campaign and a button to start a campaign in that directory](diagrams/22-choose-campaign.png)
 
 Choosing binds that run of hammer to the campaign: the engine starts in the
 same process and the page becomes the campaign's page. To open another
@@ -1912,8 +1896,6 @@ changed between hammer's reading and its writing. It also saves nothing
 when the agent could not be added afterwards, for example because its name
 is taken or its pair set is not defined.
 
-![A new campaign's page while an engine runs. "Getting started" lists three steps: the first is done, and the second says that the form also asks which AI tool and model to use the first time. The Agents column says there are no agents yet and shows the form that adds one: the name lead, the role Coordinator, a sentence that no AI tool and model are chosen yet, Grok chosen as the tool, and grok-4.7 in the field for its model](diagrams/23-getting-started.png)
-
 **Tutorial**, in the header and on the first page, opens a page of reading
 matter in a tab of its own, to keep beside the hammer page. It walks through
 a first project in seven steps, each naming where on the page it is done,
@@ -1921,14 +1903,10 @@ and then covers working with several agents, writing inputs, what an agent
 remembers, what a turn may do, the terminal and where everything is kept. It
 runs no script and asks the server for nothing, so it needs no token.
 
-![The tutorial page. Under the heading "hammer tutorial" are a short introduction, a list of its eight sections, the section "Before you start" with the two commands that choose a tool and a model, and the first step of "Your first project": choose where to work](diagrams/25-tutorial.png)
-
 "How this works", in the header, opens a short explanation of the page: how
 to get an agent working, what to do when a turn does not complete, the
 words the page uses, and what the page is. It ends with the version, as
 `hammer --version` prints it.
-
-![The "How this works" panel: the four steps that get an agent working, what the buttons beside a turn's reply and input show, what Save Note, New Session and Options are for, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
 
 ### What the page shows
 
@@ -2032,22 +2010,12 @@ words the page uses, and what the page is. It ends with the version, as
   SysQ is given at every turn, and the line says "A fresh session at
   every turn" where another agent's shows its counts.
 
-![The page with four requests waiting. The strip at the top lists three requests to add an agent and one question, each with a button. Under the reply of lead's first turn is the card of request 1: what it says, the tool and model the new agent would run on, a warning that this campaign's tools ask before they act, a box for a reason, the buttons Approve and Decline, and the commands that do the same](diagrams/26-requests-waiting.png)
-
-![The same campaign later. The strip says that one message between agents is held at the limit and has the button Let the agents carry on. The Agents column lists four agents and, under Work, two tasks: check-totals, done, and fix-parser, with a pair in round 2 of 3. The cards under lead's reply show a request that was approved, one that was declined with the reason, a question with the operator's answer, and a task given to an agent](diagrams/27-work-between-agents.png)
-
-![A campaign set to suggest. The header says SysQ reads unclear requests, and you decide. The strip lists a reading that waits, with the button Decide request. Under checker's reply the card of the request shows it as SysQ read it, SysQ's reason, a button that opens SysQ's turn, the block as checker wrote it, the buttons Apply and Keep as written, and the commands that do the same](diagrams/29-sysq-reading-waits.png)
-
-![SysQ selected in the Agents column. Its turn shows the input hammer gave it, which is what hammer could not read and the agent's whole reply, and SysQ's reply with its decision. Under the output, Send is off and the text box takes a note on how to read unclear requests](diagrams/30-sysq-turn.png)
-
 ### A blocked agent
 
 A turn that fails, runs past its time limit, is stopped or is refused leaves
 its agent blocked, and the agent takes no further turn until you decide.
 "Show what happened" in the strip selects the agent, opens the turn it is
 blocked on and shows that turn's output.
-
-![The page after "Show what happened" for the blocked agent impl-b. Its second turn is open and shows the input it was given with the button Everything hammer sent beside it, that it gave no reply, why the turn ended, and that hammer asked Codex for a model which the tool did not report. The output pane shows the session and the failure. The strip at the top has the buttons Show what happened, Retry turn 2, Retry in a fresh session and Release without retrying](diagrams/19-blocked-agent.png)
 
 You then choose one of three, on the strip:
 
@@ -2095,8 +2063,6 @@ problem. The clock is not announced. New output lines are announced only
 while "Have a screen reader announce new lines" is ticked, under Options.
 Each button under Steer has its hint as its description.
 
-![The same campaign in the dark theme with Larger text on, in a narrower window. The page has become one column: the strip for the blocked agent, then the agents, then the turns](diagrams/20-dark-larger-text.png)
-
 None of this has been tried with a screen reader.
 [What is not known](#what-is-not-known) lists what was checked and what was
 not.
@@ -2111,7 +2077,7 @@ it has, so each request reads only what is new. A turn that has printed a
 great deal is read in parts of at most one megabyte, and the page keeps the
 newest 3,000 lines of a turn and says where the rest are.
 
-![How the operator's commands, the browser view and the proposed spy consoles and static report reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
+![How the operator's commands and the browser view reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
 
 A button does what the matching command does and nothing more. The server
 calls the same functions `hammer agent add`, `send`, `withdraw`, `note`,
@@ -2143,9 +2109,11 @@ says so at the top, with the command that starts one.
   domain name that points at your machine.
 - **The page cannot be shown inside a frame**, and its content policy allows
   no script or style but its own, and no picture but the one hammer
-  carries. That picture is the one thing the server gives without the
-  token, because a picture element cannot send one. It is one fixed file
-  of the program, named by no request, and the host check still applies.
+  carries. The server gives three things without the token: the page
+  itself, which holds no campaign data until its script asks for it with
+  the token; the tutorial, which says nothing of any campaign; and that
+  picture, because a picture element cannot send a token. Each is a fixed
+  file of the program, and the host check still applies.
 - **The page can grant full access.** The same host, origin and token
   checks apply as for other changes. Keep the address private. A person
   who can use it can change access and queue work for your agents.
@@ -2156,7 +2124,7 @@ says so at the top, with the command that starts one.
   edit campaign files directly.
 - **SysQ cannot decide for you either, and cannot be steered by what it
   reads.** It runs outside the workspace, in a fresh session at every
-  turn, and its tools never act without asking. What it answers is taken
+  turn and always with restricted access. What it answers is taken
   only if it passes the checks an agent's own request passes, keeps the
   kind the agent wrote and holds only the agent's own names and lines,
   so a reply that tells SysQ to ask for something else gains nothing by
@@ -2214,8 +2182,6 @@ The button names the turn it stops. `hammer agent stop CAMPAIGN AGENT
 The "Roles and models" button opens a panel that shows the
 [tool, model and effort of each role](#which-tool-and-model-each-role-uses)
 and lets you change them.
-
-![The Roles and models panel with one change not yet saved. Under the default tool and the model of each tool, a note says that each model field offers names to choose from and that Claude Code's are hammer's own suggestions. The Coordinator's tool has been changed to Codex. Its model field is empty and the line under it says it uses the model for Codex, gpt-6.3-astra. Under the fields the panel says what is in use now, Copilot with claude-sonnet-5.5, and what will be in use after saving, Codex with gpt-6.3-astra, and that the role's agents will start a fresh session because one tool cannot continue a session another tool made](diagrams/18-roles-and-models.png)
 
 - **Under each empty field** the panel says what the field falls back on,
   and works that out again as you type. Change a role's tool and the line
@@ -2285,8 +2251,8 @@ You decide whether to accept or change each suggestion.
   `sonnet` but reports the full name, and hammer blocks a turn whose
   reported model differs from the one asked for.
 
-The whole panel scrolls, so a short window or a large zoom never leaves the
-fields without room:
+The whole panel scrolls. This earlier Chrome capture shows the focused
+field at 400% zoom.
 
 ![The Roles and models panel in a window of 1500 by 950 at 400% zoom. The Peer writer's Model field has the keyboard and is fully visible, with claude-haiku-5.5 in it and the mark that it offers a list, the Tool field above it and the Effort field below](diagrams/21-roles-at-400-percent.png)
 
@@ -2298,8 +2264,9 @@ fields without room:
   has one. When another engine is already running the campaign, it queues
   the input and waits for that engine's turn.
 - `hammer agent show CAMPAIGN AGENT` prints the turn's input, calls to
-  hammer, outcome and reply. `--sent` adds everything hammer gave the tool for the
-  turn, which is the command it ran and the brief, `--output` adds what the
+  hammer, outcome and reply. `--sent` adds the recorded command and brief
+  and the guide files the brief names, as those files are now; they can
+  change between turns. `--output` adds what the
   tool said and did, `--list` lists every turn and the queued input,
   `--ledger` prints the notes, and `--json` prints what the page reads.
 - `hammer run CAMPAIGN --watch` prints one line when a turn starts and one
@@ -2331,49 +2298,6 @@ never an agent's whole work; `hammer agent show` reads that from the
 records. In Windows
 Terminal that history is 9,001 lines by default, is gone when the window
 closes, and has every agent interleaved.
-
-### The console, which is planned
-
-The console planned for Increment 4 is the engine's terminal with a prompt.
-It prints a line for each event, shows the coordinator's messages to you and
-the questions waiting for you, and takes a message for the coordinator or a
-command. The picture is a mockup with invented data, and its command names
-are illustrative.
-
-![Mockup of the proposed console: event lines, a coordinator message, a blocked agent, a question for the operator, and the operator's commands at a prompt](diagrams/14-console.png)
-
-A full-screen console with its own scrolling panes, one per agent, is not
-proposed. Python's standard library has no full-screen terminal library on
-Windows. One can be written with terminal escape sequences and direct key
-reading, but that is a second program to maintain and to test on every
-terminal the target machine might have. The browser view gives the same
-panes without it.
-
-One detail of the console is unsettled. A line-oriented program cannot hold
-a prompt at the bottom while lines print above it, so an event that arrives
-while you type appears in the middle of your line on screen, although what
-you typed is still read correctly. Holding events back while you type needs
-direct key reading.
-
-### Where a local server is not allowed
-
-The view needs a local program to listen on `127.0.0.1` and a browser to
-open that address. Policy on a locked-down machine may forbid either. Two
-ways to read the same records without a server are proposed and not built.
-
-`hammer watch CAMPAIGN [AGENT]` in another terminal would follow an agent as
-it works, and `hammer log CAMPAIGN AGENT [--turn N]` would print turns that
-are over, so you can page through them, search them or redirect them to a
-file. Both would read the turn's files and nothing else, using the code that
-already turns each tool's records into readable lines for the view.
-
-![Mockup of two spy consoles: hammer watch following a running turn line by line, and hammer log printing a failed turn with its input, its errors and the commands that act on it](diagrams/15-spy-console.png)
-
-`hammer report CAMPAIGN` would write the view as one HTML file with the data
-inside it, for reading only, and beside each agent the command to type for
-each intervention. A page opened from a file cannot replace the server: a
-browser does not let such a page read other files on the disk, and lets no
-page write any.
 
 ### What is not known
 
@@ -2450,66 +2374,59 @@ tool loads skills and whether or not the skill was installed there.
 `provenance.json` records these two as written for hammer, with the digest
 of each file, and the suite compares them as it does the copied ones.
 
-## What is designed and not built
-
-This section is the design the engine was built for, taken from the
-[plan](plans/001-peer-runtime/00-peer-runtime.md) and the
-[architecture](architecture.rst). Each part says what of it exists.
-
-### Who talks to whom
-
-![The designed runtime: operator, console, engine, campaign directory, coordinator and two pairs](diagrams/09-runtime-topology.png)
-
-An agent makes its request and ends its turn. The engine delivers the
-message in the recipient's next turn. That much is built, and
-[How agents work together](#how-agents-work-together) describes it. The
-first design had the agent run `hammer` commands that wrote request files;
-[Why requests in a reply still work](#why-requests-in-a-reply-still-work)
-says why that was given up. The console in the picture is not built: you
-read and decide on the page or with commands.
-
-### Why it is built this way
+## Why it is built this way
 
 The design answers what went wrong in the recorded use of the peer skills:
 
-| What went wrong | What the design does about it |
+| What went wrong | What hammer does about it |
 | --- | --- |
 | Workers ended a turn without reporting, 157 times | When a turn ends, the engine checks what that turn owed and says so in the next turn or to the operator |
-| Workers were left with a question nobody answered, 139 times | Only the engine waits; an unanswered question is a visible state on the console |
+| Workers were left with a question nobody answered, 139 times | Only the engine waits; every question is a recorded request, and one put to you waits on the page and in `hammer request list` until you answer it |
 | Succession reminders came from hooks that fired late or failed, with first generations reaching 198 turns | The engine starts every turn, so it counts them itself and needs no hook |
-| Quotas ran out and pairs had to move to other models in mid-run | Roles map to operator-defined profiles that can be changed during a run |
+| Quotas ran out and pairs had to move to other models in mid-run | Each role's tool and model are set in `config.toml` and can be changed during a run; an agent uses the new values from its next turn |
 | Long arguments and quoting failed on Windows | A prompt is a one-line pointer to a brief file |
 
-### A pair, as designed
+## What is not built
 
-![The designed sequence of turns for a pair, from independent positions to joint completion](diagrams/11-pair-sequence.png)
+hammer does not carry the whole peer working method. These parts of it are
+not built. The [archived plan](archive/plans/001-peer-runtime/00-peer-runtime.md)
+holds the design they come from; it is no longer kept current.
 
-The skills carry the judgment. The engine carries what the skills used to ask
-agents to remember: whose turn it is, which positions are frozen and how many
-rounds a disagreement has used.
-
-Built of this: a pair as a writer and a reviewer who share a task, the
-engine passing each report to the other, the count of rounds, and both
-positions going to whoever gave the task when three rounds bring no
-agreement. Not built: the independent positions at the start, which the
-picture shows each member taking before it sees the other's, a worktree
-for each pair, so all agents share the workspace, and the adapted peer
-skills.
-
-### What session renewal still lacks
-
-[A fresh session](#a-fresh-session-when-the-context-has-aged) is given the
-agent's records. A coordinator's brief also lists, at every turn and so in
-a fresh session too, the campaign's agents, the tasks it gave and the
-requests that wait for you, and an agent records a decision in its own
-ledger with a request of kind `note`. Still missing: a change of profile
-at renewal, and the sessions of each agent on a status board.
+- **A worktree for each pair.** All agents of a campaign work in its one
+  directory, so a coordinator gives writers different files.
+- **Independent positions.** [A pair](#a-pair) is a writer and a reviewer
+  who share a task: the engine passes each report to the other, counts the
+  rounds, and sends both positions to whoever gave the task when three
+  rounds bring no agreement. The peer method also has each member record
+  its position before it sees the other's, and hammer does not.
+- **The adapted peer skills.** `peer-implementation`, `peer-plan`,
+  `peer-review` and `successor` are not bundled, as
+  [The parts of hammer](#the-parts-of-hammer) explains.
+- **A console.** The design had one terminal with a prompt, in which you
+  talk to the coordinator and answer what waits for you. You read and
+  decide on the page or with commands instead.
+- **Reading a campaign where a local server is not allowed.** The page
+  needs a program that listens on `127.0.0.1` and a browser that opens that
+  address, and policy on a locked-down machine may forbid either. Every
+  intervention is still a command, and `hammer agent show` prints a turn
+  from its records, with `--output` what the tool said and did. hammer has
+  no command that keeps following a running turn in a second terminal, and
+  none that writes the page as a file to read without a server.
+- **Two parts of session renewal.**
+  [A fresh session](#a-fresh-session-when-the-context-has-aged) is given
+  the agent's records, and a coordinator's brief lists the campaign's
+  agents, the tasks it gave and the requests that wait for you at every
+  turn. Still missing: a change of profile at renewal, and the sessions of
+  each agent on a status board.
+- **Giving a failed turn to a troubleshooter**, described next.
 
 ### Troubleshooting agent
 
-When a turn fails, runs too long or ends without what it owed, a
-troubleshooting agent would be given the turn's record, asked for a
-diagnosis, and its answer delivered to the troubled agent as the input of
+The `troubleshooter` role exists: you or a coordinator can add an agent
+with it and give it work. What is not built is hammer using such an agent
+by itself. When a turn fails, runs too long or ends without what it owed, a
+troubleshooting agent would be given the turn's record and asked for a
+diagnosis, and its answer would be delivered to the troubled agent as the input of
 one new turn. It would be off unless a campaign has an agent with the
 `troubleshooter` role, would never change a model, effort or permission,
 and would not be used for a refused turn, where the agent cannot run and the
@@ -2532,7 +2449,7 @@ Everything below ran on Windows 11.
 | SysQ reads what hammer cannot, on each of the five tools | `tools/live_check.py --only decisions`: on Codex 0.180.0, Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122, with SysQ on the same tool as the agents, the five checks listed under [What each tool was seen to do](#what-each-tool-was-seen-to-do) passed, 25 of 25, and 5 of 5 in a campaign whose agents and SysQ ran on four different tools. 15 readings of SysQ were taken on the single tools and 3 in the mixed campaign, and no request was refused |
 | hammer asks SysQ, checks its answer and falls back as described | `SysQTests`, `KeptNameTests`, `SysQCommandTests`, `OwedTwiceTests` and `NumberTests` in `tests/test_requests.py`, 29 tests with scripted agents: restricted access for SysQ on Grok, a wrong header and a report in plain words read and carried out, a reading that waits in `suggest` and is applied or kept, new work that waits in `apply`, each check on an answer failing in turn (no answer, verdict `none`, a changed kind, a name or a line the agent did not write, a request the agent may not make), a failed turn of SysQ, a blocked SysQ, the setting `off`, an engine stopped between the steps, a reminder not sent twice, a number written in other than plain digits, the name and the role refused for an agent of yours, and the commands |
 | The page shows SysQ and its readings | Driven in Chrome 159 against a campaign run by the stand-in tool and set to `suggest`, 23 checks, which `docs/compatibility.rst` lists: the strip, the header, the card of a reading with the block as written, Apply and Keep as written and their commands, the way to SysQ's turn, SysQ's steering with Send off, a note saved, and no script error |
-| hammer reads, checks, holds, carries out and refuses requests as described | `tests/test_requests.py`, 41 tests covering the guide, the workspace named in each brief, access restrictions, every kind, the refusals, a block quoted as an example, a reply read twice, a report carried out twice, carrying on stopped partway, a task reminded and then silent, a failed turn told to whoever gave the task, a pair that agrees, one that is sent back and one that does not agree in three rounds, the limit and carrying on, approval with another tool, a decline and an answer. `RequestCommandTests` in `tests/test_commands.py` covers the commands and that each page action has one |
+| hammer reads, checks, holds, carries out and refuses requests as described | The other tests in `tests/test_requests.py`, covering the guide, the workspace named in each brief, access restrictions, every kind, the refusals, a block quoted as an example, a reply read twice, a report carried out twice, carrying on stopped partway, a task reminded and then silent, a failed turn told to whoever gave the task, a pair that agrees, one that is sent back and one that does not agree in three rounds, the limit and carrying on, approval with another tool, a decline and an answer. `RequestCommandTests` in `tests/test_commands.py` covers the commands and that each page action has one |
 | The page shows requests and decides them | Driven in Chrome 159 against a campaign run by the stand-in tool, 59 checks, which `docs/compatibility.rst` lists: the strip, the cards, approval, decline and answer by pointer and by keyboard, a refused decision said in the card, the tool and model of a new agent, held messages and "Let the agents carry on", the Work list, a pair finishing, the files a brief points to, 375 pixels and 400% zoom, no script error and no request leaving the machine |
 | A reply opens in full and closes again, and a turn's input opens on everything hammer sent | Driven in Chrome 159: 37 checks, which `docs/compatibility.rst` lists. `hammer agent show --sent` and what `/api/turn` carries are tested in `tests/test_commands.py` and `tests/test_view.py` |
 | What Grok says keeps its spaces, and its messages are set apart | `tests/test_launch.py` and `tests/test_view.py`, on records shaped as Grok 1.0.122 printed them in a turn of three messages. The corrected readers were run over that turn's record: the three messages read as three lines with their spaces, and the reply had a blank line between messages. Not repeated as a live turn |

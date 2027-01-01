@@ -9,15 +9,23 @@ an agent its input, and agents give each other work through hammer: a
 coordinator asks you for the agents it wants, gives them tasks and reads
 their reports. [Let agents work together](#7-let-agents-work-together)
 shows it. [How hammer works](how-it-works.md) says what is built and what
-is planned.
+is not.
 
-The transcripts in this guide are from real runs on Windows 11 with Python
-3.12.10 and Codex 0.180.0, in scratch directories under `D:\hammer-demo`.
-Only the file paths differ on your machine. The examples of interruptions
-were recorded before some messages were reworded, and are shown as hammer
-words them now. The status in "Let agents work together" was recorded
-before hammer had an agent of its own, and has the line hammer now prints
-about it. The run that shows that agent, SysQ, was on Claude Code 2.1.358.
+The transcripts of turns in this guide are from real runs made while hammer
+was being developed, on Windows 11 with Python 3.12.10 and Codex 0.180.0,
+in scratch directories under `D:\hammer-demo`. They were not made again
+for release 9000.42.1. Your paths, tool, model and the agents' words will
+differ, and so will two things hammer prints now: before a turn, `ask`
+says which access the campaign gives, and a status has a line each for
+access, agent tools and unreadable requests, as
+[Start a campaign](#3-start-a-campaign) shows. The examples of
+interruptions were recorded before some messages were reworded, and are
+shown as hammer words them now. The status in "Let agents work together"
+was recorded before hammer had an agent of its own, in a campaign with
+restricted access, and has the line hammer now prints about that agent.
+The run that shows that agent, SysQ, was on Claude Code 2.1.358. The
+output of `config` and of the commands in "Start a campaign", which need
+no AI tool, is from hammer 9000.42.1 on Python 3.12.10.
 
 hammer has been run on Windows only. On a Mac it is experimental: see
 [On a Mac](#on-a-mac-experimental).
@@ -40,15 +48,18 @@ You need:
 | The `src/hammer` folder | `python -m hammer`, from the folder that contains `hammer` |
 | hammer installed with `pip` | `hammer` |
 
-To make the single file on a machine that has this repository, run
+Download `hammer.pyz` from
+[release 9000.42.1](https://github.com/iokaio/hammer/releases/tag/9000.42.1).
+To make the file yourself on a machine that has this repository, run
 `python tools/build_pyz.py`. It writes `dist/hammer.pyz`, which you copy to
 the other machine.
 
 **Put `hammer.pyz` in a folder of its own, outside your code**, for example
 `C:\tools\hammer`. hammer keeps everything in one folder named `.hammer`
 beside the program: next to `hammer.pyz`, or at the top of a copy of the
-source folder. Copying the folder to another machine takes your campaigns
-with it, and removing the folder removes them.
+source folder. Only a hammer installed with `pip` keeps it in your home
+directory instead. Copying the folder to another machine takes your
+campaigns' records with it, and removing the folder removes them.
 [Where everything is kept](#where-everything-is-kept) has the details.
 
 `python` must be told where the file is, so the command depends on where
@@ -81,7 +92,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 Everything in this guide applies, with three differences:
 
 - **The command is `python3`**, and it must be Python 3.12 or later. The
-  `python3` that comes with Apple's developer tools is older. Check with
+  installed version depends on the machine. Check it with
   `python3 --version`.
 - **Paths are the Mac's.** Build and place the file like this:
 
@@ -101,14 +112,16 @@ Everything in this guide applies, with three differences:
 
 What has not been seen to work on a Mac: finding the AI tools, ending a
 turn's tool together with everything it started, the locks that keep two
-commands from writing at once, and the page's list of folders. A small real
-check of a tool you have is
-`python3 tools/live_check.py --model TOOL=MODEL`.
+commands from writing at once, and the page's list of folders.
+`python3 tools/live_check.py --model TOOL=MODEL` checks a tool you have
+with a series of short real turns, in a hammer home of its own. The turns
+use that tool's account.
 
 ## The short way
 
-Two commands cover most of what you will do. Both take the campaign from
-the directory you are in, so you rarely name one.
+Two commands cover most of what you will do. `hammer` alone opens a page
+on which you choose the campaign. `hammer ask` takes the campaign from the
+directory you are in, so you rarely name one.
 
 ### In your browser: `hammer`
 
@@ -143,7 +156,11 @@ delete files as you, even outside the project. Codex runs without its
 sandbox. Choose **Restricted** to keep each tool's own rules. An existing
 campaign shows its saved choice. If the record has none, it opens restricted.
 
-![The page hammer opens on: the campaigns there are, and a directory to start a new one in](diagrams/22-choose-campaign.png)
+The screenshots use invented campaigns and the test suite's stand-in
+for an AI tool. **Agent tools** lets agents make requests to hammer
+during a turn. It is separate from **Agent access**.
+
+![The chooser shows a restricted campaign and a new campaign with Full access and Agent tools on](diagrams/22-choose-campaign.png)
 
 Once you choose, the same `hammer` command runs that campaign's turns, and
 the page becomes the campaign's page. While no agent has had a turn it
@@ -157,7 +174,7 @@ the page it is done, and then covers what makes hammer work well: when to
 add agents, how to write an input, what an agent remembers and what a turn
 may do. Keep it beside the hammer page the first time.
 
-![The tutorial: before you start, and the first step of a first project](diagrams/25-tutorial.png)
+![The tutorial shows how to check access and agent tools before starting a project](diagrams/25-tutorial.png)
 
 The first time, the form that adds an agent also asks which AI tool to use,
 of those installed on this machine, and which model to ask it for. Click the
@@ -165,12 +182,21 @@ model field to choose from the names the tool itself lists, or type
 another model's full name. Both are saved for every campaign, and "Roles
 and models", at the top, changes them later.
 
-![A new campaign's page: getting started, and the form that adds the first agent asking for the AI tool and its model](diagrams/23-getting-started.png)
+Here the tool and model are already set. With no engine running,
+the strip shows how to start one.
+
+![The garden campaign before its engine starts, with three steps still to do and the Add an agent form open](diagrams/23-getting-started.png)
 
 Ctrl+C in the terminal stops the engine and the page. Run `hammer` again
-and open the campaign to carry on: nothing is lost.
+and open the campaign to see the saved turns. Check for blocked agents.
 
 ### In the terminal: `hammer ask`
+
+A first `ask` in a directory creates its campaign with full access: the
+agent can run commands and change files as you, also outside the project.
+To keep each tool's own rules, create the campaign first with
+`hammer campaign new NAME --restricted`, from that directory.
+[Start a campaign](#3-start-a-campaign) says what access means.
 
 From the directory the agent should work in:
 
@@ -287,10 +313,10 @@ shows a short list of its own and says which version it was read from.
 `hammer models` with no tool lists all five.
 
 ```text
-Set defaults.provider in D:\hammer-demo\live2-home\config.toml. It applies from each agent's next turn.
-Set models.codex in D:\hammer-demo\live2-home\config.toml. It applies from each agent's next turn.
+Set defaults.provider in D:\hammer-demo\guide\home\config.toml. It applies from each agent's next turn.
+Set models.codex in D:\hammer-demo\guide\home\config.toml. It applies from each agent's next turn.
 hammer does not check a model or effort name: a tool that does not accept it fails the turn and says so.
-Configuration: D:\hammer-demo\live2-home\config.toml
+Configuration: D:\hammer-demo\guide\home\config.toml
 Default tool: codex
 Models
   codex: gpt-6.3-astra
@@ -302,6 +328,7 @@ Roles
   coordinator: codex, model gpt-6.3-astra
   coordinator-reviewer: codex, model gpt-6.3-astra
   troubleshooter: codex, model gpt-6.3-astra
+  sys-q: codex, model gpt-6.3-astra
   peer-writer of pair set default: codex, model gpt-6.3-astra
   peer-reviewer of pair set default: codex, model gpt-6.3-astra
 Profiles
@@ -328,23 +355,28 @@ Create the campaign for a directory, its workspace, add an agent and give
 the agent its first input:
 
 ```sh
-hammer campaign new notes --workspace D:\hammer-demo\notes
+hammer campaign new notes --workspace D:\hammer-demo\guide\notes
 hammer agent add notes lead --role coordinator
 hammer agent send notes lead "Reply with the single word: ready"
 hammer campaign status notes
 ```
 
 ```text
-Created campaign notes in D:\hammer-demo\live2-home\campaigns\notes
-Its agents work in D:\hammer-demo\notes
+Created campaign notes in D:\hammer-demo\guide\home\campaigns\notes
+Its agents work in D:\hammer-demo\guide\notes
+Full access. Agents can run commands and change files as you outside the project. Codex runs without its sandbox. To restrict: hammer campaign allow-tools notes off
+Agent tools: on
 Next, add an agent: hammer agent add notes AGENT --role coordinator
 Added agent lead as coordinator: codex, model gpt-6.3-astra
 Next, give it work: hammer agent send notes lead "what to do"
 Queued input 001 for lead
 No engine is running this campaign. Start the turn: hammer run notes   (add --view to watch it in your browser)
 To take it back before then: hammer agent withdraw notes lead --input 1
-Campaign notes: workspace D:\hammer-demo\notes
+Campaign notes: workspace D:\hammer-demo\guide\notes
   lead: queued, coordinator, 0 turns
+Tools act without asking: yes   (hammer campaign allow-tools notes off)
+Agent tools: on   (hammer campaign agent-tools notes on | off)
+Requests hammer cannot read by its rules: read by SysQ, and a reading that passes hammer's checks is taken   (hammer campaign decisions notes off | suggest | apply)
 No engine is running this campaign. Queued input waits until you start one: hammer run notes
 ```
 
@@ -448,19 +480,17 @@ The turn's files: D:\hammer-demo\live2-home\campaigns\notes\agents\lead\turns\00
 how it ended and the input that waits, and `--ledger` prints the agent's
 notes.
 
-`--sent` adds everything hammer gave the tool for the turn. hammer gives a
-tool one command line, which tells it to read a brief, and the brief: a
-heading, one sentence saying that the agent runs one turn at a time, how
-to ask hammer for something, and your input. The first turn of a session
-carries that guide in full; later turns point to the file that holds it.
-A coordinator and the members of a pair are also pointed to a file that
-says how their role works, which is one of the skills hammer carries, and
-a coordinator's brief lists the campaign's agents, tasks and waiting
-requests. The first turn of a fresh session also carries the agent's
-ledger and its earlier turns. `--sent` prints each file the brief points
-to. The tool adds its own instructions, skills and tools, and hammer
-cannot see them. On the page, the button "Everything hammer sent" beside
-a turn's input shows the same.
+Use `--sent` or **Everything hammer sent** beside the turn's input to
+read the recorded command and brief. A refused turn may have no command.
+The brief names the workspace, gives the agent its input and explains
+how to make requests. On later turns with request blocks, it can point
+to a guide instead of repeating it. Coordinators and pair members also
+get a file with their role's instructions. **The linked files show
+their current contents.** hammer rewrites them as turns start.
+
+When hammer renews a session, the brief includes the original input, the
+ledger, the latest five turns in full and excerpts from earlier turns.
+The tool can add its own instructions and skills outside this record.
 
 ### 6. Watch and steer
 
@@ -662,11 +692,13 @@ it, and `hammer request show notes N` prints one in full.
 On the page a waiting request appears in the strip at the top. The card
 under the turn's reply has Approve and Decline or a box for your answer.
 
-![The page with four requests waiting: three new agents to approve, one of them open as a card, and a question to answer](diagrams/26-requests-waiting.png)
+![Two requests from lead with controls to approve or decline a new agent and to answer a question](diagrams/26-requests-waiting.png)
 
-**Tasks.** Every task owes a report. An agent that ends its turn without
-reporting is reminded once; if it is silent again, or its turn fails,
-whoever gave the task is told.
+**Tasks.** Every task owes a report. Once hammer has read the reply,
+it reminds an agent that completed a turn without reporting or asking
+a question. A question resets the reminder. A second such omission
+makes the task silent. Whoever assigned the task hears about silence
+and failed turns.
 
 ```sh
 hammer task list notes
@@ -739,11 +771,6 @@ answer each other without end while you are away.
 `hammer request carry-on notes` delivers what was held and starts the
 count again, and `hammer campaign limit notes N` sets another limit; 0
 holds every message for you.
-
-![The page with a message held at the limit, the list of tasks, and requests that were approved, declined and answered](diagrams/27-work-between-agents.png)
-
-The two pictures are of a campaign run on the stand-in tool of the test
-suite, with a limit of 5 so that a message is held.
 
 **What an agent cannot ask for.** No request changes what tools may do
 without asking, another agent's tool or model, or the limits, and none
@@ -875,7 +902,8 @@ hammer config set roles.sys-q.model claude-haiku-5-5
 
 You cannot send SysQ input; it takes that from hammer alone. A note is how
 you tell it what you want, and hammer gives it every note at each of its
-turns:
+turns. The command works once hammer has added SysQ to the campaign, and
+is refused before that, because the agent does not exist yet:
 
 ```sh
 hammer agent note notes sys-q "Read a header named result as outcome."
@@ -885,12 +913,9 @@ On the page SysQ is listed under Agents. A request it read says so, shows
 what the agent wrote and links to SysQ's turn, and a reading that waits
 has **Apply** and **Keep as written**:
 
-![The page with two readings by SysQ waiting: the strip names them, and the request under the reply shows what the agent wrote, how SysQ read it and the buttons Apply and Keep as written](diagrams/29-sysq-reading-waits.png)
+![SysQ suggests check-weight for the invalid task name Check Weight. Apply and Keep as written wait for the operator](diagrams/29-sysq-reading-waits.png)
 
-![SysQ selected on the page: the input hammer sent it, with the block hammer refused and the agent's whole reply, and the decision blocks it answered with](diagrams/30-sysq-turn.png)
-
-The two pictures are of a campaign run on the stand-in tool of the test
-suite, in `suggest` mode so that the readings wait.
+Even in `apply` mode, a reading that assigns work waits for you.
 
 SysQ runs in a folder of its own, not in the workspace, with a fresh
 session at every turn, and never with leave to use every tool, whatever
@@ -1004,7 +1029,7 @@ Campaign notes: workspace D:\hammer-demo\notes
 You have three choices:
 
 ```sh
-hammer agent retry notes lead                 # the same input, same session
+hammer agent retry notes lead                 # the same input, reuse the session if possible
 hammer agent retry notes lead --new-session   # the same input, in a fresh session given the agent's records
 hammer agent release notes lead               # do not deliver that input again
 ```
@@ -1114,8 +1139,8 @@ run again.
 
 ### The agent's session has grown old
 
-You do not need to do anything. After 40 turns, or after the tool has
-compacted the session 3 times, hammer starts the agent's next turn in a
+By default, after 40 turns or 3 compactions reported by the tool,
+hammer starts the agent's next turn in a
 fresh session and gives it the agent's original instructions, every note
 you recorded, a line for each earlier turn and the latest five turns in
 full. The agent keeps its name, its inbox and its history.
@@ -1146,7 +1171,7 @@ should:
 - read results with `--json`, which prints what the page itself reads:
   `hammer campaign status NAME --json` for the campaign, its agents and
   which of them are blocked and why, `hammer agent show NAME AGENT --json`
-  for one turn in full, what hammer gave the tool included as `sent`, with
+  for one turn with the command, brief and current guides under `sent`, with
   `--list` for the agent's turns, queued input and ledger, and with
   `--ledger` for the ledger alone, `hammer request list NAME --json` for
   the requests, which of them wait as `waiting`, which readings of SysQ
@@ -1158,9 +1183,17 @@ should:
 - go by the exit status: 0 means the command did what it says, 1 means it
   was refused, with the reason on standard error, and 2 means the command
   line was not understood. `hammer run` and `hammer ask` also end with 1
-  when a turn did not complete and its agent is blocked. `status` and
-  `show` end with 0 whatever they show, so read blocked agents from
-  `--json`;
+  when a turn did not complete and its agent is blocked, and `ask` when
+  you stop it with Ctrl+C. `status` and `show` end with 0 whatever state
+  the campaign is in, so read blocked agents from `--json`. Invalid
+  combinations of options or missing records can still give 1.
+  Before the first turn, plain `show` succeeds and `show --json` fails.
+  Use `show --list --json` to see the queue. A group named without an action, such as
+  `hammer campaign`, prints its help and ends with 0, and so does `hammer`
+  alone when it is not run in a terminal;
+- expect several inputs queued for one agent to be given to it together,
+  in one turn. A shared task is the exception: it is given alone, in a
+  turn of its own;
 - use `hammer campaign status NAME`, not `hammer status NAME`, where a
   campaign could share its name with a file in the directory: the short
   form reads a file of that name as a plan;
@@ -1184,40 +1217,23 @@ Everything hammer keeps is in one folder, as plain text:
 | hammer installed with `pip` | `.hammer` in your home directory |
 | Any of these, with `HAMMER_HOME` set | the directory `HAMMER_HOME` names |
 
-`hammer doctor` prints which one is in use. Nothing is written into the
-workspace by hammer itself, and nothing is written to your user profile
-unless hammer was installed with `pip`.
+`hammer doctor` prints which one is in use. hammer itself writes nothing
+into the workspace, and nothing to your user profile unless it was
+installed with `pip`. Two things outside that folder are not hammer's
+records. `hammer skills install` copies skills where you tell it, and by
+default that is the AI tool's personal skill folder, in your user profile.
+And each AI tool keeps its sessions in its own store: hammer records only
+which session an agent uses.
 
-```text
-config.toml                       the tool and model of each role (TOML)
-campaigns/notes/
-  campaign.json                   the workspace and the campaign's limits
-  config.toml                     this campaign's own values, if it has any
-  requests/001.json               one file for each request an agent made
-  requests/state.json             how many messages passed and which are held
-  tasks/read-readme.json          one file for each task
-  agents/lead/
-    agent.json                    the agent's state, session and counts
-    inbox/001.md                  input waiting for the next turn
-    ledger.md                     the notes you and the agent recorded
-    guide.md                      how the agent asks hammer for something
-    blocks.md                     how to ask if the agent tools do not answer
-    method.md                     how its role works, for a coordinator or a pair
-    turns/001/                    one directory for each turn
-      input/                      what the agent was given
-      brief.md                    the file the tool was told to read
-      command.json                the command hammer ran
-      mcp.started                 present if the AI tool initialized hammer's server
-      calls.json                  calls to hammer and their answers, if any
-      output.jsonl                everything the tool printed
-      result.json                 the outcome, the reply and the session
-      requests.json               request numbers for the turn and its reply blocks
-  agents/sys-q/                   SysQ, once hammer has needed it: the same files,
-                                  with your notes to it in ledger.md
-```
+The folder holds `config.toml` and one directory for each campaign, with
+its requests, its tasks and, for each agent, the inbox, the ledger and a
+directory for every turn.
+[Where a campaign lives](how-it-works.md#where-a-campaign-lives) lists
+every file. SysQ, once hammer has needed it, is an agent directory named
+`sys-q` like the others, with your notes to it in its `ledger.md`.
 
-**If you used an earlier copy of hammer**, from before it kept its data
-beside the program, its campaigns are in `.hammer` in your home directory,
+**If you used a copy of hammer from before release 9000.42.1** that kept
+its data in your home directory, its campaigns are in `.hammer` there,
 and a copy run from a file or a folder now looks beside itself instead. Stop the engine, then
 either move that folder beside the program or set `HAMMER_HOME` to it.
 `hammer doctor` then prints that folder, and `hammer campaign list` names
@@ -1228,6 +1244,14 @@ copy the folder that holds the program and `.hammer`. A campaign's
 workspace is recorded as a full path, so a campaign opens on the other
 machine only if its directory is at the same path there. The records are
 TOML, JSON and Markdown, so you can read them without hammer.
+
+Moving the records does not move the conversations. Each agent's session
+is in the AI tool's own store on the machine where it ran, so on the other
+machine the tool has no session to continue. Give each agent a fresh
+session built from its records, with `hammer agent renew NAME AGENT`
+before its next turn, or with `hammer agent retry NAME AGENT --new-session`
+if a turn has already failed there. A move between machines has not been
+tried.
 
 ## More
 
