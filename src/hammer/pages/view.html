@@ -224,6 +224,12 @@
         <label class="field"><span>Name: lower-case words joined by hyphens, for example lead</span><input type="text" id="add-name" autocomplete="off" spellcheck="false"></label>
         <label class="field"><span>Role: decides which tool and model its turns ask for</span><select id="add-role"></select></label>
         <label class="field" id="add-set-field" hidden><span>Pair set (empty: the set named default)</span><input type="text" id="add-set" autocomplete="off" spellcheck="false"></label>
+        <div id="add-choice" hidden>
+          <p class="soft" id="add-choice-why"></p>
+          <label class="field" id="add-tool-field"><span>AI tool</span><select id="add-tool"></select></label>
+          <label class="field" id="add-model-field"><span id="add-model-words">Model</span><input type="text" id="add-model" autocomplete="off" spellcheck="false"></label>
+          <p class="soft" id="add-model-note"></p>
+        </div>
         <button class="primary" id="add-agent">Add agent</button>
         <p id="add-said" role="status"></p>
       </div>
@@ -336,7 +342,7 @@
     </div>
   </div>
 </dialog>
-<datalist id="known-models"></datalist>
+<div id="model-lists" hidden></div>
 <script nonce="__NONCE__">
 "use strict";
 (function () {
@@ -636,7 +642,7 @@
       };
       step(on, on ? "An engine is running, so a turn starts as soon as an agent has input." : "Start an engine: no turn starts without one. The strip above has the command.");
       if (names.length) step(true, "This campaign has " + plural(names.length, "agent") + ": " + names.join(", ") + ".");
-      else step(false, "Add an agent: give it a name and a role under Agents.", "Go to Add an agent", () => { $("adding").open = true; $("add-name").focus(); });
+      else step(false, "Add an agent under Agents: give it a name and a role. The first time, the form also asks which AI tool and model to use.", "Go to Add an agent", () => { $("adding").open = true; $("add-name").focus(); });
       if (queued.length) step(true, "Input is queued for " + queued.join(", ") + ". " + (on ? "The turn starts within moments; what the tool does appears under Tool output, and the reply under Turns." : "The turn starts once an engine runs."));
       else step(false, selected ? "Tell " + selected + " what to do: type it under Steer " + selected + " and press Send." : "Then tell the agent what to do: type it under Steer and press Send.", selected ? "Go to the text box" : null, () => $("words").focus());
     }
@@ -705,6 +711,76 @@
     $("add-set-field").hidden = !(chosen && chosen.pair);
     // With no agent yet, adding one is the thing to do, so the form is open.
     if (!campaign.agents.length && !$("adding").dataset.opened) { $("adding").open = true; $("adding").dataset.opened = "yes"; }
+    // What the role's turns would ask for is read whenever the open form names another role or set.
+    const key = roles.value + "|" + ($("add-set-field").hidden ? "" : $("add-set").value.trim());
+    if ($("adding").open && adding.key !== key) { adding.key = key; readNeeds(key); }
+  }
+  // Where the chosen role has no tool or no model yet, the form asks for it, so a first agent needs nothing set beforehand.
+  const adding = { key: null, needs: null, pending: false, busy: false, modelTool: null };
+  const offered = { found: {}, asked: false };
+  // A model field offers the list of its own tool, and none while that list is not known.
+  const offer = (control, tool) => {
+    if (tool && offered.found[tool] && offered.found[tool].models.length) control.setAttribute("list", "models-of-" + tool);
+    else control.removeAttribute("list");
+  };
+  async function readNeeds(key) {
+    const [role, set] = key.split("|");
+    // Until the role's needs are known the form must not be sent: it would carry what another role was asked.
+    adding.pending = true;
+    adding.needs = null;
+    drawChoice();
+    let needs = null, problem = "";
+    try { needs = await ask("/api/needs?role=" + encodeURIComponent(role) + "&set=" + encodeURIComponent(set)); }
+    catch (error) { problem = error.message; }
+    if (adding.key !== key) return;
+    adding.pending = false;
+    adding.needs = needs;
+    if (problem) addSaid(problem, true);
+    drawChoice();
+  }
+  // The model that goes with a tool for the role being added: the role's own, else the one set for that tool.
+  const heldModel = (needs, tool) => needs.own_model || (tool && needs.models[tool]) || "";
+  function drawChoice() {
+    const needs = adding.needs, select = $("add-tool");
+    $("add-agent").disabled = adding.pending || adding.busy;
+    const wanted = !!needs && !(needs.tool && needs.model);
+    $("add-choice").hidden = !wanted;
+    if (!wanted) return;
+    askForModels();
+    $("add-tool-field").hidden = !!needs.tool;
+    if (!needs.tool) {
+      const options = [new Option("Choose a tool", "")].concat(campaign.tools.map((tool) => {
+        const found = offered.found[tool.key];
+        const option = new Option(tool.name + (found ? (found.ready ? "" : ": " + found.standing) : ": looking for it"), tool.key);
+        option.disabled = !found || !found.ready;
+        return option;
+      }));
+      const drawn = options.map((option) => option.text + option.disabled).join("|");
+      if (select.dataset.drawn !== drawn) {
+        const held = select.value;
+        select.replaceChildren(...options);
+        select.dataset.drawn = drawn;
+        select.value = options.some((option) => option.value === held && !option.disabled) ? held : "";
+      }
+    }
+    const tool = needs.tool || select.value;
+    const held = heldModel(needs, tool);
+    const found = tool ? offered.found[tool] : null;
+    const later = " You can change " + (needs.tool || needs.own_model ? "it" : "them") + " later under Roles and models.";
+    setText($("add-choice-why"), needs.tool
+      ? "No model is chosen yet for " + needs.tool + ", the tool this role uses. Choose one here: it becomes the model for " + needs.tool + " in every campaign." + later
+      : needs.own_model
+        ? "No AI tool is chosen yet. Choose one here: it becomes the default for every campaign." + later
+        : "No AI tool and model are chosen yet. Choose them here: they become the default for every campaign." + later);
+    // What is typed for one tool is never carried to another.
+    if (adding.modelTool !== tool) { $("add-model").value = ""; adding.modelTool = tool; }
+    $("add-model-field").hidden = !!held;
+    setText($("add-model-words"), tool ? "Model for " + tool + ": choose from its list, or type one" : "Model: choose the tool first");
+    $("add-model").disabled = !tool;
+    offer($("add-model"), tool);
+    // The tool's own list needs no remark; hammer's own suggestions and a tool that could not be asked say so.
+    setText($("add-model-note"), held ? "The model for " + (needs.own_model ? "this role" : tool) + " is already set: " + held + "."
+      : !tool ? "" : !found ? "Asking " + tool + " for its models." : found.failed || (found.models.length && !found.listed) ? found.source : "");
   }
   const addSaid = (text, bad) => { $("add-said").className = bad ? "bad" : ""; $("add-said").textContent = text || ""; };
   async function addAgent() {
@@ -712,11 +788,26 @@
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) { addSaid("An agent's name is lower-case words joined by single hyphens, for example lead.", true); $("add-name").focus(); return; }
     const change = { action: "add", agent: name, role: $("add-role").value };
     if (!$("add-set-field").hidden && $("add-set").value.trim()) change.set = $("add-set").value.trim();
+    // The form is sent only for the role and set whose needs it shows.
+    const key = $("add-role").value + "|" + ($("add-set-field").hidden ? "" : $("add-set").value.trim());
+    if (adding.pending || adding.busy || adding.key !== key) { drawAdding(); return; }
+    if (!$("add-choice").hidden) {
+      const needs = adding.needs, tool = needs.tool || $("add-tool").value;
+      if (!tool) { addSaid("Choose the AI tool this agent's turns run on.", true); $("add-tool").focus(); return; }
+      const model = heldModel(needs, tool) ? "" : $("add-model").value.trim();
+      if (!heldModel(needs, tool) && !model) { addSaid("Choose the model to ask " + tool + " for, from the list or by typing its name.", true); $("add-model").focus(); return; }
+      // The tool the form showed goes with it, so hammer can refuse when the role's tool has changed meanwhile.
+      change.tool = tool;
+      if (model) change.model = model;
+    }
+    adding.busy = true;
     $("add-agent").disabled = true;
     addSaid("Adding " + name + ".");
     try {
       const answer = await ask("/api/action", change);
       $("add-name").value = "";
+      $("add-model").value = "";
+      adding.key = null;
       addSaid("");
       $("adding").open = false;
       await refresh();
@@ -725,11 +816,21 @@
       $("words").focus();
     } catch (error) {
       addSaid(error.message, true);
-    } finally { $("add-agent").disabled = false; }
+      // What the role needs may have changed since the form asked.
+      adding.key = null;
+    } finally {
+      adding.busy = false;
+      $("add-agent").disabled = adding.pending;
+      drawAdding();
+    }
   }
   $("add-role").addEventListener("change", () => { if (campaign) drawAdding(); });
+  $("add-set").addEventListener("change", () => { if (campaign) drawAdding(); });
+  $("add-tool").addEventListener("change", () => { addSaid(""); drawChoice(); });
+  $("add-model").addEventListener("input", () => addSaid(""));
+  $("adding").addEventListener("toggle", () => { adding.key = null; if (campaign) drawAdding(); });
   $("add-agent").addEventListener("click", addAgent);
-  [$("add-name"), $("add-set")].forEach((box) => box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addAgent(); } }));
+  [$("add-name"), $("add-set"), $("add-model")].forEach((box) => box.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addAgent(); } }));
 
   // What is typed for one agent stays with that agent.
   function choose(name) {
@@ -1193,8 +1294,43 @@
     return "Empty: the tool's own effort.";
   }
 
+  // One list for each tool, which every model field for that tool offers.
+  function drawModelLists() {
+    $("model-lists").replaceChildren(...Object.values(offered.found).map((found) => {
+      const list = make("datalist");
+      list.id = "models-of-" + found.tool;
+      found.models.forEach((name) => list.append(new Option(name === found.default ? found.tool + " calls this its default" : "", name)));
+      return list;
+    }));
+    const note = $("models-note");
+    if (!note) return;
+    const own = Object.values(offered.found).filter((found) => found.failed || (!found.listed && found.models.length));
+    const waiting = campaign.tools.length - Object.keys(offered.found).length;
+    setText(note, "Each model field offers names to choose from: click an empty one, or start typing. They are suggestions: you can name any other model by its full name, and a tool may refuse a name it lists if your account cannot use it."
+      + (waiting > 0 ? " Asking " + plural(waiting, "tool") + " for " + (waiting === 1 ? "its" : "their") + " models." : "")
+      + own.map((found) => " " + found.source).join(""));
+  }
+  // Each tool is asked for its models, and whether it can run turns here, once for as long as the page is open.
+  function askForModels() {
+    if (offered.asked || !campaign) return;
+    offered.asked = true;
+    campaign.tools.forEach(async (tool) => {
+      let found;
+      try { found = await ask("/api/models?tool=" + encodeURIComponent(tool.key)); }
+      catch (error) { found = { tool: tool.key, models: [], default: null, listed: false, failed: true, source: "hammer could not ask " + tool.key + " for its models: " + error.message, ready: false, standing: "hammer could not ask about it" }; }
+      offered.found[tool.key] = found;
+      drawModelLists();
+      if (settings.data) markChanges();
+      drawChoice();
+    });
+  }
+
   function markChanges() {
     const changed = changedFields();
+    settings.fields.forEach((field) => {
+      if (field.key.startsWith("models.")) offer(field.control, field.key.slice(7));
+      else if (field.key.endsWith(".model")) offer(field.control, effective(field.key.slice(0, -6)).tool);
+    });
     $("settings-save").disabled = !changed.length || settings.busy;
     $("settings-discard").disabled = !changed.length || settings.busy;
     settings.fields.forEach((field) => field.box.classList.remove("changed"));
@@ -1234,7 +1370,7 @@
       control.type = "text";
       control.autocomplete = "off";
       control.spellcheck = false;
-      if (key.endsWith(".model") || key.startsWith("models.")) control.setAttribute("list", "known-models");
+      // markChanges names the list of models it offers, which follows the tool chosen.
     }
     const written = savedValue(settings.scope, key);
     control.value = written;
@@ -1272,7 +1408,9 @@
     const row = make("div", "fields");
     row.append(field(defaults, "Default tool", "defaults.provider", data.tools));
     data.models.forEach((model) => row.append(field(defaults, "Model for " + model.tool, "models." + model.tool)));
-    defaults.append(row);
+    const note = make("p", "soft");
+    note.id = "models-note";
+    defaults.append(row, note);
     body.append(defaults);
 
     const drawRole = (role) => {
@@ -1333,11 +1471,9 @@
     if (data.profile_agents.length) body.append(make("p", "soft", "These agents take their tool and model from a named profile in the file, not from a role: " + data.profile_agents.join(", ") + "."));
 
     settings.fields.forEach((item) => { if (typed.has(item.key)) item.control.value = typed.get(item.key); });
-    const models = new Set();
-    data.models.forEach((model) => { ["home", "campaign"].forEach((place) => { if (model[place]) models.add(model[place]); }); });
-    data.roles.forEach((role) => { ["home", "campaign"].forEach((place) => { if (role[place] && role[place].model) models.add(role[place].model); }); });
-    $("known-models").replaceChildren(...Array.from(models).sort().map((model) => new Option(model, model)));
+    drawModelLists();
     markChanges();
+    askForModels();
     if (held) {
       const again = settings.fields.find((item) => item.key === held);
       if (again) again.control.focus();
@@ -1389,6 +1525,8 @@
       const answer = await ask("/api/settings", { scope: settings.scope, changes: changes, seen: seen });
       // What was sent is what the file holds now. Anything typed since then is a new change.
       settings.fields.forEach((item) => { if (item.key in changes) item.was = changes[item.key]; });
+      // The form that adds an agent reads again what its role still needs.
+      adding.key = null;
       const failed = await loadSettings();
       settingsSaid(failed ? answer.message + " The panel could not be read again (" + failed + "), so it shows what you saved; close and open it to read the files." : answer.message, !!failed);
       refresh();

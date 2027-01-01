@@ -94,11 +94,12 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("0 of 3 installed by hammer", output)
         self.assertIn("\nData: ", output)
         self.assertIn("set HAMMER_HOME to keep it elsewhere", output)
-        # With no tool chosen yet, the last line is the command that chooses this one.
+        # With no tool chosen yet, the last lines are the commands that choose this one and list its models.
         self.assertTrue(
             output.rstrip().endswith(
                 "Ready to launch turns with: Copilot.\n"
-                "Next, choose the tool and its model: hammer config set defaults.provider copilot   then   hammer config set models.copilot MODEL"
+                "Next, choose the tool and its model: hammer config set defaults.provider copilot   then   hammer config set models.copilot MODEL\n"
+                "The model names copilot offers: hammer models copilot"
             ),
             output,
         )

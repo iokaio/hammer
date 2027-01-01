@@ -67,11 +67,11 @@
 
   <h2 id="before">Before you start</h2>
   <p>You need one AI command-line tool that already works in your terminal and is signed in. <code>hammer doctor</code> lists the tools hammer found on this machine and says whether each is ready.</p>
-  <p>hammer must know which tool to run and which model to ask it for. The first time you run <code>hammer</code> in a terminal it asks you. To change the answer later, use <strong>Roles and models</strong> on the hammer page, or type:</p>
+  <p>hammer must know which tool to run and which model to ask it for. The first time you add an agent, the form asks for both and offers the models the tool lists. To change the answer later, use <strong>Roles and models</strong> on the hammer page, or type:</p>
   <pre>hammer config set defaults.provider TOOL
 hammer config set models.TOOL MODEL</pre>
   <p>hammer has been run on Windows only. On a Mac it is experimental: it is written to work there and has not been run there.</p>
-  <p>MODEL is a model's name exactly as the tool itself accepts it. hammer keeps no list of models, so a mistyped name is found only when a turn asks for it. That turn is refused and says why.</p>
+  <p>MODEL is a model's name exactly as the tool itself accepts it. <code>hammer models TOOL</code> lists names to choose from, and the model fields on the page offer the same names. They are suggestions: hammer accepts any name, so a mistyped one is found only when a turn asks for it. That turn is refused and says why.</p>
 
   <h2 id="first">Your first project</h2>
 
@@ -86,6 +86,7 @@ hammer config set models.TOOL MODEL</pre>
     <h3>2. Add an agent</h3>
     <p class="where">Under Agents, "Add an agent".</p>
     <p>Name it <code>lead</code> and give it the role Coordinator. An agent is a named worker. Its role decides which tool and model its turns ask for. What the agent actually does comes from what you tell it.</p>
+    <p>The first time, the form also asks for the AI tool and its model. Choose a tool that is installed, then click the model field and pick one of the names the tool lists, or type another. Your choice is saved for every campaign.</p>
   </div>
 
   <div class="step">

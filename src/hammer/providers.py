@@ -7,14 +7,21 @@ recorded evidence, used to tell the operator where they stand; it never gates
 a run by itself.
 """
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass, field
 
 PROBE_TIMEOUT_SECONDS = 30
+# Listing models is asked for while the operator waits at a question.
+MODELS_TIMEOUT_SECONDS = 15
+# No list a tool prints is offered beyond this many names.
+MODELS_LIMIT = 60
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 
 def flag(name):
@@ -50,11 +57,33 @@ class Provider:
     # What has not been observed working for this provider, shown wherever
     # hammer calls it ready.
     unverified: str | None = None
+    # Arguments that make the tool print the models it offers, or None when
+    # it has no such command.
+    models_args: tuple[str, ...] | None = None
+    # Model names to suggest when the tool does not list its own, with the
+    # version they were read from. They are suggestions and nothing more: a
+    # turn asks for the model the operator set, whatever this holds.
+    known_models: tuple[str, ...] = ()
+    known_models_from: str | None = None
 
     @property
     def executable(self):
         return self.executables[0]
 
+
+# Claude Code's models by their full names: the current one of each kind, then
+# the one before it. Each ran two turns through hammer on Claude Code 2.1.358
+# and was reported back under the same name.
+CLAUDE_MODELS = (
+    "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-haiku-5-5",
+    "claude-fable-5-1",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-4-5",
+)
 
 PROVIDERS = (
     Provider(
@@ -82,6 +111,9 @@ PROVIDERS = (
         },
         required=("json-output", "resume", "resume/json-output"),
         baseline="0.180.0",
+        models_args=("debug", "models"),
+        known_models=("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"),
+        known_models_from="Codex 0.180.0",
     ),
     Provider(
         "copilot",
@@ -104,6 +136,32 @@ PROVIDERS = (
         # Copilot may otherwise run a newer downloaded build than the one
         # installed. Older builds ignore the variable.
         environment={"COPILOT_AUTO_UPDATE": "false"},
+        # Copilot has no command for its models; its help on configuration
+        # lists the names the model setting takes.
+        models_args=("help", "config"),
+        known_models=(
+            "claude-sonnet-5.5",
+            "claude-sonnet-5",
+            "claude-fable-5.2",
+            "claude-fable-5.1",
+            "claude-opus-5.5",
+            "claude-opus-4.8",
+            "claude-haiku-5.5",
+            "claude-haiku-4.5",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "mai-code-2",
+            "mai-code-2-flash",
+            "mai-code-1.1-flash",
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            "grok-4.7",
+            "grok-4.6",
+        ),
+        known_models_from="Copilot 1.0.125",
     ),
     Provider(
         "claude",
@@ -122,6 +180,12 @@ PROVIDERS = (
         },
         required=("prompt", "json-output", "verbose", "resume"),
         baseline="2.1.358",
+        # Claude Code prints no list of models. It also takes short names
+        # such as "opus", but reports the full name, and a turn whose
+        # reported model differs from the one asked for is blocked: so only
+        # full names are suggested.
+        known_models=CLAUDE_MODELS,
+        known_models_from="Claude Code 2.1.358",
     ),
     Provider(
         "antigravity",
@@ -138,6 +202,18 @@ PROVIDERS = (
         },
         required=("prompt", "json-output", "resume"),
         baseline="1.6.5",
+        models_args=("models",),
+        known_models=(
+            "gemini-4-neon-high",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-low",
+            "gemini-4-carbon-high",
+            "gemini-4-carbon-medium",
+            "gemini-4-carbon-low",
+            "claude-opus-5-5-high",
+            "claude-sonnet-5-5-high",
+        ),
+        known_models_from="Antigravity 1.6.7",
     ),
     Provider(
         "grok",
@@ -159,6 +235,9 @@ PROVIDERS = (
         },
         required=("prompt", "json-output", "resume"),
         baseline="1.0.122",
+        models_args=("models",),
+        known_models=("grok-4.7", "grok-4.7-build-fast", "grok-4.6"),
+        known_models_from="Grok 1.0.122",
     ),
 )
 
@@ -226,7 +305,7 @@ class Probe:
         return f"at or above baseline {self.provider.baseline}"
 
 
-def _run(argv, environment):
+def _run(argv, environment, timeout=PROBE_TIMEOUT_SECONDS):
     """Run a probe command; return (output, problem)."""
     try:
         done = subprocess.run(
@@ -235,12 +314,12 @@ def _run(argv, environment):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env={**os.environ, **environment},
-            timeout=PROBE_TIMEOUT_SECONDS,
+            timeout=timeout,
             encoding="utf-8",
             errors="replace",
         )
     except subprocess.TimeoutExpired:
-        return "", f"{' '.join(argv[1:])} did not finish within {PROBE_TIMEOUT_SECONDS} seconds"
+        return "", f"{' '.join(argv[1:])} did not finish within {timeout} seconds"
     except OSError as exc:
         return "", f"{' '.join(argv[1:])} could not run: {exc}"
     if done.returncode != 0:
@@ -274,3 +353,131 @@ def probe(item, run=_run):
         },
         problems=tuple(problems),
     )
+
+
+@dataclass(frozen=True)
+class Models:
+    """Model names to offer for one tool.
+
+    They are suggestions: the operator may name any model the tool accepts,
+    and hammer asks for none the operator did not choose.
+    """
+
+    provider: Provider
+    names: tuple[str, ...] = ()
+    # The one the tool itself calls its default, when it says.
+    default: str | None = None
+    # True when the installed tool printed these names itself, just now.
+    listed: bool = False
+    # Why the tool's own list is not what is offered.
+    why: str | None = None
+
+    @property
+    def source(self):
+        """Where the names come from, as a sentence without its full stop."""
+        key = self.provider.key
+        if self.listed:
+            return f"{key} lists these itself"
+        if not self.names:
+            return f"{self.why}, and hammer has no names to suggest for it"
+        return f"{self.why}, so these are hammer's own suggestions, read from {self.provider.known_models_from}; they may be out of date"
+
+
+def _codex_models(text):
+    """Codex prints its catalog as JSON; the models it shows in its own list, in its order."""
+    try:
+        catalog = json.loads(text[text.find("{") : text.rfind("}") + 1])
+    except ValueError:
+        return [], None
+    entries = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(entries, list):
+        return [], None
+    shown = [entry for entry in entries if isinstance(entry, dict) and entry.get("visibility") == "list" and isinstance(entry.get("slug"), str)]
+    shown.sort(key=lambda entry: entry["priority"] if isinstance(entry.get("priority"), (int, float)) else float("inf"))
+    return [entry["slug"] for entry in shown], None
+
+
+def _copilot_models(text):
+    """Copilot's help on configuration: the quoted names listed under its ``model`` setting."""
+    names, inside = [], False
+    for line in text.splitlines():
+        if re.match(r"\s*`model`:", line):
+            inside = True
+        elif inside:
+            match = re.fullmatch(r'\s*-\s+"([^"]+)"\s*', line)
+            if match:
+                names.append(match[1])
+            elif names or line.strip():
+                break
+    return names, None
+
+
+def _antigravity_models(text):
+    """Antigravity prints one model to a line: its name, a tab, its title."""
+    return [line.split("\t", 1)[0].strip() for line in text.splitlines() if "\t" in line], None
+
+
+def _grok_models(text):
+    """Grok prints its models as a bulleted list and marks its default."""
+    names, default = [], None
+    for line in text.splitlines():
+        match = re.fullmatch(r"\s*[*-]\s+(\S+)(\s+\(default\))?\s*", line)
+        if match:
+            names.append(match[1])
+            default = match[1] if match[2] else default
+    return names, default
+
+
+_MODEL_READERS = {"codex": _codex_models, "copilot": _copilot_models, "antigravity": _antigravity_models, "grok": _grok_models}
+
+
+def _run_briefly(argv, environment):
+    return _run(argv, environment, MODELS_TIMEOUT_SECONDS)
+
+
+def models(item, run=_run_briefly):
+    """Return the model names to offer for a tool: its own list where it prints one, else hammer's suggestions."""
+
+    def suggested(why):
+        return Models(item, item.known_models, why=why)
+
+    if not item.models_args or item.key not in _MODEL_READERS:
+        return suggested(f"{item.key} has no command that lists its models")
+    path = locate(item)
+    if not path:
+        return suggested(f"{item.key} is not installed here")
+    asked = f"{item.executable} {' '.join(item.models_args)}"
+    output, problem = run([path, *item.models_args], item.environment)
+    if problem:
+        return suggested(f"{item.key} did not list its models ({problem})")
+    found, default = _MODEL_READERS[item.key](output)
+    names = tuple(dict.fromkeys(name for name in found if _MODEL_NAME.fullmatch(name)))[:MODELS_LIMIT]
+    if not names:
+        return suggested(f"{asked} printed no model names hammer could read")
+    return Models(item, names, default=default if default in names else None, listed=True)
+
+
+class Once:
+    """Keeps what was asked of each tool, so a tool is asked once however many ask at the same moment."""
+
+    def __init__(self):
+        self.found = {}
+        self._locks = {}
+        self._guard = threading.Lock()
+
+    def get(self, key, ask):
+        with self._guard:
+            lock = self._locks.setdefault(key, threading.Lock())
+        # Whoever comes second for a tool waits for the first and is given its answer.
+        with lock:
+            if key not in self.found:
+                self.found[key] = ask()
+            return self.found[key]
+
+
+_OFFERED = Once()
+
+
+def offered(item):
+    """The same as ``models``, asked of the tool once for as long as this program runs."""
+    return _OFFERED.get(item.key, lambda: models(item))

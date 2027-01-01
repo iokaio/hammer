@@ -595,7 +595,7 @@ def settle_role(files, role, set_name=None):
     if not model:
         raise StoreError(
             f"no model is set for {label}: set {where}.model or models.{provider} in {places}",
-            hint=f"hammer config set models.{provider} MODEL   (MODEL is a model name as {provider} itself accepts it)",
+            hint=f"hammer config set models.{provider} MODEL   (hammer models {provider} lists names to choose from)",
         )
     return Profile(label, provider, model, chosen.get("effort"))
 
@@ -633,7 +633,7 @@ def configuration_template():
         "# To set something, remove the # in front of its line and put the value",
         "# between the quotes. The same can be done with `hammer config set` and",
         "# from the Roles and models panel of `hammer view`; both keep the comments.",
-        "# hammer ships no model names: they change, and each machine has its own.",
+        "# `hammer models TOOL` lists names to choose from; any other the tool accepts works.",
         "# Write a model's name the way the tool's own model option accepts it.",
         "",
         "# The tool a role uses when it names none: " + ", ".join(tools) + ".",

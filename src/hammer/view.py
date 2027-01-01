@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION_LINE, engine, providers, records, store
+from . import VERSION_LINE, engine, launch, providers, records, store
 
 ADDRESS = "127.0.0.1"
 TOKEN_HEADER = "X-Hammer-Token"
@@ -136,6 +136,8 @@ def state(campaign):
         "agents": agents,
         # What the page offers when an agent is added.
         "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.ALL_ROLES],
+        # The tools hammer knows; whether each is installed is asked for when the page needs it.
+        "tools": [{"key": item.key, "name": item.name} for item in providers.PROVIDERS],
         "version": VERSION_LINE,
         # Where everything hammer keeps is: the page says so, as hammer doctor does.
         "data": str(campaign.home),
@@ -343,17 +345,80 @@ def output(campaign, name, number, offset):
     return {"events": events, "offset": after, "more": more, "outcome": outcome, "reason": reason}
 
 
-def add(campaign, name, role, pair_set=None):
-    """Add an agent with a role, as ``hammer agent add`` does; return what to tell the operator."""
+def needs(campaign, role, pair_set=None):
+    """Return what a role's turns would ask for, so the form that adds an agent asks only for what is missing.
+
+    ``tool`` is the role's own tool, else the default one, and ``model`` the
+    model its turns would ask that tool for; each is None where none is
+    set. ``own_model`` is the model the role itself names, which goes with
+    whichever tool is chosen, and ``models`` the model set for each tool.
+    """
+    store.check_role(role, pair_set or None)
+    found = store.configuration(store.configuration_files(campaign.home, campaign))
+    if role in store.PAIR_ROLES:
+        name = pair_set or store.DEFAULT_SET
+        if name != store.DEFAULT_SET and name not in found.pairs:
+            raise store.StoreError(f"no pair set named {name}; pair sets defined: {', '.join(sorted({store.DEFAULT_SET, *found.pairs}))}")
+        chosen = found.pairs.get(name, {}).get(store.PAIR_ROLES[role], {})
+    else:
+        chosen = found.roles.get(role, {})
+    tool = chosen.get("provider") or found.default_provider or None
+    own = chosen.get("model") or None
+    return {"tool": tool, "model": own or (found.models.get(tool) if tool else None) or None, "own_model": own, "models": dict(found.models)}
+
+
+def add(campaign, name, role, pair_set=None, tool=None, model=None):
+    """Add an agent with a role, as ``hammer agent add`` does; return what to tell the operator.
+
+    ``tool`` is the tool the form showed for the role, whether the role had
+    it or the operator chose it there, and ``model`` the model the operator
+    chose there. What the role lacked is saved for every campaign first, as
+    ``hammer config set`` saves it. Nothing that is already set is ever
+    replaced, and nothing is saved unless the agent can then be added.
+    """
     if not role:
         raise store.StoreError(f"choose a role for the agent: one of {', '.join(store.ALL_ROLES)}")
+    saved = ""
+    if tool or model:
+        stale = "nothing was saved. Look at the form again and add the agent"
+        store.check_name("agent", name)
+        if store.agent_directory(campaign, name).exists():
+            raise store.StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
+        now = needs(campaign, role, pair_set or None)
+        if tool and now["tool"] and tool != now["tool"]:
+            raise store.StoreError(f"this role's tool is now {now['tool']}, and the form showed {tool}; {stale}")
+        using = now["tool"] or tool
+        if not using:
+            raise store.StoreError("choose the AI tool this agent's turns run on; nothing was saved")
+        # The model that goes with the tool in use, which may be set for a tool that was not the default.
+        held = now["own_model"] or now["models"].get(using)
+        if not held and not model:
+            raise store.StoreError(f"choose the model to ask {using} for; nothing was saved")
+        if model and held and model != held:
+            raise store.StoreError(f"the model for {using} is already set, to {held}, and the form asked for {model}; {stale}")
+        changes = {} if now["tool"] or not tool else {"defaults.provider": tool}
+        if not held:
+            changes[f"models.{using}"] = model
+        # What is saved leaves the role with a tool and a model, and every other reason to refuse the agent was looked for above.
+        if changes:
+            path = store.configuration_files(campaign.home)[0]
+            for key, value in changes.items():
+                store.check_setting(key, value)
+            if not path.exists():
+                try:
+                    store.create_configuration(campaign.home)
+                except store.StoreError:
+                    pass  # Someone else made the file this moment; what it holds is checked next.
+            # None of these was set when the form was answered; one that is set by now was set by someone else.
+            store.set_values(path, changes, {key: None for key in changes})
+            saved = f"Saved for every campaign: {', '.join(f'{key} {value}' for key, value in changes.items())}. You can change them under Roles and models. "
     try:
         agent = store.add_agent(campaign, name, None, role, pair_set or None)
     except store.StoreError as exc:
         # A role with no tool or model is put right from this same page.
-        raise store.StoreError(f"{exc}. Roles and models, at the top of this page, sets it" if exc.hint else str(exc)) from None
+        raise store.StoreError(f"{exc}. Choose them in this form, or under Roles and models at the top of this page" if exc.hint else str(exc)) from None
     profile = store.assignment(campaign, agent)
-    return f"Added agent {name} as {store.assigned(agent)}: {profile.provider}, model {profile.model}. Type what it should do and press Send."
+    return f"{saved}Added agent {name} as {store.assigned(agent)}: {profile.provider}, model {profile.model}. Type what it should do and press Send."
 
 
 def withdraw(campaign, name, number=None):
@@ -437,6 +502,50 @@ def settings(campaign):
         ],
         "roles": roles,
         "profile_agents": [agent["name"] for agent in agents if not agent.get("role")],
+    }
+
+
+_STANDING = providers.Once()
+
+
+def standing(item):
+    """Return why the tool cannot run turns here, or None when it can. The tool is asked once while this program runs."""
+
+    def ask():
+        result = providers.probe(item)
+        if not result.path:
+            return "not found on this machine"
+        if not launch.implemented(item.key):
+            return "hammer cannot run turns on it yet"
+        if not result.ready:
+            return "found, but it cannot run turns; hammer doctor says why"
+        return None
+
+    return _STANDING.get(item.key, ask)
+
+
+def tool(key):
+    """Return what the page shows of one tool: the models it offers and whether it can run turns here."""
+    answer = models(key)
+    problem = standing(providers.provider(key))
+    return {**answer, "ready": problem is None, "standing": problem}
+
+
+def models(tool):
+    """Return the model names to offer for one tool, and where they come from, as a model field's list shows them."""
+    try:
+        item = providers.provider(tool)
+    except ValueError as exc:
+        raise store.StoreError(str(exc)) from None
+    found = providers.offered(item)
+    return {
+        "tool": item.key,
+        "name": item.name,
+        "models": list(found.names),
+        "default": found.default,
+        # True when the installed tool printed the names itself; otherwise they are hammer's own suggestions.
+        "listed": found.listed,
+        "source": f"{found.source[0].upper()}{found.source[1:]}.",
     }
 
 
@@ -639,6 +748,8 @@ class Viewer:
             answer = state(self.campaign) if self.campaign else {"campaign": None, "projects": projects(self.home, self.here), "here": self.here, "version": VERSION_LINE, "data": str(self.home), "time": store.now()}
         elif parsed.path == "/api/places" and self.choosing and self.campaign is None:
             answer = places(self.home, query.get("path") or self.here)
+        elif parsed.path == "/api/models":
+            answer = tool(query.get("tool", ""))
         elif self.campaign is None:
             raise Refused(409, "no campaign is chosen yet; choose one on this page first")
         elif parsed.path == "/api/agent":
@@ -651,6 +762,8 @@ class Viewer:
             answer = queued(self.campaign, query.get("name", ""), number("number"))
         elif parsed.path == "/api/settings":
             answer = settings(self.campaign)
+        elif parsed.path == "/api/needs":
+            answer = needs(self.campaign, query.get("role", ""), query.get("set", ""))
         else:
             raise Refused(404, "there is nothing at this address")
         return 200, "application/json", json.dumps(answer).encode("utf-8"), {}
@@ -694,11 +807,11 @@ class Viewer:
         else:
             turn_seen, queued_input = asked.get("turn"), asked.get("input")
             counts = all(value is None or (type(value) is int and value > 0) for value in (turn_seen, queued_input))
-            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text", "role", "set")) or not counts:
-                raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set and the number of the turn or queued input it is about")
+            if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text", "role", "set", "tool", "model")) or not counts:
+                raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set, a tool, a model and the number of the turn or queued input it is about")
             action, name = asked.get("action", ""), asked.get("agent", "")
             if action == "add":
-                message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""))
+                message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""), asked.get("tool", ""), asked.get("model", ""))
             elif action == "withdraw":
                 return 200, "application/json", json.dumps(withdraw(self.campaign, name, queued_input)).encode("utf-8"), {}
             else:

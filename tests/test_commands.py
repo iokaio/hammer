@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -317,11 +318,15 @@ class AskTests(CommandCase):
         self.assertEqual(store.campaigns(self.home), [])
 
         ready = stand_in.probe("copilot")
-        with mock.patch.object(cli.providers, "probe", lambda item: ready if item.key == "copilot" else cli.providers.Probe(item)):
-            # Enter takes the only tool that is ready; the model has no default; Enter takes the suggested name.
-            status, output, errors = self.run_cli("ask", "say: hello", answers=["", "", "model-a", ""], interactive=True)
+        listed = mock.patch.object(cli.providers, "offered", lambda item: cli.providers.Models(item, ("model-b", "model-a"), listed=True))
+        with mock.patch.object(cli.providers, "probe", lambda item: ready if item.key == "copilot" else cli.providers.Probe(item)), listed:
+            # Enter takes the only tool that is ready. The tool names no default model, so Enter is no answer, and
+            # neither is a number past the end of its list; 2 is the second name. Enter takes the suggested campaign name.
+            status, output, errors = self.run_cli("ask", "say: hello", answers=["", "", "3", "2", ""], interactive=True)
 
         self.assertEqual(status, 0, errors)
+        self.assertIn("Looking for the models copilot offers.\nModel to ask copilot for. Copilot lists these itself:\n   1. model-b\n   2. model-a\n  These are suggestions.", errors)
+        self.assertIn("there are 2 in the list; type a number from 1 to 2, or a model name. A model whose name is a number is set with: hammer config set models.copilot 3", output)
         # What was set up is said on standard error, so standard output ends with the reply and nothing follows it.
         self.assertIn("Saved. The command for this: hammer config set defaults.provider copilot", errors)
         self.assertIn("an answer is needed; Ctrl+C stops", output)
@@ -430,6 +435,42 @@ class ReadingTests(CommandCase):
         self.assertIn("--new-session", parser.groups["agent"]._subparsers._group_actions[0].choices["retry"].format_help())
 
 
+class ModelQuestionTests(CommandCase):
+    def ask(self, found, answers):
+        said = []
+        given = list(answers)
+        with mock.patch.object(cli.providers, "offered", lambda item: found(item)), mock.patch("builtins.input", lambda question: (said.append(question), given.pop(0))[1]), contextlib.redirect_stdout(io.StringIO()):
+            return cli._ask_model("grok", said.append), said
+
+    def test_enter_takes_the_default_the_tool_itself_names_and_any_other_name_can_be_typed(self):
+        def listed(item):
+            return cli.providers.Models(item, ("grok-4.6", "grok-4.7"), default="grok-4.7", listed=True)
+
+        chosen, said = self.ask(listed, [""])
+        self.assertEqual(chosen, "grok-4.7")
+        self.assertIn("   2. grok-4.7   (grok calls this its default)", said)
+        self.assertEqual(said[-1], "Type a number from the list, or the full name of another model of grok [2]: ")
+        self.assertEqual(self.ask(listed, ["1"])[0], "grok-4.6")
+        self.assertEqual(self.ask(listed, ["002"])[0], "grok-4.7")
+        # A name the list does not hold is taken as typed: the list never limits the choice.
+        self.assertEqual(self.ask(listed, ["grok-5-preview"])[0], "grok-5-preview")
+        # Only plain digits are a number from the list. A digit of another kind is a name, and a number past the list is asked again.
+        self.assertEqual(self.ask(listed, ["\u00b2"])[0], "\u00b2")
+        self.assertEqual(self.ask(listed, ["0", "123", "1"])[0], "grok-4.6")
+
+    def test_hammers_own_suggestions_say_so_and_none_is_taken_without_being_chosen(self):
+        def suggested(item):
+            return cli.providers.Models(item, ("grok-4.7",), why="grok is not installed here")
+
+        chosen, said = self.ask(suggested, ["", "1"])
+        self.assertEqual(chosen, "grok-4.7")
+        self.assertIn("Model to ask grok for. Grok is not installed here, so these are hammer's own suggestions, read from Grok 1.0.122; they may be out of date:", said)
+        self.assertEqual(said[-1], "Type a number from the list, or the full name of another model of grok: ")
+
+        chosen, said = self.ask(lambda item: cli.providers.Models(item, (), why="grok did not answer"), ["grok-4.7"])
+        self.assertEqual((chosen, said[-1]), ("grok-4.7", "Model to ask grok for, named as grok itself accepts it: "))
+
+
 class StartTests(CommandCase):
     """What hammer with no command serves: the campaigns there are, a directory to start one in, then that campaign."""
 
@@ -528,10 +569,31 @@ class StartTests(CommandCase):
         (self.home / "config.toml").write_text("", encoding="utf-8")
         result, ran, errors, said = self.start_and_choose()
         self.assertEqual((result, ran, errors), ([0], [("orders", True)], ""))
-        self.assertIn("No tool and model are chosen for every campaign yet: no tool is set for coordinator", said)
-        self.assertIn("Choose them under Roles and models on the page, once a campaign is open, or type: hammer config set defaults.provider TOOL", said)
+        self.assertIn("No AI tool and model are chosen for every campaign yet. The page asks for them when you add an agent; from a terminal: hammer config set defaults.provider TOOL", said)
 
-    def start_and_choose(self):
+    def test_hammer_start_says_what_is_wrong_with_a_configuration_it_cannot_read(self):
+        # A fault in the file is not a choice still to be made, and the page cannot put it right.
+        (self.home / "config.toml").write_text("[defaults\nprovider = ", encoding="utf-8")
+        result, ran, errors, said = self.start_and_choose()
+        self.assertEqual((result, errors), ([0], ""))
+        self.assertIn(f"The configuration cannot be used as it is: {self.home / 'config.toml'}", said)
+        self.assertNotIn("The page asks for them", said)
+
+    def test_hammer_start_asks_nothing_in_the_terminal_even_on_a_first_run(self):
+        # Nothing is set and there is no campaign: the page asks for the tool and model where an agent is added.
+        (self.home / "config.toml").unlink()
+        for name in [campaign for campaign in store.campaigns(self.home)]:
+            shutil.rmtree(store.open_campaign(self.home, name).directory)
+        asked = []
+        with mock.patch.object(cli, "_interactive", lambda: True), mock.patch("builtins.input", lambda question: asked.append(question) or ""), mock.patch.object(
+            cli.providers, "probe", side_effect=AssertionError("no tool is looked for at start")
+        ):
+            result, ran, errors, said = self.start_and_choose(interactive=True)
+        self.assertEqual((result, ran, errors, asked), ([0], [("orders", True)], "", []))
+        self.assertIn("No AI tool and model are chosen for every campaign yet. The page asks for them when you add an agent", said)
+        self.assertFalse((self.home / "config.toml").exists())
+
+    def start_and_choose(self, interactive=False):
         """Run hammer start, start the campaign orders on its page, and return what it did and said."""
         ran, output, errors, result = [], io.StringIO(), io.StringIO(), []
         engines = _StandInEngines(self.state)
@@ -541,7 +603,7 @@ class StartTests(CommandCase):
             with mock.patch.object(cli, "engine", engines):
                 result.append(cli.main(["start", "--no-browser"]))
 
-        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), mock.patch.object(cli, "_interactive", lambda: False), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), mock.patch.object(cli, "_interactive", lambda: interactive), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             thread = threading.Thread(target=start, daemon=True)
             thread.start()
             deadline = time.monotonic() + 20
@@ -570,7 +632,7 @@ class StartTests(CommandCase):
         (self.home / "config.toml").write_text("", encoding="utf-8")
         status, answer = self.request("/api/action", {"action": "add", "agent": "other", "role": "coordinator"})
         self.assertEqual(status, 400)
-        self.assertTrue(answer["error"].endswith("Roles and models, at the top of this page, sets it"), answer["error"])
+        self.assertTrue(answer["error"].endswith("Choose them in this form, or under Roles and models at the top of this page"), answer["error"])
         self.assertEqual([agent["name"] for agent in store.agents(billing)], ["checker", "lead"])
 
         store.queue(billing, "lead", "say: one")
@@ -579,6 +641,109 @@ class StartTests(CommandCase):
         self.assertEqual(self.request("/api/action", {"action": "withdraw", "agent": "lead", "input": 1})[0], 400)
         self.assertEqual(self.request("/api/action", {"action": "withdraw", "agent": "lead", "input": "2"})[0], 400)
         self.assertEqual(store.inbox(billing, "lead"), [2])
+
+    def add(self, agent, role, **more):
+        return self.request("/api/action", {"action": "add", "agent": agent, "role": role, **more})
+
+    def settings(self):
+        found = store.configuration([self.home / "config.toml"])
+        return found.default_provider, found.models
+
+    def test_the_form_that_adds_an_agent_is_told_what_its_role_lacks_and_saves_the_choice_with_the_agent(self):
+        self.request("/api/campaign", {"name": "billing"})
+        models = {"copilot": "model-a"}
+        self.assertEqual(self.request("/api/needs?role=coordinator"), (200, {"tool": "copilot", "model": "model-a", "own_model": None, "models": models}))
+        self.assertEqual(self.request("/api/needs?role=peer-writer&set=")[1]["model"], "model-a")
+        self.assertEqual(self.request("/api/needs?role=boss")[0], 400)
+        # A pair set that is not defined is said while the form is filled in, not after it is sent.
+        self.assertEqual(self.request("/api/needs?role=peer-writer&set=planning"), (400, {"error": "no pair set named planning; pair sets defined: default"}))
+
+        # Nothing is set at all, as on a first run: the home has no configuration file.
+        (self.home / "config.toml").unlink()
+        self.assertEqual(self.request("/api/needs?role=coordinator")[1], {"tool": None, "model": None, "own_model": None, "models": {}})
+        status, answer = self.add("other", "coordinator", tool="grok", model="grok-4.7")
+        self.assertEqual(
+            (status, answer["message"]),
+            (
+                200,
+                "Saved for every campaign: defaults.provider grok, models.grok grok-4.7. You can change them under Roles and models. "
+                "Added agent other as coordinator: grok, model grok-4.7. Type what it should do and press Send.",
+            ),
+        )
+        # Saved as hammer config set saves them, in the file with every setting explained.
+        self.assertIn("# hammer configuration.", (self.home / "config.toml").read_text(encoding="utf-8"))
+        self.assertEqual(self.settings(), ("grok", {"grok": "grok-4.7"}))
+        self.assertEqual(self.request("/api/needs?role=troubleshooter")[1], {"tool": "grok", "model": "grok-4.7", "own_model": None, "models": {"grok": "grok-4.7"}})
+
+        # A role on a tool with no model lacks only the model, which is saved for that tool.
+        store.set_values(self.home / "config.toml", {"roles.troubleshooter.provider": "codex"})
+        self.assertEqual(self.request("/api/needs?role=troubleshooter")[1]["model"], None)
+        status, answer = self.add("fixer", "troubleshooter", tool="codex", model="gpt-6.3-astra")
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["message"].startswith("Saved for every campaign: models.codex gpt-6.3-astra. "), answer["message"])
+        self.assertEqual(self.settings(), ("grok", {"grok": "grok-4.7", "codex": "gpt-6.3-astra"}))
+        # What the form sent and the role already has is no change, and the agent is added.
+        status, answer = self.add("late", "coordinator", tool="grok", model="grok-4.7")
+        self.assertEqual((status, answer["message"][:16]), (200, "Added agent late"))
+
+    def test_a_refused_agent_saves_nothing_and_no_choice_that_is_made_is_ever_replaced(self):
+        self.request("/api/campaign", {"name": "billing"})
+        billing = store.open_campaign(self.home, "billing")
+        config = self.home / "config.toml"
+        config.unlink()
+
+        def refused(expected, agent, role, **more):
+            before, agents = (config.read_bytes() if config.exists() else None), [item["name"] for item in store.agents(billing)]
+            status, answer = self.add(agent, role, **more)
+            self.assertEqual(status, 400, answer)
+            self.assertIn(expected, answer["error"])
+            self.assertEqual(config.read_bytes() if config.exists() else None, before, "a refused agent changed the configuration")
+            self.assertEqual([item["name"] for item in store.agents(billing)], agents)
+
+        # Each of these is refused before anything is saved: the agent could not be added afterwards.
+        refused("agent name 'Not A Name' must be lower-case words", "Not A Name", "coordinator", tool="grok", model="grok-4.7")
+        refused("an agent named lead already exists in campaign billing", "lead", "coordinator", tool="grok", model="grok-4.7")
+        refused("no pair set named planning", "writer", "peer-writer", set="planning", tool="grok", model="grok-4.7")
+        refused("known providers", "other", "coordinator", tool="gemini", model="model-x")
+        refused("choose the AI tool this agent's turns run on; nothing was saved", "other", "coordinator", model="grok-4.7")
+        refused("choose the model to ask grok for; nothing was saved", "other", "coordinator", tool="grok")
+
+        # A model is set for a tool that is not the default. Choosing that tool must not replace it.
+        config.write_text('[models]\ngrok = "grok-4.7"\n', encoding="utf-8")
+        self.assertEqual(self.request("/api/needs?role=coordinator")[1], {"tool": None, "model": None, "own_model": None, "models": {"grok": "grok-4.7"}})
+        refused("the model for grok is already set, to grok-4.7, and the form asked for grok-4.6; nothing was saved", "other", "coordinator", tool="grok", model="grok-4.6")
+        status, answer = self.add("other", "coordinator", tool="grok")
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["message"].startswith("Saved for every campaign: defaults.provider grok. "), answer["message"])
+        self.assertEqual(self.settings(), ("grok", {"grok": "grok-4.7"}))
+
+        # The role's tool changed after the form was drawn: the model typed for the old tool is not saved for the new one.
+        store.set_values(config, {"roles.troubleshooter.provider": "codex"})
+        refused("this role's tool is now codex, and the form showed grok; nothing was saved", "fixer", "troubleshooter", tool="grok", model="grok-4.6")
+        # A role that names its own model keeps it whichever tool is chosen.
+        store.set_values(config, {"roles.coordinator-reviewer.model": "gpt-6.3-astra", "roles.coordinator-reviewer.provider": "codex"})
+        refused("the model for codex is already set, to gpt-6.3-astra", "checker", "coordinator-reviewer", tool="codex", model="gpt-6.2-sol")
+
+    def test_a_choice_someone_else_saved_between_the_forms_question_and_its_answer_is_kept(self):
+        self.request("/api/campaign", {"name": "billing"})
+        billing = store.open_campaign(self.home, "billing")
+        config = self.home / "config.toml"
+        config.write_text("", encoding="utf-8")
+        needs = view.needs
+
+        def needs_then_another_saves(*arguments):
+            # Another terminal chooses a tool after hammer has read that none is set.
+            found = needs(*arguments)
+            store.set_values(config, {"defaults.provider": "codex"})
+            return found
+
+        with mock.patch.object(view, "needs", needs_then_another_saves):
+            status, answer = self.add("other", "coordinator", tool="grok", model="grok-4.7")
+        self.assertEqual(status, 400, answer)
+        self.assertIn("defaults.provider in", answer["error"])
+        self.assertIn("is now 'codex', changed since it was read here; nothing was saved", answer["error"])
+        self.assertEqual(self.settings(), ("codex", {}))
+        self.assertEqual([item["name"] for item in store.agents(billing)], ["lead"])
 
     def test_a_turn_being_started_is_running_while_an_engine_is_and_left_behind_when_none_is(self):
         self.request("/api/campaign", {"name": "billing"})

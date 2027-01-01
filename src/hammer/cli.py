@@ -1,6 +1,7 @@
 """Command-line entry point."""
 
 import argparse
+import concurrent.futures
 import json
 import platform
 import re
@@ -79,6 +80,7 @@ These use the campaign of the directory you are in and its only agent. With seve
 the same, command by command:
   hammer doctor                                  check Python, the AI tools and the skills
   hammer config set defaults.provider TOOL       choose the AI tool, by the short name doctor shows for it
+  hammer models TOOL                             list model names the tool offers; any other it accepts works too
   hammer config set models.TOOL MODEL            choose the model that tool is asked for
   hammer campaign new NAME --workspace DIR       create a campaign for a directory
   hammer agent add NAME AGENT --role coordinator add an agent with a role
@@ -188,6 +190,9 @@ def _parser():
     _add(commands, "doctor", "Check this machine: Python, AI tools and installed skills.")
     listing = _add(commands, "providers", "List supported and installed AI tools.")
     listing.add_argument("--probe", action="store_true", help="Run each installed tool to read its version and capabilities.")
+    offered = _add(commands, "models", "List model names to choose from for each AI tool: the tool's own list where it prints one. Any other name the tool accepts works as well.")
+    offered.add_argument("tool", nargs="?", choices=[item.key for item in providers.PROVIDERS], help="List one tool's models (default: every tool's).")
+    offered.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
     skill = parser.groups["skills"] = _add(commands, "skills", "List, install, verify or remove the bundled skills.")
     actions = skill.add_subparsers(dest="action")
@@ -306,10 +311,28 @@ def _providers(args):
     if not args.probe:
         for item, path in providers.discover():
             print(f"{item.name}: {path if path else 'not found'}{f' (unverified: {item.unverified})' if path and item.unverified else ''}")
-        print("Model discovery is not implemented yet; no model list is assumed.")
+        print("The model names each one offers: hammer models")
         return 0
     for item in providers.PROVIDERS:
         _print_probe(providers.probe(item))
+    return 0
+
+
+def _models(args):
+    """Print the model names offered for one tool or for each."""
+    items = [providers.provider(args.tool)] if args.tool else list(providers.PROVIDERS)
+    with concurrent.futures.ThreadPoolExecutor(len(items)) as pool:
+        found = list(pool.map(providers.offered, items))
+    if args.json:
+        print(json.dumps({"tools": [view.models(result.provider.key) for result in found]}, indent=2))
+        return 0
+    for result in found:
+        key = result.provider.key
+        print(f"{result.source[0].upper()}{result.source[1:]}{':' if result.names else '.'}")
+        for name in result.names:
+            print(f"  {name}{f'   ({key} calls this its default)' if name == result.default else ''}")
+        print(f"  Choose one: hammer config set models.{key} MODEL")
+    print(MODELS_NOTE)
     return 0
 
 
@@ -383,6 +406,7 @@ def _doctor():
     if not chosen:
         key = launchable[0].provider.key
         print(f"Next, choose the tool and its model: hammer config set defaults.provider {key}   then   hammer config set models.{key} MODEL")
+        print(f"The model names {key} offers: hammer models {key}")
     return 0
 
 
@@ -467,6 +491,7 @@ def _config(args):
         print(f"Wrote {path}")
         print("Open it in a text editor and set the default tool, a model for it, and a model for each role that should differ.")
         print("Or set them from here: hammer config set defaults.provider TOOL   then   hammer config set models.TOOL MODEL")
+        print("The model names a tool offers: hammer models TOOL")
         return 0
     campaign = store.open_campaign(home, args.campaign) if args.campaign else None
     files = store.configuration_files(home, campaign)
@@ -769,6 +794,44 @@ def _answer(question, default=None, accepts=None):
         print(f"  {problem}")
 
 
+MODELS_NOTE = "These are suggestions. You can name any other model by its full name, and a tool may refuse a name it lists if your account cannot use it."
+
+
+def _ask_model(key, say):
+    """Ask in the terminal for the model of one tool, offering the names the tool lists."""
+
+    def refused(value):
+        return _problem_of(store.check_setting, f"models.{key}", value)
+
+    say(f"Looking for the models {key} offers.")
+    found = providers.offered(providers.provider(key))
+    names = found.names
+    if not names:
+        return _answer(f"Model to ask {key} for, named as {key} itself accepts it", None, refused)
+    say(f"Model to ask {key} for. {found.source[0].upper()}{found.source[1:]}:")
+    for number, name in enumerate(names, 1):
+        say(f"  {number:>2}. {name}{f'   ({key} calls this its default)' if name == found.default else ''}")
+    say(f"  {MODELS_NOTE}")
+
+    def numbered(value):
+        # Only plain digits count as a number from the list; anything else is a name.
+        return value.isascii() and value.isdigit()
+
+    def problem(value):
+        if numbered(value):
+            return (
+                None
+                if 0 < int(value) <= len(names)
+                else f"there are {len(names)} in the list; type a number from 1 to {len(names)}, or a model name. "
+                f"A model whose name is a number is set with: hammer config set models.{key} {value}"
+            )
+        return refused(value)
+
+    default = str(names.index(found.default) + 1) if found.default in names else None
+    answer = _answer(f"Type a number from the list, or the full name of another model of {key}", default, problem)
+    return names[int(answer) - 1] if numbered(answer) else answer
+
+
 def _problem_of(check, *arguments):
     try:
         check(*arguments)
@@ -802,7 +865,7 @@ def _choose_tool_and_model(home, campaign=None, say=print):
                 changes = {"defaults.provider": key}
             else:
                 key = hint.split("models.", 1)[1].split()[0]
-                changes = {f"models.{key}": _answer(f"Model to ask {key} for, named as {key} itself accepts it", None, lambda value, key=key: _problem_of(store.check_setting, f"models.{key}", value))}
+                changes = {f"models.{key}": _ask_model(key, say)}
             if not Path(files[0]).exists():
                 store.create_configuration(home)
             store.set_values(files[0], changes)
@@ -817,12 +880,15 @@ def _start(args):
     print("hammer runs AI command-line tools turn by turn, records every turn, and shows them on a page in your browser.")
     print(f"Everything it keeps is in {home}. Ctrl+C here stops it; hammer --help lists every command.")
     try:
-        # Asked in the terminal only on a first run. A campaign may carry its own choice, so a home without one is no reason to refuse.
-        chosen = _choose_tool_and_model(home) if not store.campaigns(home) else store.settle_role(store.configuration_files(home), store.ROLES[0])
+        # Nothing is asked here: the page asks for a tool and a model where an agent is added. A campaign may carry its own choice.
+        chosen = store.settle_role(store.configuration_files(home), store.ROLES[0])
         print(f"Tool and model: {_chosen(chosen)}   (change them with hammer config set, or under Roles and models on the page)")
     except store.StoreError as exc:
-        print(f"No tool and model are chosen for every campaign yet: {exc}.")
-        print(f"Choose them under Roles and models on the page, once a campaign is open{f', or type: {exc.hint}' if exc.hint else ''}")
+        if exc.hint:
+            print(f"No AI tool and model are chosen for every campaign yet. The page asks for them when you add an agent; from a terminal: {exc.hint}")
+        else:
+            # Anything but a missing choice is a fault in the file, which the page cannot put right.
+            print(f"The configuration cannot be used as it is: {exc}. Put it right in a text editor; until then no agent can be added.")
     viewer = view.Viewer(None, args.port, home=home, here=Path.cwd())
     print(f"hammer in your browser: {viewer.url}")
     print("Only this machine can reach it, and only with this address. It stops when this command stops.", flush=True)
@@ -1070,6 +1136,8 @@ def main(argv=None):
         return _doctor()
     if args.command == "providers":
         return _providers(args)
+    if args.command == "models":
+        return _models(args)
     if args.command == "skills":
         try:
             return _skills(args)

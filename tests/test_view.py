@@ -838,6 +838,48 @@ class SettingsTests(ServerCase):
         self.assertIn(f"{self.own}: roles.boss is not a role", answer["error"])
 
 
+class ModelListTests(ServerCase):
+    def test_the_page_is_given_the_models_a_tool_offers_and_where_they_come_from(self):
+        def offered(item):
+            if item.key == "grok":
+                return providers.Models(item, ("grok-4.7", "grok-4.6"), default="grok-4.7", listed=True)
+            return providers.Models(item, item.known_models, why=f"{item.key} has no command that lists its models")
+
+        def probe(item):
+            # Grok answers and documents all a turn needs; Claude Code is found but its help documents nothing; the rest are not installed.
+            if item.key == "grok":
+                return providers.Probe(item, path="/bin/grok", capabilities={name: True for name in item.required})
+            return providers.Probe(item, path="/bin/claude" if item.key == "claude" else None)
+
+        with mock.patch("hammer.view.providers.offered", side_effect=offered), mock.patch("hammer.view.providers.probe", side_effect=probe) as probed, mock.patch.dict(view._STANDING.found, clear=True):
+            self.assertEqual(
+                self.get("/api/models?tool=grok"),
+                {"tool": "grok", "name": "Grok", "models": ["grok-4.7", "grok-4.6"], "default": "grok-4.7", "listed": True, "source": "Grok lists these itself.", "ready": True, "standing": None},
+            )
+            # Whether a tool can run turns here is asked of it once.
+            self.assertEqual((self.get("/api/models?tool=grok")["ready"], probed.call_count), (True, 1))
+            self.assertEqual((self.get("/api/models?tool=codex")["ready"], self.get("/api/models?tool=codex")["standing"]), (False, "not found on this machine"))
+            self.assertEqual(self.get("/api/models?tool=claude")["standing"], "found, but it cannot run turns; hammer doctor says why")
+            answer = self.get("/api/models?tool=claude")
+            self.assertEqual((answer["models"], answer["listed"]), (list(providers.provider("claude").known_models), False))
+            self.assertEqual(answer["source"], "Claude has no command that lists its models, so these are hammer's own suggestions, read from Claude Code 2.1.358; they may be out of date.")
+            status, _kind, answer = self.request("/api/models?tool=gemini")
+            self.assertEqual(status, 400)
+            self.assertIn("unknown provider 'gemini'", answer["error"])
+            self.assertEqual(self.request("/api/models?tool=grok", token=False)[0], 403)
+
+    def test_the_page_carries_the_requests_and_the_form_that_offer_models(self):
+        # What the page does with these is shown by driving it in a browser, which compatibility.rst records.
+        text = view.page()
+        self.assertIn('ask("/api/models?tool=" + encodeURIComponent(tool.key))', text)
+        self.assertIn('<div id="model-lists" hidden></div>', text)
+        self.assertIn("you can name any other model by its full name", text)
+        # The form that adds an agent asks for a tool and a model where the role has none.
+        self.assertIn('<div id="add-choice" hidden>', text)
+        self.assertIn('ask("/api/needs?role="', text)
+        self.assertEqual([tool["key"] for tool in view.state(self.campaign)["tools"]], [item.key for item in providers.PROVIDERS])
+
+
 class CommandTests(ViewCase):
     def test_the_view_command_prints_an_address_that_answers_and_stops_when_the_command_stops(self):
         environment = {**os.environ, "HAMMER_HOME": str(self.home), "PYTHONPATH": str(Path(__file__).parent.parent / "src")}
