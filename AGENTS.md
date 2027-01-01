@@ -21,8 +21,19 @@ command-line tool. Every rule below protects that.
 - **Probe, do not assume.** Decide what an AI tool supports from its own help
   text and output through `providers.probe`, not from its version number.
   Never substitute a model, effort or tool silently: refuse and say why.
-- **No fixed model list.** Models come from operator configuration and from
-  what a tool reports.
+- **Suggest models, never fix them.** hammer offers model names to choose
+  from: a tool's own list where it prints one, read through
+  `providers.models`, otherwise a short list in `providers.py` that names
+  the version it was read from. Any name the operator gives is accepted, and
+  no suggestion is used unless the operator chooses it.
+- **The data stays beside the program.** hammer's home defaults to `.hammer`
+  next to `hammer.pyz` or the source folder, so that copying or removing
+  one folder moves or removes everything. Write nothing to the user profile
+  or into a workspace.
+- **Every action of the page is a command.** Whatever the browser page can
+  do, a documented command can do, so a script or an agent can drive hammer.
+- **The version is `9000.42.N` for good.** Only the last number rises.
+  `hammer --version` and the pages print `HAL 9000.42.N`.
 
 ## Layout
 
@@ -44,6 +55,8 @@ In PowerShell: `$env:PYTHONPATH = 'src'; python -m unittest discover -s tests`.
 Run it on Python 3.12 and on the newest interpreter available. A test that
 needs a live AI tool does not belong in the suite; record such a check in
 `docs/compatibility.rst` with the tool version it ran on.
+`python tools/live_check.py --model TOOL=MODEL` makes such checks on each
+tool named, alone and together.
 
 ## Bundled skills
 
@@ -55,6 +68,7 @@ characters, moving detail into reference files.
 
 ## Documents
 
-Keep `README.md`, `docs/architecture.rst` and `docs/compatibility.rst` true to
-the code in the same change. Claim support only where it was observed, and say
+Keep `README.md`, `docs/how-to-use.md`, `docs/how-it-works.md`,
+`docs/mcp.md`, `docs/architecture.rst` and `docs/compatibility.rst` true to the code in the
+same change. Claim support only where it was observed, and say
 on which version.

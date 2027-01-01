@@ -10,12 +10,12 @@ from hammer import cli, plans, providers
 
 
 class ProviderListingTests(unittest.TestCase):
-    def test_providers_reports_unknown_models(self):
+    def test_providers_points_to_the_models_each_tool_offers(self):
         output = io.StringIO()
         with patch("hammer.cli.providers.discover", return_value=[(providers.PROVIDERS[0], None)]), contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(["providers"]), 0)
         self.assertIn("Codex: not found", output.getvalue())
-        self.assertIn("Model discovery is not implemented", output.getvalue())
+        self.assertIn("The model names each one offers: hammer models\n", output.getvalue())
 
 
 class PlanTests(unittest.TestCase):

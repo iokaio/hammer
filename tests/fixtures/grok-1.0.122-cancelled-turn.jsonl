@@ -1,0 +1,16 @@
+{"type":"available_commands","tools":["run_terminal_command","read_file","use_tool","notes__overview"],"commands":["compact","session-info"]}
+{"type":"thought","data":"Reading the brief."}
+{"type":"text","data":"I'll"}
+{"type":"text","data":" read"}
+{"type":"text","data":" the"}
+{"type":"text","data":" brief"}
+{"type":"text","data":"."}
+{"type":"usage","usage":{"input_tokens":5016,"output_tokens":123,"cache_read_input_tokens":22528,"cache_creation_input_tokens":0,"reasoning_tokens":43},"signature":"removed"}
+{"type":"tool_call","toolCallId":"call-1","title":"read_file","kind":"read","status":"pending","toolName":"read_file","rawInput":{"target_file":"D:\\hammer-demo\\records\\brief.md"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call-1","status":null,"content":[],"rawOutput":null,"locations":[{"path":"D:\\hammer-demo\\records\\brief.md"}]}
+{"type":"tool_call_update","toolCallId":"call-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"1→Give me a summary of this repository.\n"}}],"rawOutput":null,"locations":[]}
+{"type":"thought","data":"The overview tool will summarize the repository."}
+{"type":"tool_call","toolCallId":"call-2","title":"use_tool","kind":"use_tool","status":"pending","toolName":"use_tool","rawInput":{"tool_name":"notes__overview","tool_input":{"brief":true}},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call-2","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call-2","status":"failed","content":[{"type":"content","content":{"type":"text","text":"User cancelled the execution for tool `use_tool`"}}],"rawOutput":null,"locations":[]}
+{"type":"end","stopReason":"cancelled","sessionId":"01a2ce51-0000-7000-8000-000000000002","requestId":"00000000-0000-4000-8000-000000000002","cwd":"D:\\hammer-demo\\notes","usage":{"input_tokens":25898,"cache_read_input_tokens":46592,"cache_creation_input_tokens":0,"output_tokens":447,"reasoning_tokens":285,"total_tokens":72937},"num_turns":3,"modelUsage":{"grok-4.7-build":{"inputTokens":25898,"outputTokens":447,"cacheReadInputTokens":46592,"cacheCreationInputTokens":0,"modelCalls":3}}}

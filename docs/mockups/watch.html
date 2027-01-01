@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: spy consoles, hammer watch and hammer log (proposed)</title>
+<style>
+  html, body { margin: 0; background: #e9ebef; font-family: "Segoe UI", Arial, sans-serif; }
+  .page { width: 1700px; padding: 24px 30px 26px; box-sizing: border-box; }
+  .banner { font-size: 15px; color: #3b4252; margin: 0 0 14px; }
+  .banner b { color: #8a4b00; }
+  .row { display: flex; gap: 22px; align-items: stretch; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .label { font-size: 14px; color: #3b4252; margin: 0 2px 8px; }
+  .label b { color: #1d2330; }
+  .terminal { border-radius: 9px; overflow: hidden; box-shadow: 0 3px 14px rgba(0,0,0,.28); border: 1px solid #1b1d22; flex: 1; display: flex; flex-direction: column; }
+  .titlebar { background: #2b2e36; color: #d6d9e0; font-size: 13px; padding: 8px 14px; display: flex; justify-content: space-between; }
+  .titlebar span:last-child { letter-spacing: 6px; color: #8f95a3; }
+  pre.screen { margin: 0; padding: 14px 16px 16px; flex: 1; background: #0f1115; color: #d4d7dd; font: 13.5px/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; white-space: pre; }
+  .dim { color: #7d8494; } .ok { color: #7fd18b; } .bad { color: #ff8f8f; } .ask { color: #ffd479; }
+  .msg { color: #ffffff; } .tool { color: #8fc4ff; } .rule { color: #b9a6ff; } .in { color: #ffd479; }
+  .cursor { background: #d4d7dd; color: #0f1115; }
+</style>
+</head>
+<body>
+<div class="page">
+<p class="banner"><b>Mockup with sample data. Proposed, not built.</b> Two more terminals beside the one running the engine. Both only read the campaign's files, so neither can disturb a turn.</p>
+<div class="row">
+<div class="col">
+<p class="label"><b>Follow an agent while it works</b></p>
+<div class="terminal">
+<div class="titlebar"><span>Windows Terminal &nbsp;·&nbsp; hammer watch orders impl-a</span><span>— ▢ ✕</span></div>
+<pre class="screen"><span class="dim">PS C:\work\orders-service&gt;</span> hammer watch orders impl-a
+<span class="dim">Watching impl-a in campaign orders. Ctrl+C stops watching; the agent is not affected.</span>
+
+<span class="rule">── turn 3 · started 09:15:41 · copilot · model-a · session 4f2c…91 resumed ──</span>
+<span class="in">input 004</span>
+  Step 1 is yours to drive. Fix the rounding of order totals so that
+  a total is rounded once, after the lines are summed. impl-b checks.
+<span class="dim">09:15:46</span>  <span class="msg">says</span>   I will read the totals module and its tests first.
+<span class="dim">09:15:47</span>  <span class="tool">tool</span>   view src\orders\totals.py
+<span class="dim">09:15:49</span>  <span class="tool">tool</span>   grep "round(" src\orders
+<span class="dim">09:16:02</span>  <span class="msg">says</span>   Each line is rounded and the sum is rounded again.
+                 That is where the one-cent differences come from.
+<span class="dim">09:17:31</span>  <span class="tool">tool</span>   edit src\orders\totals.py  (+6 −4)
+<span class="dim">09:18:10</span>  <span class="tool">tool</span>   edit tests\test_totals.py  (+18 −0)
+<span class="dim">09:18:44</span>  <span class="tool">tool</span>   shell  python -m unittest tests.test_totals
+<span class="dim">09:18:52</span>  <span class="ok">ok</span>     exit 0 · Ran 14 tests · OK
+<span class="dim">09:21:15</span>  <span class="msg">says</span>   The fix and three new tests are in place and the
+                 suite passes. Handing over to impl-b for the check.
+<span class="rule">── turn 3 completed · 09:21:17 · 5 min 36 s ──</span>
+
+<span class="dim">Waiting for the next turn of impl-a …</span> <span class="cursor"> </span></pre>
+</div>
+</div>
+<div class="col">
+<p class="label"><b>Read what already happened, as far back as turn 1</b></p>
+<div class="terminal">
+<div class="titlebar"><span>Windows Terminal &nbsp;·&nbsp; hammer log orders impl-b --turn 2</span><span>— ▢ ✕</span></div>
+<pre class="screen"><span class="dim">PS C:\work\orders-service&gt;</span> hammer log orders impl-b --turn 2 | more
+<span class="rule">── impl-b · turn 2 · failed · 09:15:41 to 09:17:05 ──</span>
+<span class="dim">record</span>  C:\work\hammer-home\campaigns\orders\agents\impl-b\turns\002
+<span class="dim">asked</span>   copilot · model-b · session 77ab…0c resumed
+<span class="in">input 002</span>
+  impl-a drives step 1 and you check it. Before its handover
+  arrives, run the suite as it stands and read the totals module,
+  so that you can assess the change against the plan's criteria.
+<span class="dim">09:15:47</span>  <span class="msg">says</span>   I will run the suite before reading the module.
+<span class="dim">09:15:49</span>  <span class="tool">tool</span>   shell  python -m unittest discover -s tests
+<span class="dim">09:16:20</span>  <span class="ok">ok</span>     exit 0 · Ran 61 tests · OK
+<span class="dim">09:16:31</span>  <span class="tool">tool</span>   view src\orders\totals.py
+<span class="dim">09:17:04</span>  <span class="bad">error</span>  quota reached for model-b
+<span class="rule">── outcome: failed ──</span>
+<span class="bad">reason</span>  the tool exited with status 1 and reported status 1;
+        quota reached for model-b
+<span class="dim">reply</span>   (none)
+<span class="ask">next</span>    impl-b is blocked. To deliver input 002 again:
+          hammer agent retry orders impl-b
+        To drop it:
+          hammer agent release orders impl-b
+<span class="dim">-- More --</span></pre>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

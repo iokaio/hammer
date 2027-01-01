@@ -2,8 +2,8 @@ stateDiagram-v2
     [*] --> idle
     idle --> queued: input arrives
     queued --> running: the engine starts a turn
-    running --> idle: completed
+    running --> idle: completed as requested
     running --> queued: completed, and input arrived meanwhile
-    running --> blocked: failed, timed out, interrupted or refused
+    running --> blocked: any other outcome, or a session or model not as requested
     blocked --> queued: the operator retries
-    blocked --> [*]: the operator cancels
+    blocked --> idle: the operator releases,<br/>and nothing else is queued

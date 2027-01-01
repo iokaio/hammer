@@ -1,5 +1,9 @@
 import contextlib
+import dataclasses
 import io
+import json
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -133,6 +137,17 @@ class ProbeTests(unittest.TestCase):
 
 
 class ProbeListingTests(unittest.TestCase):
+    def test_the_plain_listing_marks_a_tool_no_turn_has_been_observed_on(self):
+        unseen = dataclasses.replace(providers.provider("grok"), unverified="no successful turn has been observed yet")
+        found = [(unseen if item.key == "grok" else item, f"/bin/{item.executable}" if item.key in ("copilot", "grok") else None) for item in providers.PROVIDERS]
+        output = io.StringIO()
+        with patch("hammer.cli.providers.discover", return_value=found), contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main(["providers"]), 0)
+        text = output.getvalue()
+        self.assertIn("Copilot: /bin/copilot\n", text)
+        self.assertIn("/bin/grok (unverified: no successful turn has been observed yet)\n", text)
+        self.assertIn("Codex: not found\n", text)
+
     def test_probe_listing_says_which_providers_can_run_turns(self):
         def fake(item):
             if item.key == "copilot":
@@ -152,5 +167,186 @@ class ProbeListingTests(unittest.TestCase):
         self.assertIn("Grok: not found", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
+GROK_MODELS = """You are logged in with grok.com.
+
+Default model: grok-4.7
+
+Available models:
+  * grok-4.7 (default)
+  - grok-4.7-build-fast
+  - grok-4.6
+"""
+ANTIGRAVITY_MODELS = "Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-carbon-low\tGemini Carbon (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+CODEX_MODELS = "warning: a note before the catalog\n" + json.dumps(
+    {
+        "models": [
+            {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 3},
+            {"slug": "gpt-reserve", "visibility": "hide", "priority": 2},
+            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+            {"slug": 7, "visibility": "list", "priority": 0},
+        ]
+    }
+)
+COPILOT_MODELS = """  `logLevel`: log level for CLI; defaults to "default".
+    - Change it in the /settings dialog
+
+  `model`: AI model to use for Copilot CLI; can be changed with /model command or --model flag option.
+    - "claude-sonnet-5.5"
+    - "gpt-6.2-sol"
+    - "mai-code-2"
+    - "mai-code-2-flash"
+    - "claude-sonnet-5.5"
+    - "not a name"
+
+  `contextTier`: context window tier.
+    - "default"
+"""
+
+
+def listing(text, problem=None):
+    """A runner that answers the command that lists models, and records what it was asked."""
+    asked = []
+
+    def run(argv, environment):
+        asked.append((argv[1:], environment))
+        return text, problem
+
+    run.asked = asked
+    return run
+
+
+class ModelsTests(unittest.TestCase):
+    def offered(self, key, text, problem=None):
+        run = listing(text, problem)
+        with patch("hammer.providers.shutil.which", return_value=f"/bin/{key}"):
+            return providers.models(providers.provider(key), run=run), run.asked
+
+    def test_each_tool_that_prints_its_models_is_read_in_its_own_order(self):
+        found, asked = self.offered("grok", GROK_MODELS)
+        self.assertEqual((found.names, found.default, found.listed), (("grok-4.7", "grok-4.7-build-fast", "grok-4.6"), "grok-4.7", True))
+        self.assertEqual(found.source, "grok lists these itself")
+        self.assertEqual(asked, [(["models"], {})])
+
+        found, _asked = self.offered("antigravity", ANTIGRAVITY_MODELS)
+        self.assertEqual((found.names, found.default), (("gemini-4-neon-high", "gemini-4-carbon-low", "claude-opus-5-5-high"), None))
+
+        # Codex's catalog: only what it shows in its own list, in the order it gives them.
+        found, asked = self.offered("codex", CODEX_MODELS)
+        self.assertEqual(found.names, ("gpt-6.3-astra", "gpt-6.2-sol"))
+        self.assertEqual(asked[0][0], ["debug", "models"])
+
+        # Copilot's help on configuration: the names under its model setting and no other list, each once.
+        found, asked = self.offered("copilot", COPILOT_MODELS)
+        self.assertEqual(found.names, ("claude-sonnet-5.5", "gpt-6.2-sol", "mai-code-2", "mai-code-2-flash"))
+        # Asked of the installed build, as its turns are.
+        self.assertEqual(asked, [(["help", "config"], {"COPILOT_AUTO_UPDATE": "false"})])
+
+    def test_a_tool_that_cannot_list_its_models_is_given_hammers_suggestions_and_the_reason(self):
+        grok = providers.provider("grok")
+        found, _asked = self.offered("grok", "", "models exited with status 1")
+        self.assertEqual((found.names, found.listed, found.default), (grok.known_models, False, None))
+        self.assertEqual(
+            found.source,
+            "grok did not list its models (models exited with status 1), so these are hammer's own suggestions, read from Grok 1.0.122; they may be out of date",
+        )
+        found, _asked = self.offered("grok", "Nothing here names a model.\n")
+        self.assertEqual((found.names, found.listed), (grok.known_models, False))
+        self.assertIn("grok models printed no model names hammer could read, so these are hammer's own suggestions", found.source)
+
+        run = listing(GROK_MODELS)
+        with patch("hammer.providers.shutil.which", return_value=None):
+            found = providers.models(grok, run=run)
+        self.assertEqual((found.names, run.asked), (grok.known_models, []))
+        self.assertIn("grok is not installed here", found.source)
+
+        # Claude Code prints no list, so it is never asked for one.
+        found, asked = self.offered("claude", "claude-made-up\tA name\n")
+        self.assertEqual((found.names, found.listed, asked), (providers.provider("claude").known_models, False, []))
+        self.assertIn("claude has no command that lists its models", found.source)
+
+        # A catalog of another shape than Codex's is no list, and no reason to stop.
+        for shape in ('{"models": 1}', '{"models": {"slug": "gpt-x"}}', "[1, 2]", "{not json", ""):
+            found, _asked = self.offered("codex", shape)
+            self.assertEqual((found.names, found.listed), (providers.provider("codex").known_models, False), shape)
+
+        bare = dataclasses.replace(providers.provider("claude"), known_models=())
+        self.assertEqual(providers.models(bare).source, "claude has no command that lists its models, and hammer has no names to suggest for it")
+
+    def test_every_tool_has_suggestions_that_say_which_version_they_were_read_from(self):
+        for item in providers.PROVIDERS:
+            with self.subTest(item.key):
+                self.assertTrue(item.known_models)
+                self.assertRegex(item.known_models_from, rf"^{item.name}.* \d+\.\d+\.\d+$")
+                self.assertEqual(len(set(item.known_models)), len(item.known_models))
+                for name in item.known_models:
+                    self.assertRegex(name, r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+        # The Microsoft models are among Copilot's.
+        self.assertTrue({"mai-code-2", "mai-code-2-flash"} <= set(providers.provider("copilot").known_models))
+
+    def test_a_long_list_is_cut_and_a_tool_is_asked_once_while_the_program_runs(self):
+        many = "".join(f"model-{number}\tModel {number}\n" for number in range(providers.MODELS_LIMIT + 5))
+        found, _asked = self.offered("antigravity", many)
+        self.assertEqual(len(found.names), providers.MODELS_LIMIT)
+
+        grok, calls = providers.provider("grok"), []
+        with patch.dict(providers._OFFERED.found, clear=True), patch("hammer.providers.models", side_effect=lambda item: calls.append(item.key) or providers.Models(item, ("model-g",), listed=True)):
+            self.assertEqual(providers.offered(grok).names, ("model-g",))
+            self.assertEqual(providers.offered(grok).names, ("model-g",))
+        self.assertEqual(calls, ["grok"])
+
+    def test_a_tool_asked_by_several_at_the_same_moment_is_asked_once(self):
+        kept, started, calls = providers.Once(), threading.Event(), []
+
+        def slow():
+            calls.append(1)
+            started.set()
+            time.sleep(0.2)
+            return "the answer"
+
+        answers = []
+        first = threading.Thread(target=lambda: answers.append(kept.get("grok", slow)))
+        first.start()
+        self.assertTrue(started.wait(5))
+        # The second comes while the first is still asking, waits for it and is given its answer.
+        answers.append(kept.get("grok", slow))
+        first.join(5)
+        self.assertEqual((answers, len(calls)), (["the answer", "the answer"], 1))
+        # Another tool is asked for itself.
+        self.assertEqual((kept.get("codex", lambda: "another"), kept.found), ("another", {"grok": "the answer", "codex": "another"}))
+
+
+class ModelsCommandTests(unittest.TestCase):
+    def run_cli(self, *arguments):
+        def offered(item):
+            if item.key == "grok":
+                return providers.Models(item, ("grok-4.7", "grok-4.6"), default="grok-4.7", listed=True)
+            return providers.Models(item, item.known_models, why=f"{item.key} is not installed here")
+
+        output = io.StringIO()
+        with patch("hammer.cli.providers.offered", side_effect=offered), contextlib.redirect_stdout(output):
+            status = cli.main(["models", *arguments])
+        return status, output.getvalue()
+
+    def test_models_lists_what_one_tool_offers_and_how_to_choose(self):
+        status, text = self.run_cli("grok")
+        self.assertEqual(
+            (status, text),
+            (
+                0,
+                "Grok lists these itself:\n  grok-4.7   (grok calls this its default)\n  grok-4.6\n  Choose one: hammer config set models.grok MODEL\n"
+                "These are suggestions. You can name any other model by its full name, and a tool may refuse a name it lists if your account cannot use it.\n",
+            ),
+        )
+
+    def test_models_lists_every_tool_and_prints_json_as_the_page_reads_it(self):
+        status, text = self.run_cli()
+        self.assertEqual(status, 0)
+        self.assertIn("Copilot is not installed here, so these are hammer's own suggestions, read from Copilot 1.0.125; they may be out of date:\n  claude-sonnet-5.5\n", text)
+        self.assertIn("  mai-code-2\n", text)
+        self.assertIn("  Choose one: hammer config set models.claude MODEL\n", text)
+
+        status, text = self.run_cli("--json")
+        found = {entry["tool"]: entry for entry in json.loads(text)["tools"]}
+        self.assertEqual(list(found), [item.key for item in providers.PROVIDERS])
+        self.assertEqual(found["grok"], {"tool": "grok", "name": "Grok", "models": ["grok-4.7", "grok-4.6"], "default": "grok-4.7", "listed": True, "source": "Grok lists these itself."})
+        self.assertEqual((found["codex"]["listed"], found["codex"]["default"]), (False, None))

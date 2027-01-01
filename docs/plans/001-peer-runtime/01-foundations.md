@@ -1,7 +1,8 @@
 # Plan 001, Increment 1: Foundations
 
-**In progress.** Implemented on the `plan/wip` branch; not reviewed or landed.
-Depends on nothing. Enables [Increment 2: Turn engine](02-turn-engine.md).
+**Delivered** in pull request 2, with F18 not met and the two items under
+[Still to verify](#still-to-verify) open. Depends on nothing. Enables
+[Increment 2: Turn engine](02-turn-engine.md).
 
 ## Objective
 
@@ -101,7 +102,7 @@ Codex, Antigravity and Grok.
 - Windows accounts without the symbolic-link privilege can still create
   junctions; the installer treats both as links.
 
-## Before landing
+## Still to verify
 
 - Run the suite on Python 3.14.5.
 - Observe a successful Grok turn, or keep Grok marked unverified.

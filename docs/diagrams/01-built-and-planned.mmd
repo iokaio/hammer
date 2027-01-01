@@ -1,30 +1,46 @@
 flowchart TB
     subgraph built["Built and tested"]
         entry["entry and compat<br/>interpreter check"]
-        cli["cli<br/>doctor, providers, skills, status"]
+        cli["cli<br/>doctor, config, campaign, agent, request, task,<br/>run, view, skills"]
+        view["view and records<br/>local page that shows a campaign,<br/>steers agents and sets each role's model"]
+        browser(["Operator's browser<br/>on this machine"])
+        engine["engine<br/>runs turns, records outcomes,<br/>blocks an agent on failure,<br/>renews a session from the records"]
+        requests["requests<br/>reads what a reply asks for, passes tasks,<br/>reports, questions and answers between agents,<br/>runs pairs, holds what waits for the operator"]
+        store[("store<br/>campaigns, agents, inboxes,<br/>turn records, roles and their models")]
+        process["process<br/>runs a tool, ends its whole tree"]
         providers["providers<br/>find and probe AI tools"]
         launch["launch<br/>build a turn command, read its output"]
         skills["skills<br/>validate, install, verify, remove"]
-        bundle[("bundle<br/>3 skills, provenance, license")]
+        bundle[("bundle<br/>5 skills, provenance, license")]
     end
     subgraph planned["Designed, not built"]
-        engine["engine<br/>runs turns, keeps records, names failures"]
-        pairs["messages and pairs"]
-        console["coordinator and console"]
-        succession["succession"]
+        spies["spy consoles and static report"]
+        pairs["a worktree for each pair,<br/>positions taken apart,<br/>adapted peer skills"]
+        console["console"]
+        trouble["troubleshooting agent"]
     end
     tools(["Installed AI tools<br/>Copilot, Claude Code, Codex, Antigravity, Grok"])
     entry --> cli
-    cli --> providers
+    cli --> engine
+    cli --> view
+    browser <--> view
+    view --> store
+    spies -.-> store
     cli --> skills
-    cli --> launch
+    cli --> providers
+    engine --> store
+    engine --> launch
+    engine --> requests
+    requests --> store
+    view --> requests
+    cli --> requests
+    engine --> process
+    process -->|"starts and ends"| tools
     skills --> bundle
     providers -->|"asks for version and help text"| tools
     launch -->|"reads the probe"| providers
-    engine -. "will run what launch builds" .-> launch
-    engine -. "will start" .-> tools
-    pairs -.-> engine
-    console -.-> pairs
-    succession -.-> engine
+    pairs -.-> requests
+    console -.-> requests
+    trouble -.-> engine
     classDef notbuilt stroke-dasharray: 6 4
-    class engine,pairs,console,succession notbuilt
+    class pairs,console,trouble,spies notbuilt

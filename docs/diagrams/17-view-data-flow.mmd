@@ -1,0 +1,24 @@
+flowchart TB
+    operator(["Operator"])
+    commands["hammer commands<br/>in a terminal:<br/>agent send, note, stop,<br/>retry, release, renew,<br/>config set"]
+    watch["hammer watch<br/>hammer log<br/>in other terminals"]
+    report["hammer report<br/>one static HTML file<br/>opened in the browser,<br/>view only"]
+    page["Browser page<br/>one self-contained file,<br/>nothing from the network"]
+    server["hammer view<br/>local server on 127.0.0.1,<br/>its token required<br/>on every request"]
+    files[("Hammer home<br/>config.toml, and in the<br/>campaign directory:<br/>agent.json, inbox,<br/>and for each turn:<br/>input, brief,<br/>output.jsonl, result.json")]
+    engine["Engine<br/>hammer run --watch<br/>rereads the files<br/>on every pass"]
+    tool(["AI tool, one headless turn"])
+    operator --> commands
+    operator --> watch
+    operator --> report
+    operator --> page
+    page <-->|"asks for changes<br/>every 1.5 seconds,<br/>posts an action when<br/>a button is pressed"| server
+    commands -->|"write"| files
+    watch -.->|"read only"| files
+    report -.->|"read only"| files
+    server <-->|"reads, and writes<br/>through the same<br/>store functions<br/>the commands call"| files
+    files <-->|"read and write"| engine
+    engine -->|"starts and ends"| tool
+    tool -->|"prints into output.jsonl"| files
+    classDef notbuilt stroke-dasharray: 6 4
+    class watch,report notbuilt

@@ -7,6 +7,18 @@
       "origin": "copied unchanged",
       "source": "peer-skills-and-workflows"
     },
+    "hammer-coordinator": {
+      "files": {
+        "SKILL.md": "1ccfc17d1ca41532f44a844e754bfaf7fda424d64b78d04540969299fe8184f4"
+      },
+      "origin": "written for hammer"
+    },
+    "hammer-pair": {
+      "files": {
+        "SKILL.md": "0fca32b38d2e679378b58e86b404664f0c746d82760b6239bb8c7eb20d1ea5d5"
+      },
+      "origin": "written for hammer"
+    },
     "write-for-agents": {
       "files": {
         "SKILL.md": "038e210be2a8a9185f7aeece3ae7c48daa57199e6321ca83bde040397955961d",

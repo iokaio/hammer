@@ -10,7 +10,11 @@ length-limited and a ``.cmd`` shim re-parses it.
 """
 
 import json
-from dataclasses import dataclass, field
+import sys
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from . import store
 
 PROMPT_LIMIT = 2000
 _SHIM_SUFFIXES = (".cmd", ".bat")
@@ -19,6 +23,23 @@ _SHIM_UNSAFE = set('"%^&|<>!')
 
 class LaunchError(ValueError):
     """The requested turn cannot be expressed for this installed provider."""
+
+
+@dataclass(frozen=True)
+class ServerCommand:
+    directory: Path
+    argv: tuple[str, ...]
+
+
+def server_command(campaign, name, number):
+    """Start this copy of hammer even if the client changes cwd and discards the environment."""
+    root = Path(__file__).resolve().parent.parent
+    if root.is_file():
+        run = (str(root),)
+    else:
+        run = ("-c", "import sys;sys.path.insert(0,sys.argv.pop(1));from hammer.entry import run;run()", str(root))
+    argv = (sys.executable, "-I", "-B", *run, "mcp", campaign.name, name, "--turn", str(number), "--home", str(campaign.home))
+    return ServerCommand(store.turn_directory(campaign, name, number), argv)
 
 
 @dataclass(frozen=True)
@@ -38,6 +59,7 @@ class TurnRequest:
     # needed confirmation.
     allow_all_tools: bool = False
     add_directories: tuple[str, ...] = ()
+    server: ServerCommand | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +67,8 @@ class TurnCommand:
     argv: tuple[str, ...]
     cwd: str
     environment: dict[str, str] = field(default_factory=dict)
+    agent_tools: bool = False
+    tools_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +78,8 @@ class TurnResult:
     ``exit_code`` is 0 when the tool reported that the turn finished, nonzero
     when it reported a failure, and None when it reported neither. ``model``
     is None when the tool's output does not attest the model that answered.
+    ``compactions`` counts the times the tool reported shortening the
+    session's context during the turn; a tool that reports none counts as 0.
     """
 
     session: str | None = None
@@ -62,9 +88,10 @@ class TurnResult:
     provider_version: str | None = None
     exit_code: int | None = None
     errors: tuple[str, ...] = ()
+    compactions: int = 0
 
 
-def _check_prompt(prompt, executable):
+def _check_prompt(prompt):
     if not prompt.strip():
         raise LaunchError("the prompt is empty")
     if len(prompt) > PROMPT_LIMIT:
@@ -73,9 +100,21 @@ def _check_prompt(prompt, executable):
         raise LaunchError("the prompt contains a line break or control character; put the brief in a file and point to it")
     if prompt.lstrip().startswith("-"):
         raise LaunchError("the prompt starts with a hyphen, which a tool would read as an option")
-    if executable.lower().endswith(_SHIM_SUFFIXES) and _SHIM_UNSAFE.intersection(prompt):
-        unsafe = " ".join(sorted(_SHIM_UNSAFE.intersection(prompt)))
-        raise LaunchError(f"the prompt contains characters a Windows command shim re-parses: {unsafe}")
+
+
+def _check_arguments(arguments, executable):
+    """Refuse a command the tool would not receive as written.
+
+    Every argument is checked, not only the prompt: a model name, a session
+    or a directory reaches a Windows command shim the same way.
+    """
+    shim = executable.lower().endswith(_SHIM_SUFFIXES)
+    for argument in arguments:
+        if not isinstance(argument, str) or any(not char.isprintable() for char in argument):
+            raise LaunchError(f"the argument {argument!r} contains a line break or control character and cannot be passed to a command")
+        unsafe = _SHIM_UNSAFE.intersection(argument) if shim else ()
+        if unsafe:
+            raise LaunchError(f"the argument {argument!r} contains characters a Windows command shim re-parses: {' '.join(sorted(unsafe))}")
 
 
 class _Options:
@@ -179,6 +218,96 @@ def implemented(provider_key):
     return provider_key in _BUILDERS and provider_key in _READERS
 
 
+def documented(probe, capability, resume=False):
+    """True when the installed tool documents a capability for a new or a resumed turn.
+
+    A tool that resumes through a subcommand with options of its own is
+    judged by that subcommand's help for a resumed turn.
+    """
+    prefix = "resume/" if resume and "resume" in probe.provider.more_help else ""
+    return bool(probe.capabilities.get(prefix + capability))
+
+
+def _plugin(agent):
+    return agent / ".agents" / "plugins" / "hammer"
+
+
+def retire_plugin(campaign, name, number):
+    """Antigravity also sees the agent directory on later turns with tools off.
+
+    Retire only the exact server entry this turn would have put there. A
+    process that still holds an old entry cannot call for a finished turn.
+    """
+    path = _plugin(store.agent_directory(campaign, name)) / "mcp_config.json"
+    if not path.exists():
+        return
+    command, *args = server_command(campaign, name, number).argv
+    expected = {"mcpServers": {"hammer": {"command": command, "args": args}}}
+    try:
+        if path.read_bytes() == json.dumps(expected).encode("utf-8"):
+            store.try_remove(path)
+    except OSError:
+        pass
+
+
+def missing_agent_option(probe, resume):
+    """The first option needed for hammer's tools that this turn's help omits."""
+    item = probe.provider
+    needs = ["mcp"]
+    if item.key in ("claude", "copilot", "grok"):
+        needs.append("mcp-allow")
+    if item.key == "antigravity":
+        needs.append("add-directory")
+    return next((name for name in needs if not documented(probe, name, resume)), None)
+
+
+def _mcp_options(probe, request):
+    """Write definitions only in hammer's records. Check the required flags first."""
+    item = probe.provider
+    missing = missing_agent_option(probe, request.resume)
+    if missing:
+        raise LaunchError(f"{item.name} does not document {missing} for this turn")
+    directory, argv = request.server.directory, request.server.argv
+    command, *args = argv
+    if item.key == "codex":
+        # TOML literal strings preserve backslashes and pass through a Windows command shim.
+        if any("'" in value for value in argv):
+            raise LaunchError("The Codex MCP command contains a single quote")
+        values = ", ".join(f"'{arg}'" for arg in args)
+        return ["--config", f"mcp_servers.hammer={{command='{command}',args=[{values}],default_tools_approval_mode='approve'}}"]
+    path = directory / "mcp.json"
+    entry = {"command": command, "args": args}
+    definition = {"mcpServers": {"hammer": entry}}
+    if item.key == "copilot":
+        entry.update(type="stdio", disableToolCache=True)
+        options = ["--additional-mcp-config", f"@{path}", "--allow-tool=hammer"]
+    elif item.key == "claude":
+        options = ["--mcp-config", str(path), "--allowedTools", "mcp__hammer"]
+    elif item.key == "antigravity":
+        agent = directory.parent.parent
+        if str(agent) not in request.add_directories:
+            raise LaunchError("Antigravity needs access to the agent directory to read the MCP plugin")
+        options = ["--settings", str(path)]
+        _check_arguments(options, probe.path)
+        plugin = _plugin(agent)
+        plugin.mkdir(parents=True, exist_ok=True)
+        store.publish(path, b'{"permissions":{"allow":["mcp(hammer_hammer/*)"]}}')
+        store.publish(plugin / "plugin.json", b'{"name":"hammer"}')
+        path = plugin / "mcp_config.json"
+    elif item.key == "grok":
+        path = directory / "mcp.md"
+        text = (
+            "---\nname: hammer-turn\ndescription: An agent hammer runs.\nmcpServers:\n  - hammer:\n      type: stdio\n"
+            f"      command: {json.dumps(command)}\n      args: {json.dumps(args)}\n---\n"
+        )
+        store.publish(path, text.encode("utf-8"))
+        return ["--agent", str(path), "--allow", "MCPTool(hammer__*)"]
+    else:
+        raise LaunchError(f"No MCP definition for {item.name}")
+    store.publish(path, json.dumps(definition).encode("utf-8"))
+    return options
+
+
 def turn_command(probe, request):
     """Return the command that runs this turn on the probed provider.
 
@@ -189,6 +318,9 @@ def turn_command(probe, request):
     item = probe.provider
     if not probe.path:
         raise LaunchError(f"{item.name} is not installed")
+    if probe.problems:
+        # The same test as doctor: a tool that did not answer is not ready.
+        raise LaunchError(f"{item.name} at {probe.path} did not answer when asked about itself: {'; '.join(probe.problems)}")
     if probe.missing:
         raise LaunchError(f"{item.name} at {probe.path} does not document: {', '.join(probe.missing)}")
     builder = _BUILDERS.get(item.key)
@@ -196,12 +328,30 @@ def turn_command(probe, request):
         raise LaunchError(f"turn launch is not implemented for {item.name} yet")
     if request.resume and not request.session:
         raise LaunchError("resuming a turn needs the session to resume")
-    _check_prompt(request.prompt, probe.path)
-    return TurnCommand((probe.path, *builder(probe, request)), request.cwd, dict(item.environment))
+    _check_prompt(request.prompt)
+    arguments = builder(probe, request)
+    _check_arguments(arguments, probe.path)
+    command = TurnCommand((probe.path, *arguments), request.cwd, dict(item.environment))
+    if request.server is None:
+        return command
+    try:
+        options = _mcp_options(probe, request)
+        _check_arguments(options, probe.path)
+    except (LaunchError, OSError) as exc:
+        return replace(command, tools_reason=str(exc))
+    if item.key == "codex":
+        # Session and prompt are positional and must stay last.
+        index = -2 if request.resume else -1
+        arguments[index:index] = options
+    else:
+        arguments += options
+    return replace(command, argv=(probe.path, *arguments), agent_tools=True)
 
 
 def _records(output):
-    for line in output.splitlines():
+    # Only a line feed ends a record. A reply may hold other characters that
+    # str.splitlines would break a line at.
+    for line in output.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -227,10 +377,13 @@ def _text(value):
 def _read_copilot(output):
     session = reply = model = version = exit_code = None
     errors = []
+    compactions = 0
     for record in _records(output):
         kind = record.get("type")
         data = _part(record, "data")
-        if kind == "session.start":
+        if kind == "session.compaction_complete":
+            compactions += 1
+        elif kind == "session.start":
             session = data.get("sessionId") or session
             version = data.get("copilotVersion") or version
         elif kind == "assistant.message":
@@ -245,32 +398,39 @@ def _read_copilot(output):
             errors.append(str(data.get("message") or "session error"))
         elif kind == "result":
             session = record.get("sessionId") or session
-            if isinstance(record.get("exitCode"), int):
+            if type(record.get("exitCode")) is int:
                 exit_code = record["exitCode"]
-    return TurnResult(session, reply, model, version, exit_code, tuple(errors))
+    return TurnResult(session, reply, model, version, exit_code, tuple(errors), compactions)
 
 
 def _read_claude(output):
     session = reply = model = version = exit_code = None
     errors = []
+    compactions = 0
     for record in _records(output):
         kind = record.get("type")
         session = record.get("session_id") or session
         if kind == "system" and record.get("subtype") == "init":
             model = record.get("model") or model
             version = record.get("claude_code_version") or version
+        elif kind == "system" and record.get("subtype") == "compact_boundary":
+            compactions += 1
         elif kind == "assistant" and not record.get("parent_tool_use_id"):
             blocks = _part(record, "message").get("content")
             texts = [block.get("text") for block in blocks if isinstance(block, dict) and block.get("type") == "text"] if isinstance(blocks, list) else []
             reply = _text("".join(text for text in texts if isinstance(text, str))) or reply
         elif kind == "result":
-            failed = record.get("is_error") is True
-            exit_code = 1 if failed else 0
-            if failed:
+            # A result that does not say whether it failed is not a success.
+            failed = record.get("is_error")
+            if failed is True:
+                exit_code = 1
                 errors.append(str(record.get("result") or record.get("subtype") or "the turn failed"))
-            else:
+            elif failed is False:
+                exit_code = 0
                 reply = _text(record.get("result")) or reply
-    return TurnResult(session, reply, model, version, exit_code, tuple(errors))
+            else:
+                errors.append("the result record does not say whether the turn failed")
+    return TurnResult(session, reply, model, version, exit_code, tuple(errors), compactions)
 
 
 def _read_codex(output):
@@ -311,26 +471,56 @@ def _read_antigravity(output):
     return TurnResult(session, reply, None, None, exit_code, tuple(errors))
 
 
+def grok_unfinished(record):
+    """Say why an ``end`` record of Grok does not stand for a finished turn, or return None.
+
+    A hook can stop a run, which still ends with "end" but carries the
+    reason. A turn Grok gives up, as when a tool call needs an approval that
+    a headless run cannot ask for, also ends with "end" and the process exits
+    with status 0: only the stop reason tells it from a finished turn, which
+    ends with "end_turn". Observed on 1.0.122.
+    """
+    if record.get("error"):
+        return str(record["error"])
+    reason = record.get("stopReason")
+    # An end that names no stop reason is read as finished, as it was before
+    # stop reasons were read: no such end has been observed to judge it by.
+    if reason is None or reason == "end_turn":
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return "the tool ended the turn before it was finished and gave no stop reason that can be read"
+    return f"the tool ended the turn before it was finished, with the stop reason {reason.strip()}"
+
+
 def _read_grok(output):
-    session = model = exit_code = None
-    chunks, errors = [], []
+    # Grok names no model that can be compared with the one asked for. Its
+    # usage record names what the turn was billed under: on 1.0.122 a turn
+    # asked for "grok-4.7" is billed as "grok-4.7-build", a name --model
+    # itself refuses. So no model is reported, as for Codex and Antigravity.
+    # Grok prints a message a few characters at a time and prints other
+    # records between one message and the next: on 1.0.122 a word of intent,
+    # the tool calls, then the answer. The pieces of one message are joined
+    # as they stand, and the messages are set apart by a blank line.
+    session = exit_code = None
+    messages, chunks, errors = [], [], []
     for record in _records(output):
         kind = record.get("type")
         if kind == "text" and isinstance(record.get("data"), str):
             chunks.append(record["data"])
-        elif kind == "end":
+            continue
+        messages.append("".join(chunks).strip())
+        chunks = []
+        if kind == "end":
             session = record.get("sessionId") or session
-            # A hook can stop a run, which still ends with "end" but carries the reason.
-            exit_code = 1 if record.get("error") else 0
-            if record.get("error"):
-                errors.append(str(record["error"]))
-            used = _part(record, "modelUsage")
-            # Subagents add their own models; only a single model is unambiguous.
-            model = next(iter(used)) if len(used) == 1 else None
+            unfinished = grok_unfinished(record)
+            exit_code = 1 if unfinished else 0
+            if unfinished:
+                errors.append(unfinished)
         elif kind == "error":
             exit_code = 1
             errors.append(str(record.get("message") or "the turn failed"))
-    return TurnResult(session, _text("".join(chunks)), model, None, exit_code, tuple(errors))
+    messages.append("".join(chunks).strip())
+    return TurnResult(session, _text("\n\n".join(message for message in messages if message)), None, None, exit_code, tuple(errors))
 
 
 _READERS = {
@@ -351,4 +541,7 @@ def read_turn(provider_key, output):
     reader = _READERS.get(provider_key)
     if reader is None:
         raise LaunchError(f"turn output reading is not implemented for {provider_key} yet")
-    return reader(output)
+    found = reader(output)
+    # A tool's record may hold anything. A session, model or version that is not text is not one:
+    # the turn then reports none, which the engine names, and no number or list reaches an agent's record.
+    return replace(found, session=_text(found.session), model=_text(found.model), provider_version=_text(found.provider_version))

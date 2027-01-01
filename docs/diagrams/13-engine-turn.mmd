@@ -1,0 +1,19 @@
+flowchart TD
+    q(["An idle agent has queued input"]) --> lim{{"Fewer turns running<br/>than the campaign's limit?"}}
+    lim -- "no" --> later["It waits for a running turn to finish"]
+    lim -- "yes" --> take["Move the input into the turn's directory<br/>and write the brief"]
+    take --> build{{"Can launch build the command for<br/>the profile's tool, model and effort?"}}
+    build -- "no" --> refused["refused"]
+    build -- "yes" --> run["Run the tool in the workspace<br/>its output and errors go to files"]
+    run --> how{{"How did the tool stop?"}}
+    how -- "it ran past the time limit" --> timed["timed-out"]
+    how -- "the engine was stopped" --> inter["interrupted"]
+    how -- "it exited" --> ok{{"Exit status 0, and the tool<br/>reported the turn finished?"}}
+    ok -- "no" --> failed["failed"]
+    ok -- "yes" --> att{{"Session and model<br/>as requested?"}}
+    att -- "yes" --> idle["completed<br/>the agent is idle again"]
+    att -- "no" --> blocked
+    refused --> blocked["The agent is blocked with the reason<br/>until the operator retries or releases it"]
+    timed --> blocked
+    inter --> blocked
+    failed --> blocked

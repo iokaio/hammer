@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: the hammer console (proposed)</title>
+<style>
+  html, body { margin: 0; background: #e9ebef; font-family: "Segoe UI", Arial, sans-serif; }
+  .page { width: 1240px; padding: 24px 30px 26px; box-sizing: border-box; }
+  .banner { font-size: 15px; color: #3b4252; margin: 0 0 14px; }
+  .banner b { color: #8a4b00; }
+  .terminal { border-radius: 9px; overflow: hidden; box-shadow: 0 3px 14px rgba(0,0,0,.28); border: 1px solid #1b1d22; }
+  .titlebar { background: #2b2e36; color: #d6d9e0; font-size: 13px; padding: 8px 14px; display: flex; justify-content: space-between; }
+  .titlebar span:last-child { letter-spacing: 6px; color: #8f95a3; }
+  .screen-wrap { display: flex; background: #0f1115; }
+  pre.screen { margin: 0; padding: 14px 16px 16px; flex: 1; color: #d4d7dd; font: 14.5px/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; white-space: pre; }
+  .scrollbar { width: 12px; background: #1a1d23; position: relative; }
+  .scrollbar i { position: absolute; left: 2px; width: 8px; border-radius: 4px; background: #5a6070; top: 62%; height: 34%; }
+  .dim { color: #7d8494; } .ok { color: #7fd18b; } .bad { color: #ff8f8f; } .ask { color: #ffd479; }
+  .who { color: #8fc4ff; } .me { color: #ffffff; font-weight: 600; } .head { color: #b9a6ff; }
+  .cursor { background: #d4d7dd; color: #0f1115; }
+  .legend { display: flex; gap: 26px; font-size: 14px; color: #3b4252; margin: 14px 2px 0; flex-wrap: wrap; }
+  .legend span { white-space: nowrap; }
+  kbd { background: #fff; border: 1px solid #b6bcc8; border-bottom-width: 2px; border-radius: 4px; padding: 0 6px; font: 13px "Segoe UI", Arial, sans-serif; }
+</style>
+</head>
+<body>
+<div class="page">
+<p class="banner"><b>Mockup with sample data. Proposed, not built.</b> The console is ordinary terminal output with a prompt on the last line. The two line kinds marked <span style="font-family:Consolas,monospace">started</span> and <span style="font-family:Consolas,monospace">completed</span> are what <span style="font-family:Consolas,monospace">hammer run --watch</span> prints today.</p>
+<div class="terminal">
+<div class="titlebar"><span>Windows Terminal &nbsp;·&nbsp; hammer console orders</span><span>— ▢ ✕</span></div>
+<div class="screen-wrap">
+<pre class="screen"><span class="dim">PS C:\work\orders-service&gt;</span> hammer console orders
+<span class="head">hammer · campaign orders · workspace C:\work\orders-service · 4 agents</span>
+<span class="dim">Type a message for the coordinator, or /help. Ctrl+C stops the engine and ends running turns.</span>
+
+<span class="dim">09:14:02</span>  coordinator: turn 12 started on copilot with model model-a
+<span class="dim">09:15:40</span>  coordinator: turn 12 <span class="ok">completed</span>
+<span class="dim">09:15:40</span>  <span class="who">coordinator to you</span>
+          The planning pair agreed on three steps. I started impl-a and impl-b on
+          step 1, the order-total rounding fix. I will report at joint completion.
+<span class="dim">09:15:41</span>  impl-a: turn 3 started on copilot with model model-a
+<span class="dim">09:15:41</span>  impl-b: turn 2 started on copilot with model model-b
+<span class="dim">09:17:05</span>  impl-b: turn 2 <span class="bad">failed</span> (the tool exited with status 1 and reported status 1; quota reached)
+          <span class="bad">impl-b is blocked.</span> /retry impl-b delivers its input again. /release impl-b drops it.
+<span class="dim">09:17:06</span>  coordinator: turn 13 started on copilot with model model-a
+<span class="dim">09:17:30</span>  coordinator: turn 13 <span class="ok">completed</span>
+<span class="dim">09:17:30</span>  <span class="ask">QUESTION 3 from coordinator is waiting for you</span>
+          impl-b's model is out of quota. Move impl-b to profile "second", or wait?
+<span class="me">orders&gt; /answer 3 Move impl-b to profile second.</span>
+<span class="dim">09:19:40</span>  answer to question 3 queued for coordinator
+<span class="dim">09:19:40</span>  coordinator: turn 14 started on copilot with model model-a
+<span class="dim">09:21:17</span>  impl-a: turn 3 <span class="ok">completed</span>
+<span class="me">orders&gt; /status</span>
+          coordinator  running   turn 14     session 1, 14 of 40 turns before renewal
+          plan-a       idle      6 turns
+          impl-a       idle      3 turns
+          impl-b       <span class="bad">blocked</span>   turn 2 failed: quota reached
+          questions waiting for you: none
+<span class="me">orders&gt; </span><span class="cursor"> </span></pre>
+<div class="scrollbar"><i></i></div>
+</div>
+</div>
+<div class="legend">
+  <span>Scroll back: mouse wheel, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PgUp</kbd> / <kbd>PgDn</kbd></span>
+  <span>Search what was printed: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span>
+  <span>Full history of any agent, from the records: <span style="font-family:Consolas,monospace">hammer log orders impl-b</span></span>
+</div>
+</div>
+</body>
+</html>

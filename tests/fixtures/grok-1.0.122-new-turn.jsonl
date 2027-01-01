@@ -1,0 +1,11 @@
+{"type":"available_commands","tools":["run_terminal_command","read_file"],"commands":["compact","session-info"]}
+{"type":"thought","data":"Reading the file to extract its first word."}
+{"type":"usage","usage":{"input_tokens":20126,"output_tokens":70,"cache_read_input_tokens":1664,"cache_creation_input_tokens":0,"reasoning_tokens":28},"signature":"removed"}
+{"type":"tool_call","toolCallId":"call-1","title":"read_file","kind":"read","status":"pending","toolName":"read_file","rawInput":{"target_file":"D:\\hammer-demo\\records\\brief.md","limit":20},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call-1","status":null,"content":[],"rawOutput":null,"locations":[{"path":"D:\\hammer-demo\\records\\brief.md"}]}
+{"type":"tool_call_update","toolCallId":"call-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"1→persimmon is the word\n"}}],"rawOutput":{"type":"ReadFile","FileContent":{"content":"1→persimmon is the word\n","absolute_path":"D:\\hammer-demo\\records\\brief.md","offset":null,"limit":20,"raw_output":"persimmon is the word\n","total_lines":1}},"locations":[]}
+{"type":"text","data":"pers"}
+{"type":"text","data":"im"}
+{"type":"text","data":"mon"}
+{"type":"usage","usage":{"input_tokens":117,"output_tokens":27,"cache_read_input_tokens":21760,"cache_creation_input_tokens":0,"reasoning_tokens":24},"signature":"removed"}
+{"type":"end","stopReason":"end_turn","sessionId":"01a2ce51-0000-7000-8000-000000000001","requestId":"00000000-0000-4000-8000-000000000001","cwd":"D:\\hammer-demo\\notes","usage":{"input_tokens":20243,"cache_read_input_tokens":23424,"cache_creation_input_tokens":0,"output_tokens":97,"reasoning_tokens":52,"total_tokens":43764},"num_turns":2,"total_cost_usd":0.05278,"modelUsage":{"grok-4.7-build":{"inputTokens":20243,"outputTokens":97,"cacheReadInputTokens":23424,"cacheCreationInputTokens":0,"modelCalls":2,"costUSD":0.05278}}}

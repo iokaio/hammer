@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hammer"
-version = "0.1.0"
+version = "9000.42.1"
 description = "A Python-only runtime and console for coordinated AI work campaigns"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,4 +24,4 @@ hammer = "hammer.entry:run"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hammer = ["bundle/**/*"]
+hammer = ["bundle/**/*", "pages/*"]

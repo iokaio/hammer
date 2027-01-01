@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hammer tutorial</title>
+<style nonce="__NONCE__">
+  :root {
+    --ink: #1a2030; --soft: #505a6c; --line: #c9cfdb; --edge: #6b7588; --bg: #f2f4f8; --card: #ffffff; --bar: #1a2030; --bar-ink: #ffffff;
+    --accent: #1b55b0; --focus: #b3470a; --code-bg: #e9ecf2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8ebf1; --soft: #aab2c2; --line: #3a4252; --edge: #8791a5; --bg: #151922; --card: #1f2531; --bar: #0d1017; --bar-ink: #ffffff;
+      --accent: #8ab8ff; --focus: #ffb347; --code-bg: #2b3342;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 "Segoe UI", system-ui, Arial, sans-serif; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  header { background: var(--bar); color: var(--bar-ink); padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; align-items: baseline; }
+  header h1 { font-size: 1.15rem; margin: 0; font-weight: 600; }
+  header span { color: #c7cedb; font-size: .9rem; }
+  main { max-width: 50rem; margin: 0 auto; padding: 0 1rem 3rem; }
+  h2 { font-size: 1.45rem; margin: 2.2rem 0 .4rem; padding-top: .6rem; border-top: 2px solid var(--line); }
+  h3 { font-size: 1.1rem; margin: 1.5rem 0 .2rem; }
+  p, ul, ol, dl, pre, table { margin: .5rem 0; }
+  li { margin: .3rem 0; }
+  a { color: var(--accent); }
+  code, pre { font: .92rem/1.45 Consolas, "Cascadia Mono", Menlo, monospace; background: var(--code-bg); border-radius: .25rem; }
+  code { padding: .05rem .3rem; overflow-wrap: anywhere; }
+  pre { padding: .6rem .8rem; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); }
+  .lead { font-size: 1.1rem; }
+  .soft { color: var(--soft); }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: .2rem 1rem .6rem; margin: .8rem 0; }
+  .step h3 { margin-top: .7rem; }
+  .where { color: var(--soft); font-size: .92rem; }
+  nav ol { columns: 2 16rem; padding-left: 1.3rem; }
+  nav li { margin: 0; padding: .15rem 0; break-inside: avoid; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: .35rem .6rem .35rem 0; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+  strong.name { white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>hammer tutorial</h1>
+  <span>Keep this tab beside the hammer page and follow along. Close it when you are done.</span>
+  <span>__VERSION__</span>
+</header>
+<main>
+  <p class="lead">hammer runs an AI command-line tool for you, one turn at a time, and keeps a record of every turn. You steer hammer, and hammer steers the tool. This page walks you through a first project, then shows how to get the most from it.</p>
+
+  <nav aria-label="On this page">
+    <ol>
+      <li><a href="#before">Before you start</a></li>
+      <li><a href="#first">Your first project</a></li>
+      <li><a href="#agents">More than one agent</a></li>
+      <li><a href="#inputs">Inputs that work</a></li>
+      <li><a href="#memory">What an agent remembers</a></li>
+      <li><a href="#permission">What a turn may do</a></li>
+      <li><a href="#terminal">From the terminal and from scripts</a></li>
+      <li><a href="#kept">Where everything is kept</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="before">Before you start</h2>
+  <p>You need one AI command-line tool that already works in your terminal and is signed in. <code>hammer doctor</code> lists the tools hammer found on this machine and says whether each is ready.</p>
+  <p>hammer must know which tool to run and which model to ask it for. The first time you add an agent, the form asks for both and offers the models the tool lists. To change the answer later, use <strong>Roles and models</strong> on the hammer page, or type:</p>
+  <pre>hammer config set defaults.provider TOOL
+hammer config set models.TOOL MODEL</pre>
+  <p>hammer has been run on Windows only. On a Mac it is experimental: it is written to work there and has not been run there.</p>
+  <p>MODEL is a model's name exactly as the tool itself accepts it. <code>hammer models TOOL</code> lists names to choose from, and the model fields on the page offer the same names. They are suggestions: hammer accepts any name, so a mistyped one is found only when a turn asks for it. That turn is refused and says why.</p>
+
+  <h2 id="first">Your first project</h2>
+
+  <div class="step">
+    <h3>1. Choose where to work</h3>
+    <p class="where">On the first page, under "A new campaign".</p>
+    <p>A campaign is a project: one directory and the agents that work in it. Choose the directory the agents should work in. Pick one repository when the work is in one, or the folder that holds several when the work crosses them. Give the campaign a short name in lower-case words joined by hyphens, and press <strong>Start a campaign</strong>.</p>
+    <p>Check <strong>Agent access</strong> before starting. New campaigns default to full access, including outside the project. Choose <strong>Restricted</strong> to keep each tool's permission rules.</p>
+    <p>The page becomes that campaign's page and its header says "Engine running". The engine is what starts turns. It runs for as long as the <code>hammer</code> command does.</p>
+  </div>
+
+  <div class="step">
+    <h3>2. Add an agent</h3>
+    <p class="where">Under Agents, "Add an agent".</p>
+    <p>Name it <code>lead</code> and give it the role Coordinator. An agent is a named worker. Its role decides which tool and model its turns ask for. What the agent actually does comes from what you tell it.</p>
+    <p>The first time, the form also asks for the AI tool and its model. Choose a tool that is installed, then click the model field and pick one of the names the tool lists, or type another. Your choice is saved for every campaign.</p>
+  </div>
+
+  <div class="step">
+    <h3>3. Say what you want</h3>
+    <p class="where">Select the agent, type under Steer, press Send.</p>
+    <p>Make the first task one that only reads, so you see a whole turn before anything is changed:</p>
+    <pre>Read README.md and the tests folder. Tell me in ten lines what this project does and how its tests are run. Change no files.</pre>
+    <p>Your text is queued, and the agent's next turn is given it.</p>
+  </div>
+
+  <div class="step">
+    <h3>4. Watch the turn</h3>
+    <p class="where">Tool output, on the right.</p>
+    <p>Tool output shows what the tool says and does as it happens. The agent's card shows how long the turn has run and when its tool last printed anything. When the turn ends, the reply appears in the Turns column, marked by a coloured bar. A long reply is shown by its first lines: the button beside <strong>Reply</strong> shows all of it and brings the first lines back. The button beside <strong>Input</strong> shows everything hammer gave the tool for the turn, which is the command it ran and the brief that command points to.</p>
+  </div>
+
+  <div class="step">
+    <h3>5. Answer it</h3>
+    <p>Read the reply and send the next input. The agent remembers its earlier turns, so you can write "now do the second one". Input you send while a turn is running waits for the next turn, and several waiting inputs are given together in one turn. If you sent the wrong thing, open it in the Turns column and press <strong>Take this input back</strong> before a turn takes it.</p>
+  </div>
+
+  <div class="step">
+    <h3>6. When a turn does not complete</h3>
+    <p class="where">The strip at the top of the page.</p>
+    <p>A turn can fail, run out of time, be refused or be stopped. Its agent is then blocked and takes no new turn until you decide. The strip names the agent and the reason:</p>
+    <ul>
+      <li><strong>Show what happened</strong> opens the turn and its output.</li>
+      <li><strong>Retry</strong> gives the agent the same input again in a new turn.</li>
+      <li><strong>Retry in a fresh session</strong> does that in a new session built from the agent's records. Use it when the session itself seems to be the problem.</li>
+      <li><strong>Release</strong> drops that input, and the agent goes on to what is queued next.</li>
+    </ul>
+    <p>hammer never retries by itself and never swaps the tool or the model for another. It stops and tells you why, so nothing happens that you did not ask for.</p>
+  </div>
+
+  <div class="step">
+    <h3>7. Stop, and carry on later</h3>
+    <p>Press Ctrl+C in the terminal where <code>hammer</code> runs. A turn that was running is recorded as interrupted. Later, run <code>hammer</code> again and open the campaign under "Your campaigns". Every turn is still there and each agent continues its session. An agent whose turn was interrupted is blocked on that turn: Retry gives it the same input again.</p>
+  </div>
+
+  <h2 id="agents">More than one agent</h2>
+  <p>Start with one agent. Add more when the work divides. The roles fit this shape:</p>
+  <table>
+    <tr><th>Role</th><th>What you use it for</th></tr>
+    <tr><td><strong class="name">Coordinator</strong></td><td>Holds the plan, decides what comes next and judges what comes back.</td></tr>
+    <tr><td><strong class="name">Coordinator reviewer</strong></td><td>Checks the coordinator's plan and decisions.</td></tr>
+    <tr><td><strong class="name">Peer writer and peer reviewer</strong></td><td>A pair for one piece of work: the writer does it and the reviewer checks it. Both belong to one pair set, and a campaign can have several sets.</td></tr>
+    <tr><td><strong class="name">Troubleshooter</strong></td><td>Is asked for a way out when another agent is stuck.</td></tr>
+  </table>
+  <h3>Agents pass work through hammer</h3>
+  <p>Try asking the coordinator, “Ask for a writer and a reviewer, and have them fix the parser.” With <strong>Agent tools</strong>, it can look up models and ask hammer for both agents. If a name is wrong, it can correct the request straight away. Open the turn to see each call and answer.</p>
+  <p>hammer acts only after the turn completes. If the tools are unavailable, the agent puts its requests in the final reply. You can choose this method yourself by setting <strong>Agent tools</strong> to <strong>Off</strong> at the top of the page. Choose <strong>On</strong> to offer the tools again. The change applies from each agent's next turn.</p>
+  <ul>
+    <li><strong>A new agent waits for you.</strong> The coordinator names the agent and its role, and may suggest a tool and model. The strip at the top of the page says so, and the request, under the turn’s reply, has <strong>Approve</strong> and <strong>Decline</strong>. The tool and model are yours to choose.</li>
+    <li><strong>A question for you waits for you</strong> in the same place, with a box for your answer.</li>
+    <li><strong>Work between agents goes through without you.</strong> A coordinator gives an agent or a pair a task, and the report comes back to it. In a pair, the reviewer is sent what the writer reports and the writer what the reviewer wants changed, for up to three rounds. <strong>Work</strong>, under Agents, lists the tasks and who has each.</li>
+    <li><strong>A task owes a report.</strong> An agent that ends a turn without one is reminded once. After that the task is marked silent and whoever gave it is told.</li>
+    <li><strong>A request block that is written wrongly need not be lost.</strong> When a block has the wrong form or an agent reports only in plain words, hammer asks an agent of its own, <strong>SysQ</strong>, what was meant. SysQ decides nothing: hammer takes its answer only if it passes the same rules, keeps what the agent asked and uses the agent's own words. The request then says that SysQ read it, and SysQ is in the list of agents, where its turns show what hammer sent it and what it answered. A reading that gives an agent new work waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. <code>hammer campaign decisions NAME suggest</code> makes every reading wait for you, and <code>off</code> asks SysQ nothing. SysQ's name in commands is <code>sys-q</code>, which no agent of yours can have.</li>
+    <li><strong>Agents cannot keep each other busy without end.</strong> After 30 messages between them, hammer holds the next ones until you press <strong>Let the agents carry on</strong>. <code>hammer campaign limit NAME N</code> changes the number, and 0 holds every message for you.</li>
+  </ul>
+  <p>Ask the coordinator to give a list of tasks to the next free peer writers. Each gets a separate turn. Only tasks marked <code>parallel: yes</code> can run beside other marked tasks. An unmarked task waits for earlier shared work and keeps later tasks waiting. Named work can still overlap either kind. All agents share one directory, so check which files each may change.</p>
+  <p><strong>Work</strong> shows why tasks wait and who owes each answer. Withdraw a waiting shared task there. You can also withdraw an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Retry keeps the task with the same writer. Release ends the shared task, even if a later turn failed. Neither withdrawal nor release undoes edits or answers outstanding questions.</p>
+  <h3>Give the reviewer a different model</h3>
+  <p>Under <strong>Roles and models</strong>, each role has its own tool and model, and each pair set has one for its writer and one for its reviewer. A reviewer on another model checks the work with different habits than the model that wrote it. With a single tool installed, choose two of its models.</p>
+
+  <h2 id="inputs">Inputs that work</h2>
+  <p>An agent knows its own earlier turns and what is in the directory. It does not know what you told another agent or what you were thinking. A good input says four things:</p>
+  <ul>
+    <li><strong>The goal:</strong> what should be true when the turn ends.</li>
+    <li><strong>Where to look:</strong> the files or folders that matter, by name.</li>
+    <li><strong>What done looks like:</strong> the tests that must pass, or the form of the answer you want back.</li>
+    <li><strong>What to leave alone:</strong> files not to change, and things to ask about first.</li>
+  </ul>
+  <p>For instructions longer than a few lines, save them as a file in the directory and tell the agent to read it. From a terminal, <code>hammer send --file PATH</code> sends a file as the input.</p>
+  <p>Ask for one piece of work in a turn. A turn that ends is a point where you can read, correct and redirect. A turn that runs for an hour gives you none.</p>
+
+  <h2 id="memory">What an agent remembers</h2>
+  <p>An agent's turns continue one session, which is the tool's own memory of the conversation. When a session grows long, the tool shortens what it remembers, and detail can be lost. hammer deals with that in two ways.</p>
+  <h3>Notes</h3>
+  <p><strong>Save Note</strong>, under Steer, adds what you typed to the agent's ledger: its notes of decisions and their reasons. Every fresh session is given the ledger. Save what was decided and why, at the moment it is decided. Leave out progress reports, which the turns already record.</p>
+  <h3>Fresh sessions</h3>
+  <p>After 40 turns in one session, or after the tool has shortened the session three times, hammer starts the agent's next turn in a fresh session. The new session is briefed from the agent's ledger and the records of its turns, so nothing on record is lost. The line beside the Steer heading says where an agent stands against those limits.</p>
+  <p>When an agent repeats itself, forgets a decision or works from an old plan, do not wait for the limit: press <strong>New Session</strong>, which starts a fresh session at the agent's next turn.</p>
+
+  <h2 id="permission">What a turn may do</h2>
+  <p><strong>Full access</strong> lets agents run commands and change or delete files wherever your account can, without asking. Codex runs without its sandbox. This is the default for a new campaign.</p>
+  <p><strong>Restricted</strong> leaves each tool's own rules in place. Nobody can answer a permission prompt during a turn, so a step that needs approval can fail or end the turn. Use <code>hammer campaign new NAME --restricted</code> to start this way in a terminal.</p>
+  <p>Existing campaigns keep their setting. Choose access when you open one or press the access button in its header. The commands are <code>hammer campaign allow-tools NAME on</code> for full access and <code>hammer campaign allow-tools NAME off</code> for restricted access. A change applies from each agent's next turn. SysQ always stays restricted.</p>
+  <p>A turn may run for 120 minutes unless the campaign was created with another limit. If an agent's card shows that its tool has printed nothing for a long time, press <strong>Stop</strong>, then retry or release the agent.</p>
+
+  <h2 id="terminal">From the terminal and from scripts</h2>
+  <p>Every button on the hammer page does what a command does. In the directory a campaign works in, the short commands need no names:</p>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td><code>hammer</code></td><td>Opens the page, where you choose or start a campaign.</td></tr>
+    <tr><td><code>hammer ask "what to do"</code></td><td>Gives the agent input, runs the turn and prints the reply.</td></tr>
+    <tr><td><code>hammer send "what to do"</code></td><td>Queues input for the next turn without waiting for it.</td></tr>
+    <tr><td><code>hammer show</code></td><td>Prints the newest turn: its input, how it ended and the reply.</td></tr>
+    <tr><td><code>hammer status</code></td><td>Says what each agent is doing and what waits for you.</td></tr>
+    <tr><td><code>hammer retry</code>, <code>hammer release</code></td><td>Decide about a blocked agent.</td></tr>
+    <tr><td><code>hammer request list NAME</code></td><td>Lists what agents asked for that waits for you; <code>approve</code>, <code>decline</code> and <code>answer</code> decide it, and <code>apply</code> and <code>keep</code> decide a reading of SysQ.</td></tr>
+    <tr><td><code>hammer task list NAME</code></td><td>Lists the work agents gave each other, why shared tasks wait and what was reported.</td></tr>
+    <tr><td><code>hammer task withdraw NAME N</code></td><td>Withdraws shared work by assignment request number, as in Work.</td></tr>
+  </table>
+  <p>For a script, name the campaign and the agent in full, as in <code>hammer agent send NAME AGENT --file PATH</code>, and read results with <code>--json</code> on <code>status</code> and <code>show</code>. <code>hammer --help</code> lists every command and says what each exit status means.</p>
+
+  <h2 id="kept">Where everything is kept</h2>
+  <p>hammer keeps its configuration, every campaign and every turn as plain text files in one folder beside the program. <code>hammer doctor</code> prints where that is. To move your work to another machine, copy the program together with that folder. To remove hammer and everything it kept, delete them. Nothing is written into your project's directory by hammer itself.</p>
+  <p>"How this works", at the top of the hammer page, explains each word the page uses.</p>
+  <p class="soft">This is __VERSION__, as <code>hammer --version</code> prints it.</p>
+</main>
+</body>
+</html>
