@@ -35,6 +35,43 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - On a Mac hammer is experimental: written to work there, never run there.
   The guide has the commands.
 
+### Agents working together
+
+- An agent asks hammer for something in the reply that ends its turn, in a
+  fenced block tagged `hammer-request`. Every brief tells the agent the
+  form. An agent runs no hammer command, so this works whatever the agent's
+  tool lets it run.
+- A coordinator may ask for a new agent and give work to an agent or to a
+  pair as a named task. Any agent may report on a task, ask an agent or the
+  operator a question, answer one, and record a decision in its own ledger.
+  hammer queues each as input for the agent it names and tells an agent
+  what it refused, and why.
+- A new agent and a question put to you wait for you. `hammer request
+  list`, `show`, `approve`, `decline` and `answer` read and decide them,
+  and the page shows each as a card under the reply that made it and in
+  the strip at the top. `approve` takes another tool or model than the
+  request names.
+- A task owes a report. An agent that ends a turn without one is reminded
+  once; after that the task is marked silent and whoever gave it is told,
+  as it is when the agent's turn fails. `hammer task list` and "Work" on
+  the page show every task.
+- A peer writer and a peer reviewer of one pair set are a pair. hammer
+  passes the writer's report to the reviewer and the reviewer's changes
+  back, for up to three rounds, and then gives both positions to whoever
+  gave the task.
+- After 30 messages between agents, hammer holds the next ones until
+  `hammer request carry-on` or the button on the page. `hammer campaign
+  new --message-limit N` and `hammer campaign limit NAME N` set the number.
+- `hammer campaign allow-tools NAME on` lets a campaign's tools act without
+  asking, and `off` takes it back, from the next turn that starts. The page
+  and `hammer campaign status` show the setting; the page cannot change it.
+- hammer carries two skills written for it, `hammer-coordinator` and
+  `hammer-pair`, and gives an agent the one for its role with each turn, as
+  a file its brief points to. A coordinator's brief lists the campaign's
+  agents, its tasks and the requests that wait.
+- `hammer agent show --sent` and "Everything hammer sent" on the page also
+  show the files a brief points to.
+
 ### The terminal and scripts
 
 - `hammer ask "..."` gives an agent input, runs the turn and prints the
@@ -61,6 +98,10 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - Turns have run through the engine on each of the five tools, alone, all
   five in one campaign, and with one tool's reply as another's input.
   `tools/live_check.py` repeats those checks on the tools you name.
+- On each of the five tools, agents told in plain words what to ask for
+  made every kind of request, and hammer carried each out: 45 of 45 checks,
+  and 9 of 9 more in a campaign with each agent on a different tool.
+  `tools/live_check.py --only requests --only mixed` repeats them.
 - Grok is no longer marked unverified. hammer passes Grok no other
   directory, because a headless Grok turn refuses one, reports no model for
   it, and joins what Grok says piece by piece into whole lines.
@@ -98,8 +139,7 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - A long reply opens in full and closes again with one button beside it,
   where "Show all of it" used to leave no way back. The button beside a
   turn's input shows everything hammer gave the tool: the command it ran
-  and the whole brief. hammer passes no skills with a turn, and the page
-  says so there.
+  and the whole brief, and the files that brief points to.
 - What Grok says keeps the spaces between its words under Tool output,
   and the separate messages of a Grok reply are set apart by a blank line.
   They had been run together.

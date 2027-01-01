@@ -5,8 +5,11 @@
 reviewed twice by an independent agent with each review's findings acted
 on. Its exit criteria are met; the operator has not yet marked it
 delivered. Session renewal for a single agent, from Increment 5, is
-implemented with it. Later increments are **Scoped**. This plan authorizes
-no work by itself.
+implemented with it. Requests between agents, tasks and pairs, from
+Increment 3, and the coordinator's requests and skill, from Increment 4,
+are implemented; what each still lacks is listed under
+[Increments](#increments). Later increments are **Scoped**. This plan
+authorizes no work by itself.
 
 ## Objective and scope
 
@@ -85,10 +88,16 @@ resulting design.
   answer records the question and ends its turn. This removes the two most
   common failures at their source: when a turn ends, the engine checks what
   that turn owed and acts on a gap immediately.
-- **Requests are validated files.** Agents reach the runtime by running
-  `hammer` commands that write request files into the campaign directory.
-  There is no server, so the commands work in a sandboxed shell, and state
-  survives a stopped engine.
+- **Requests are blocks in a reply.** An agent reaches the runtime by ending
+  its reply with fenced blocks tagged `hammer-request`. The engine reads
+  them when the turn ends, validates each, and records it as a file in the
+  campaign directory. There is no server, and state survives a stopped
+  engine. This replaces the first design, in which an agent ran `hammer`
+  commands from its shell. A headless turn has nobody to approve a shell
+  command: on Grok 1.0.122 a turn that tried `hammer` was given up by the
+  tool with the stop reason `cancelled`, and a headless Copilot turn denies
+  any tool use that no rule allows. A reply needs no permission, so the
+  same request works on every tool whatever it may run.
 - **A prompt is a pointer.** Every brief is a file; the command line carries
   one short line naming it.
 - **The engine counts.** It starts every turn, so turn counts are exact, and
@@ -140,28 +149,37 @@ The sequence is provisional; split, combine or reorder as the work teaches.
    role (coordinator, coordinator reviewer, troubleshooter, and sets of peer
    writer and peer reviewer), set in a file, from the command line or in the
    view.
-3. **Messages and pairs** (Scoped). Agent-side `hammer` commands and the
-   runtime guide; delivery and the check of what each turn owed; a pair's
-   worktree, records, frozen positions, handoffs and round counts; the adapted
-   `peer-review`, `peer-implementation` and `peer-plan` skills. Proven by a
-   scripted pair in the suite and by a live pair of two models on Copilot
-   completing a small task.
-4. **Coordinator and console** (Scoped). A coordinator skill written for
-   hammer from the practice described above, the operator's conversation with
-   the coordinator, the status board and the queue of questions for the
-   operator, which also appears in the browser view. Moving a role to another
-   tool or model during a run is already built: the configuration is read at
-   every turn.
+3. **Messages and pairs** (In progress). Built: requests in the reply and
+   the guide every brief carries; delivery as queued input; the check of
+   what each turn owed, with one reminder and then a notice to whoever gave
+   the task; tasks; a pair as a writer and a reviewer whose reports the
+   engine passes between them for up to three rounds, after which both
+   positions go to whoever gave the task; a limit on the messages agents
+   pass each other; and the skill `hammer-pair`. Proven by scripted agents
+   and pairs in the suite, and live on each of the five tools, and with
+   each agent on a different tool, for every kind of request, a pair's
+   two rounds included. Still to build: a
+   worktree for each pair, independent positions recorded before a pair
+   sees each other's, and adapted `peer-review`, `peer-implementation` and
+   `peer-plan` skills. Not yet run: a live pair of two models completing a
+   task that changes files.
+4. **Coordinator and console** (In progress). Built: the coordinator's
+   requests for new agents, which wait for the operator; the skill
+   `hammer-coordinator`, written for hammer; questions for the operator,
+   answered on the page or with a command; the list of tasks; and the
+   agents, tasks and waiting requests in every brief of a coordinator.
+   Moving a role to another tool or model during a run was already built:
+   the configuration is read at every turn. Still to build: the console.
 5. **Session renewal** (In progress: built for a single agent). The operator
    has decided that the engine renews a session itself instead of asking the
    outgoing agent to hand over, and that a coordinator is renewed after 40
    turns or 3 compactions. Built: the limits, counting, the fresh session's
    context from the records, the ledger, `hammer agent renew` and
-   `hammer agent note`, and the list of an agent's sessions. Still to build,
-   with Increments 3 and 4: the agent's own command for the ledger, the
-   operator's messages and the status of agents, pairs and open questions in
-   a coordinator's context, a profile change at renewal, and sessions on the
-   status board. The design:
+   `hammer agent note`, the list of an agent's sessions, the agent's own
+   request for the ledger (kind `note`), and the status of agents, tasks
+   and open questions in a coordinator's brief at every turn, so also in a
+   fresh session. Still to build: a profile change at renewal, and sessions
+   on the status board. The design:
    - A session cannot be made smaller from outside, so renewal means a fresh
      session. The agent keeps its name, role, mailbox and history in hammer;
      only the tool session underneath changes.
@@ -169,9 +187,9 @@ The sequence is provisional; split, combine or reorder as the work teaches.
      the original instructions verbatim, the operator's messages, every agent
      and pair with its status, open questions, and each turn's input and
      reply. No model summarizes these.
-   - The agent records decisions and their reasons through a `hammer` command
-     during its normal turns. That ledger carries the reasoning that exists
-     nowhere else.
+   - The agent records decisions and their reasons with a request of kind
+     `note` during its normal turns. That ledger carries the reasoning that
+     exists nowhere else.
    - Detail stays on disk. The fresh session is given the paths of the full
      turn records and reads them when it needs them.
    - The engine counts turns itself and reads compactions from the tool's

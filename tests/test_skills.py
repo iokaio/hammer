@@ -10,7 +10,10 @@ from unittest import mock
 
 from hammer import cli, skills
 
-BUNDLED = ["clarify-artifact", "write-for-agents", "write-for-humans"]
+BUNDLED = ["clarify-artifact", "hammer-coordinator", "hammer-pair", "write-for-agents", "write-for-humans"]
+# Written for hammer: they say how an agent of a role works under it, and name nothing but hammer.
+WRITTEN = ["hammer-coordinator", "hammer-pair"]
+COPIED = [name for name in BUNDLED if name not in WRITTEN]
 
 
 def valid_skill(name="example", description="Do one thing. Use when asked."):
@@ -21,19 +24,43 @@ class BundleTests(unittest.TestCase):
     def test_the_bundle_lists_its_skills_in_name_order(self):
         self.assertEqual([skill.name for skill in skills.bundled()], BUNDLED)
 
-    def test_files_copied_from_another_project_match_their_recorded_digests(self):
+    def test_every_bundled_file_matches_its_recorded_digest(self):
         record = skills.provenance()
         for skill in skills.bundled():
             recorded = record["skills"][skill.name]["files"]
             with self.subTest(skill=skill.name):
-                self.assertEqual(skill.origin, "copied unchanged")
+                self.assertEqual(skill.origin, "written for hammer" if skill.name in WRITTEN else "copied unchanged")
                 actual = {path: hashlib.sha256(data).hexdigest() for path, data in skill.files.items() if path != "LICENSE"}
+                # A skill written for hammer is edited here: record its new digest in provenance.json with the change.
                 self.assertEqual(actual, recorded)
 
     def test_a_copied_skill_carries_its_sources_license(self):
         for skill in skills.bundled():
             with self.subTest(skill=skill.name):
-                self.assertIn(b"MIT License", skill.files["LICENSE"])
+                if skill.name in WRITTEN:
+                    # hammer's own skills are under hammer's license, and carry no other.
+                    self.assertNotIn("LICENSE", skill.files)
+                else:
+                    self.assertIn(b"MIT License", skill.files["LICENSE"])
+
+    def test_a_skill_written_for_hammer_says_what_the_runtime_does(self):
+        from hammer import requests
+
+        self.assertEqual(sorted(set(requests.METHODS.values())), WRITTEN)
+        coordinator, pair = skills.text("hammer-coordinator"), skills.text("hammer-pair")
+        self.assertTrue(coordinator.startswith("# Coordinate a hammer campaign\n"))
+        self.assertTrue(pair.startswith("# Work in a hammer pair\n"))
+        # Each kind, outcome and tag the skills name is one the runtime uses, so a change there is made here too.
+        for kind in requests.KINDS:
+            self.assertIn(f"kind {kind}", coordinator + pair)
+        for word in (*requests.OUTCOMES, *requests.VERDICTS, requests.SILENT, requests.DISAGREED):
+            self.assertIn(word, coordinator + pair)
+        for tag in ("[hammer request N]", "[hammer reply to your turn T]", "[hammer notice, AGENT turn T]"):
+            self.assertIn(tag, coordinator)
+        self.assertIn({3: "three rounds"}[requests.ROUNDS], coordinator)
+        self.assertIn({3: "three rounds"}[requests.ROUNDS], pair)
+        for text in (coordinator, pair):
+            self.assertLess(len(text), skills.SKILL_TEXT_LIMIT)
 
     def test_selecting_an_unknown_skill_names_the_available_ones(self):
         with self.assertRaisesRegex(skills.SkillError, "not in the bundle: nope; available: clarify-artifact"):
@@ -133,7 +160,7 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(self.statuses(skills.verify(self.directory)), dict.fromkeys(BUNDLED, "intact"))
 
     def test_local_changes_to_an_installed_skill_are_kept_unless_forced(self):
-        skills.install(skills.bundled(), self.directory)
+        skills.install(skills.select(COPIED), self.directory)
         edited = self.directory / "clarify-artifact" / "SKILL.md"
         edited.write_text("edited", encoding="utf-8")
         added = self.directory / "write-for-humans" / "notes.md"
@@ -141,14 +168,14 @@ class InstallationTests(unittest.TestCase):
         (self.directory / "write-for-agents" / "references" / "writing-guidance.md").unlink()
 
         verified = {outcome.name: outcome for outcome in skills.verify(self.directory)}
-        self.assertEqual({name: outcome.status for name, outcome in verified.items()}, dict.fromkeys(BUNDLED, "changed"))
+        self.assertEqual({name: outcome.status for name, outcome in verified.items()}, dict.fromkeys(COPIED, "changed"))
         for action in (skills.install, lambda chosen, where: skills.uninstall(where, [skill.name for skill in chosen])):
-            outcomes = action(skills.bundled(), self.directory)
-            self.assertEqual(self.statuses(outcomes), dict.fromkeys(BUNDLED, "conflict"))
+            outcomes = action(skills.select(COPIED), self.directory)
+            self.assertEqual(self.statuses(outcomes), dict.fromkeys(COPIED, "conflict"))
         self.assertEqual(edited.read_text(encoding="utf-8"), "edited")
         self.assertTrue(added.exists())
 
-        self.assertEqual(self.statuses(skills.install(skills.bundled(), self.directory, force=True)), dict.fromkeys(BUNDLED, "replaced"))
+        self.assertEqual(self.statuses(skills.install(skills.select(COPIED), self.directory, force=True)), dict.fromkeys(COPIED, "replaced"))
         self.assertFalse(added.exists())
 
     def test_a_removed_skill_directory_is_reported_missing_and_reinstalled(self):

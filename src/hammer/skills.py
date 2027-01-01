@@ -146,6 +146,13 @@ def bundled():
     return skills
 
 
+def text(name):
+    """Return the SKILL.md of one bundled skill, without the frontmatter that only a tool's loader reads."""
+    whole = (bundle_root() / "skills" / name / SKILL_FILE).read_text(encoding="utf-8")
+    parts = whole.split("---\n", 2)
+    return parts[2].lstrip("\n") if whole.startswith("---\n") and len(parts) == 3 else whole
+
+
 def select(names):
     """Return the bundled skills with these names, or all of them when none are named."""
     available = {skill.name: skill for skill in bundled()}

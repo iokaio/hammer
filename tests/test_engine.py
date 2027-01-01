@@ -69,7 +69,7 @@ class TurnTests(EngineCase):
         self.assertEqual(self.run_engine(campaign), [])
 
         turn = store.turn_directory(campaign, "alpha", 1)
-        self.assertEqual(sorted(entry.name for entry in turn.iterdir()), ["brief.md", "command.json", "input", "output.jsonl", "result.json", "stderr.txt"])
+        self.assertEqual(sorted(entry.name for entry in turn.iterdir()), ["brief.md", "command.json", "input", "output.jsonl", "requests.json", "result.json", "stderr.txt"])
         result = self.result(campaign, 1)
         self.assertEqual((result["outcome"], result["reason"], result["reply"], result["model"]), ("completed", None, "turn 1: say: hello", "model-a"))
         agent = self.agent(campaign)

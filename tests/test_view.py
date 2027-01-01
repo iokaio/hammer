@@ -168,7 +168,7 @@ class PageTests(ServerCase):
             'less: turn.input_truncated ? "Only the first lines of my input" : "Only my input",',
             'more: "All of it · " + characters(turn.reply_characters),',
             '"The command hammer ran"',
-            "hammer passes no skills with a turn",
+            "The tool adds its own instructions, skills and tools, and hammer cannot see them.",
             'data-command="agent show NAME AGENT --sent"',
             # What a newcomer is shown, and the changes the page asks for by name.
             'id="choose"',
@@ -366,7 +366,7 @@ class StateTests(ServerCase):
             (directory / "brief.md").write_text("# Turn 1\n", encoding="utf-8", newline="\n")
             self.assertEqual(
                 view._sent(directory, {}),
-                {"command": None, "argv": [], "folder": None, "environment": {}, "brief": "# Turn 1\n", "brief_file": str(directory / "brief.md")},
+                {"command": None, "argv": [], "folder": None, "environment": {}, "brief": "# Turn 1\n", "brief_file": str(directory / "brief.md"), "files": []},
             )
             (directory / "brief.md").unlink()
             self.assertIsNone(view._sent(directory, {"argv": ["tool"], "cwd": "D:\\work"})["brief"])
@@ -978,6 +978,38 @@ class ModelListTests(ServerCase):
         self.assertIn('<div id="add-choice" hidden>', text)
         self.assertIn('ask("/api/needs?role="', text)
         self.assertEqual([tool["key"] for tool in view.state(self.campaign)["tools"]], [item.key for item in providers.PROVIDERS])
+
+
+class PictureTests(ServerCase):
+    def test_the_picture_is_served_as_a_png_without_the_token(self):
+        with urllib.request.urlopen(self.base + "/hal.png", timeout=10) as response:
+            self.assertEqual((response.status, response.headers["Content-Type"]), (200, "image/png"))
+            body = response.read()
+        self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(body, view.picture())
+        for path in ("/hal.png/", "/view.html", "/hal.png/../view.html", "/pages/hal.png"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path, token=False)[0], 404)
+
+    def test_the_picture_is_refused_to_a_request_that_names_another_host(self):
+        for host in ("evil.example", f"evil.example:{self.viewer.port}", f"127.0.0.1:{self.viewer.port + 1}"):
+            with self.subTest(host=host):
+                self.assertEqual(self.request("/hal.png", headers={"Host": host})[0], 403)
+
+    def test_only_the_page_may_load_a_picture_and_only_from_this_server(self):
+        policies = {}
+        for path in ("/", "/tutorial"):
+            with urllib.request.urlopen(self.base + path, timeout=10) as response:
+                policies[path] = [part.strip() for part in response.headers["Content-Security-Policy"].split(";")]
+        self.assertEqual([part for part in policies["/"] if part.startswith("img-src")], ["img-src 'self'"])
+        self.assertEqual([part for part in policies["/tutorial"] if part.startswith("img-src")], [])
+
+    def test_the_page_shows_the_picture_for_a_sent_input_that_names_hal_and_can_close_it(self):
+        text = view.page()
+        self.assertIn(r'if (done && action === "send" && /\bHAL\b/.test(text)) showHal();', text)
+        self.assertIn('<div id="hal" hidden><button id="hal-close" aria-label="Close">×</button></div>', text)
+        self.assertIn('$("hal-close").addEventListener("click", closeHal);', text)
+        self.assertEqual(text.count("showHal()"), 2, "something other than a sent input shows the picture")
 
 
 class CommandTests(ViewCase):

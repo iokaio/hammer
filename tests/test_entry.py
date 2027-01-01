@@ -90,8 +90,8 @@ class DoctorTests(unittest.TestCase):
         status, output = self.run_doctor({"copilot": probe})
         self.assertEqual(status, 0)
         self.assertIn("supported (3.12 or later)", output)
-        self.assertIn("bundled: clarify-artifact, write-for-agents, write-for-humans", output)
-        self.assertIn("0 of 3 installed by hammer", output)
+        self.assertIn("bundled: clarify-artifact, hammer-coordinator, hammer-pair, write-for-agents, write-for-humans", output)
+        self.assertIn("0 of 5 installed by hammer", output)
         self.assertIn("\nData: ", output)
         self.assertIn("set HAMMER_HOME to keep it elsewhere", output)
         # With no tool chosen yet, the last lines are the commands that choose this one and list its models.
@@ -201,7 +201,7 @@ class SingleFileTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual((done.returncode, done.stderr), (0, ""))
-            self.assertEqual(done.stdout.splitlines(), ["clarify-artifact: installed", "write-for-agents: installed", "write-for-humans: installed"])
+            self.assertEqual(done.stdout.splitlines(), ["clarify-artifact: installed", "hammer-coordinator: installed", "hammer-pair: installed", "write-for-agents: installed", "write-for-humans: installed"])
             self.assertTrue((Path(directory) / "skills" / "write-for-agents" / "references" / "writing-guidance.md").is_file())
 
     def test_the_single_file_build_keeps_its_data_beside_itself_and_says_its_version(self):

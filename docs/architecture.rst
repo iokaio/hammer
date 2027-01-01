@@ -119,6 +119,18 @@ What exists
     whose role was moved to another tool starts a fresh session the same
     way, because one tool cannot continue another's session.
 
+``requests``
+    What agents ask hammer for, and the work they pass to each other. When a
+    turn ends the engine hands it the reply. It reads the fenced blocks
+    tagged ``hammer-request``, records each as a request, refuses one that
+    is malformed or not the sender's to make, holds for the operator one
+    that adds an agent or asks the operator a question, and carries out the
+    rest by queueing input for the agent named. It keeps the tasks, checks
+    what each turn owed for them, passes a pair's reports between writer
+    and reviewer, and holds messages between agents at the campaign's
+    limit. It also writes the part of a brief that tells an agent how to
+    ask, and what a coordinator should know of the campaign.
+
 ``records``
     Turns each tool's output records into readable events: what the agent
     said, which tool it called, what failed and how the turn ended. It reads
@@ -197,11 +209,12 @@ and digests.
 The runtime to be built
 -----------------------
 
-Of the sections below, turns, campaigns, records and session renewal for a
-single agent exist as described under ``engine`` and ``store``. Requests
-between agents, pairs and the console do not. The browser view described
-under ``view`` exists and is not the console: it shows and steers agents,
-and the conversation with a coordinator comes with the console.
+Of the sections below, turns, campaigns, records and session renewal exist
+as described under ``engine`` and ``store``, and requests between agents,
+tasks and pairs as described under ``requests``. The console does not, and
+each section says what else of it is still design. The browser view
+described under ``view`` exists and is not the console: it shows and steers
+agents and decides what they asked for.
 
 The design follows from how the peer skills were actually used over several
 weeks of multi-day runs: an operator talks to one coordinator, the coordinator
@@ -227,16 +240,41 @@ inspects what the turn was required to produce and, if it is missing, says so
 in the next turn or raises it to the operator. A stalled exchange is a
 visible state, not a silence.
 
-Requests are files
-~~~~~~~~~~~~~~~~~~
+Requests are blocks in a reply
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-During its turn an agent talks to the runtime by running ``hammer`` commands
-from its shell: ask a question, answer one, send a message, hand over a
-ping-pong turn, report completion, or, for a coordinator, start a pair. Each
-command validates its input and writes a request file into the campaign
-directory, then returns at once. There is no server, socket or background
-service, so the commands work inside a sandboxed shell that can only write
-files, and a campaign can be inspected with a text editor.
+An agent talks to the runtime in its reply. It ends the reply with fenced
+blocks tagged ``hammer-request``: header lines of the form ``key: value``,
+an empty line, and free text. The kinds are ``add-agent``, ``assign``,
+``report``, ``ask``, ``answer`` and ``note``; a coordinator may use all of
+them and any other agent the last four. When the turn ends the engine reads
+the blocks, validates each and writes it as a request file into the
+campaign directory. There is no server, socket or background service, and
+a campaign can be inspected with a text editor.
+
+The first design had the agent run ``hammer`` commands from its shell. That
+fails where it matters most: a headless turn has nobody to approve a
+command, so a tool that must ask refuses the step or gives up the turn. A
+reply needs no permission. Only the blocks of the final reply count, never
+text in a file or in a tool's output, so a document an agent reads cannot
+ask hammer for anything.
+
+What a request may do is narrow. Adding an agent, and a question put to the
+operator, wait for the operator. A task, a report, a question to another
+agent and an answer are carried out by queueing input for the agent named,
+exactly as ``hammer agent send`` would, and a note is added to the sender's
+own ledger. No request changes what tools may do, another agent's tool or
+model, or a limit, and none stops, retries or releases a turn. Every input
+queued because an agent asked counts against the campaign's limit, 30 by
+default; at the limit such inputs wait until the operator lets the agents
+carry on. Reading a turn's requests twice changes nothing, so an engine
+stopped between recording a turn and reading its reply loses none.
+
+A task owes a report. The engine checks this when the holder's turn ends:
+a turn that ends with neither a report nor a question is reminded once,
+and after another the task is marked silent and whoever gave it is told.
+A turn that did not complete while its agent held a task is reported to
+whoever gave the task.
 
 Because every prompt reaches an AI tool as a command-line argument, a prompt
 is always a short single line that points to a brief file. Windows limits the
@@ -262,20 +300,27 @@ another machine and one folder to remove, and nothing is written to the
 user profile. A hammer installed into Python's own package folder keeps it
 in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory. The home is
 never inside a project, so adopting hammer adds no file to one and needs no
-ignore rule there. A pair
-works in its own Git worktree; the coordinator stays in the main checkout.
+ignore rule there. All agents of a campaign work in its one workspace
+today, so a coordinator gives writers different files. A worktree for each
+pair is designed and not built.
 
 Pairs
 ~~~~~
 
-Planning and implementation use the peer protocols: a host and one fresh
-companion record independent positions before seeing each other's, alternate
-as driver through small observable checks, verify each other's claims, allow
-at most three discussion rounds per disagreement and then raise it to the
-operator, and claim completion only when both assess every requirement
-against the final work. The skills carry that judgment; the engine carries the
-mechanics the skills used to ask agents to remember, such as whose turn it is,
-which positions are frozen and how many rounds a disagreement has used.
+A pair is a peer writer and a peer reviewer in one pair set. Given a task,
+the writer does it and reports; the engine sends the task and the report to
+the reviewer, who agrees, which ends the task, or asks for changes, which
+returns it to the writer. After three rounds without agreement both of
+their last statements go to whoever gave the task. The skill
+``hammer-pair`` carries the judgment: what a report must say, that the
+reviewer judges the files and changes nothing, and that neither agrees to
+end the rounds. The engine carries the mechanics: whose turn it is and how
+many rounds the task has used.
+
+The peer protocols ask for more, which is designed and not built: the two
+record independent positions before seeing each other's, alternate as
+driver through small observable checks, and claim completion only when
+both assess every requirement against the final work.
 
 On a machine with a single AI tool, the two members of a pair differ by model
 rather than by tool. Roles are assigned to operator-defined profiles of tool,
@@ -300,11 +345,11 @@ full record, and the latest turns in full. No model summarizes any of it.
 The session the tool reports becomes the agent's session; earlier sessions
 stay listed in the agent's record.
 
-This exists for a single agent. A coordinator's fresh session must also
-carry the operator's messages, the status of every agent and pair and the
-open questions, which come with messages and pairs, as does the command by
-which an agent adds to its own ledger. Renewal applies to any long-lived
-agent: a coordinator, a driver or a companion.
+Every brief of a coordinator lists the agents and their states, the tasks
+it gave and the requests that wait for the operator, and every brief of
+another agent the tasks it holds and the questions put to it, so a fresh
+session starts from the campaign as it is. An agent adds to its own ledger
+with a request of kind ``note``. Renewal applies to any long-lived agent.
 
 Console
 ~~~~~~~
@@ -313,16 +358,20 @@ The operator works in one console: a conversation with the coordinator, a
 status board of agents, pairs, turn counts and generations, and a queue of
 questions waiting for the operator. It is line-oriented and uses only the
 standard library, because Python has no full-screen terminal library on
-Windows. The browser view is where the operator reads what an agent did and
-scrolls through its history; the questions waiting for the operator will
-appear there as well.
+Windows. It is not built. The browser view is where the operator reads what
+an agent did, and where the requests and questions that wait for the
+operator appear, each with the means to decide it; ``hammer request`` does
+the same in a terminal.
 
 Skills
 ~~~~~~
 
 Skills travel inside the package and are copied into place. A skill written
-or adapted for hammer names only hammer commands. Every task brief also gives
-the absolute path of the skill file the agent must follow, so correct loading
-does not rest on a provider's skill discovery. Each ``SKILL.md`` stays under
+or adapted for hammer names only hammer commands. Two are written for
+hammer: ``hammer-coordinator`` and ``hammer-pair`` say how an agent of
+those roles works under it. At each turn the engine writes the skill of the
+agent's role beside the agent's turns and the brief gives that file's
+absolute path, so correct loading does not rest on a provider's skill
+discovery, or on the skill being installed at all. Each ``SKILL.md`` stays under
 15,000 characters, the point at which GitHub Copilot CLI starts to cut skills
 from its prompt, with longer material in reference files.

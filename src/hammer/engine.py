@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import launch, process, providers, store
+from . import launch, process, providers, requests, skills, store
 
 LOCK_FORMAT = "hammer engine lock"
 COMMAND_FORMAT = "hammer turn command"
@@ -179,14 +179,23 @@ def renewal_context(campaign, name, before):
     return "\n".join(lines)
 
 
-def _brief(campaign, name, number, items, context=""):
+def _brief(campaign, name, number, items, context="", guide="", standing=""):
+    """Return a turn's brief: who the agent is, how it asks hammer for things, what it should know, and its input.
+
+    ``guide`` is how the agent asks hammer for something: whole at the
+    start of a session, and a reminder of where it is after that.
+    ``standing`` is what it should know of the campaign at this turn.
+    """
     lines = [
         f"# Turn {number} for agent {name} in campaign {campaign.name}",
         "",
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
     ]
-    if context:
-        lines += ["", context, "", "## What to do in this turn"]
+    for part in (guide, context, standing):
+        if part:
+            lines += ["", part]
+    if guide or context or standing:
+        lines += ["", "## What to do in this turn"]
     for ordinal, text in items:
         lines += ["", f"## Input {store.ordinal(ordinal)}", "", text.rstrip()]
     return "\n".join(lines) + "\n"
@@ -350,7 +359,9 @@ class Engine:
                 # The engine stopped between recording the result and the
                 # agent's state. The result decides: _settle does nothing
                 # when it was already applied.
-                self._settle(name, number, read_result(self.campaign, name, number))
+                result = read_result(self.campaign, name, number)
+                self._settle(name, number, result)
+                self._requests(name, number, result)
             elif (directory / "command.json").exists():
                 asked = store.read_state(directory / "command.json", COMMAND_FORMAT).get("requested")
                 if not isinstance(asked, dict) or not launch.implemented(asked.get("provider")):
@@ -403,7 +414,23 @@ class Engine:
             resume = bool(agent.get("session")) and not renewing
             brief = directory / "brief.md"
             context = renewal_context(self.campaign, name, number) if renewing else ""
-            brief.write_text(_brief(self.campaign, name, number, items, context), encoding="utf-8", newline="\n")
+            # How to ask hammer for things is kept beside the agent's turns, and
+            # given whole whenever a session starts; a continued session is told where it is.
+            guide_file = store.agent_directory(self.campaign, name) / "guide.md"
+            guide = requests.guide(self.campaign, agent)
+            guide_file.write_text(guide + "\n", encoding="utf-8", newline="\n")
+            # How an agent of this role works is a bundled skill. It is written beside the guide, so that
+            # the agent has it whether or not the skill is installed where its tool looks for skills.
+            method, method_file = requests.METHODS.get(agent.get("role")), store.agent_directory(self.campaign, name) / "method.md"
+            if method:
+                method_file.write_text(skills.text(method), encoding="utf-8", newline="\n")
+            if resume:
+                guide = f"How to ask hammer for something, with a request block in your final reply, is in {guide_file}" + (
+                    f", and how you work in your role in {method_file}. Read them again if you are not sure." if method else ". Read it again if you are not sure of the form."
+                )
+            elif method:
+                guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
+            brief.write_text(_brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent)), encoding="utf-8", newline="\n")
             started = store.now()
             agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
             store.write_agent(self.campaign, agent)
@@ -424,7 +451,8 @@ class Engine:
                 effort=profile.effort,
                 session=session,
                 resume=resume,
-                allow_all_tools=self.campaign.allow_all_tools,
+                # Read at each turn: the operator may have changed it since this engine started.
+                allow_all_tools=store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools,
                 add_directories=(str(home),) if granted else (),
             )
             command = self._command(probe, request)
@@ -442,7 +470,7 @@ class Engine:
                 "argv": list(command.argv),
                 "cwd": command.cwd,
                 "environment": command.environment,
-                "requested": {"provider": profile.provider, "model": profile.model, "effort": profile.effort, "session": session, "resume": resume},
+                "requested": {"provider": profile.provider, "model": profile.model, "effort": profile.effort, "session": session, "resume": resume, "allow_all_tools": request.allow_all_tools},
                 "chosen_by": store.assigned(agent),
                 "agent_directory_granted": granted,
                 "renewed_because": renewing,
@@ -576,6 +604,16 @@ class Engine:
         self._report(f"{name}: turn {number} {outcome}{f' ({reason})' if reason else ''}")
         if isinstance(result.get("reply"), str) and result["reply"].strip():
             self._report(reply_lines(self.campaign, name, number, result["reply"]))
+        self._requests(name, number, result)
+
+    def _requests(self, name, number, result):
+        """Act on what the turn's reply asked hammer for, and on what the turn owed. Doing it twice changes nothing."""
+        try:
+            for line in requests.take(self.campaign, name, number, result):
+                self._report(line)
+        except store.StoreError as exc:
+            # The turn is recorded whatever is wrong with its requests; they are read again when the engine next starts.
+            self._report(f"{name}: the requests of turn {number} could not be read: {exc}")
 
     def _settle(self, name, number, result):
         """Make an agent's state what its latest recorded result says it is.

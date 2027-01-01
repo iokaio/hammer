@@ -6,7 +6,8 @@ of the form ``stand-in: <directive>`` makes it fail, give the turn up while
 exiting cleanly, print nothing, hang,
 pause, wait until other turns have started, report compactions, report
 another model, report another session or report no session. A line of the
-form ``run: <command>`` makes it report a tool call with that command.
+form ``run: <command>`` makes it report a tool call with that command. A line
+``reply:`` makes what follows it the reply, word for word.
 """
 
 import argparse
@@ -88,9 +89,27 @@ def main():
     brief = Path(re.fullmatch(r"Read the file (.+) and follow the instructions in it\.", args.prompt).group(1)).read_text(encoding="utf-8")
     # A fresh session's brief also quotes earlier turns; only this turn's input directs the stand-in.
     current = brief.split("## What to do in this turn", 1)[-1].splitlines()
+    agent = re.match(r"# Turn \d+ for agent (\S+) ", brief).group(1)
+    # What follows a line "reply:" is the reply, word for word, up to the next input. "reply from NAME:" is
+    # for that agent alone and "reply from NAME in turn N:" for that turn of its own, each up to a line
+    # "end of reply from NAME"; the most particular line that fits is the one followed. Nothing under such
+    # a line directs this turn: it may hold what another agent is to be told.
+    number = int(re.match(r"# Turn (\d+) for agent", brief).group(1))
+    scripted = None
+    for marker in (f"reply from {agent} in turn {number}:", f"reply from {agent}:", "reply:"):
+        if marker in current:
+            rest = current[current.index(marker) + 1 :]
+            ends = (lambda line: line.startswith("## Input ")) if marker == "reply:" else (lambda line: line == f"end of reply from {agent}" or line.startswith("## Input "))
+            end = next((index for index, line in enumerate(rest) if ends(line)), len(rest))
+            scripted = "\n".join(rest[:end]).strip()
+            current = current[: current.index(marker)]
+            break
+    # A test may also lay down what an agent replies in each of its turns, in a file of its own.
+    script = state / f"script-{agent}.json"
+    if script.exists():
+        scripted = json.loads(script.read_text(encoding="utf-8")).get(str(number), scripted)
     directives = dict((line.removeprefix("stand-in:").split(None, 1) + [""])[:2] for line in current if line.startswith("stand-in:"))
     inputs = [line for line in current if line.startswith("say:")]
-    agent = re.match(r"# Turn \d+ for agent (\S+) ", brief).group(1)
 
     session = args.session or str(uuid.uuid4())
     record = state / f"session-{session}.json"
@@ -138,6 +157,8 @@ def main():
         return 0
 
     reply = f"turn {turns}: {' | '.join(inputs)}"
+    if scripted is not None:
+        reply = scripted
     emit(*records["reply"](reply, directives.get("model") or args.model))
     note(state, agent, session, "end")
     emit(*records["end"](None if "no-session" in directives else session))

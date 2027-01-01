@@ -1,0 +1,21 @@
+sequenceDiagram
+    actor O as Operator
+    participant E as Engine
+    participant R as requests
+    participant L as lead (coordinator)
+    participant C as checker
+    O->>E: hammer agent send: input for lead, in plain words
+    E->>L: turn 1: a brief that holds the form of a request and the input
+    L-->>E: final reply with three hammer-request blocks
+    E->>R: take the reply of lead, turn 1
+    R->>R: check each block, write requests/001.json to 003.json
+    R-->>O: request 2, add an agent: waits for you
+    R->>C: request 3, a task: queued in the inbox of checker
+    E->>C: turn 1: the task and the form of its report
+    C-->>E: final reply with one block of kind report
+    E->>R: take the reply of checker, turn 1
+    R->>L: request 4, the report: queued in the inbox of lead
+    E->>L: turn 2: the report
+    L-->>E: final reply in plain words, no block
+    O->>R: hammer request approve: the agent is added
+    R->>L: the decision: queued in the inbox of lead

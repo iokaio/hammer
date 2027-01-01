@@ -38,6 +38,7 @@ DEFAULT_TIME_LIMIT_MINUTES = 120.0
 DEFAULT_CONCURRENCY = 4
 DEFAULT_RENEW_AFTER_TURNS = 40
 DEFAULT_RENEW_AFTER_COMPACTIONS = 3
+DEFAULT_AGENT_MESSAGE_LIMIT = 30
 PROFILE_KEYS = ("provider", "model", "effort")
 STATUSES = ("idle", "running", "blocked")
 # The roles of the working method. Each of the first three is set once; a
@@ -228,6 +229,8 @@ class Campaign:
     # A session is replaced by a fresh one after this many turns or compactions.
     renew_after_turns: int = DEFAULT_RENEW_AFTER_TURNS
     renew_after_compactions: int = DEFAULT_RENEW_AFTER_COMPACTIONS
+    # How many inputs hammer queues because an agent asked, before the rest wait for the operator.
+    agent_message_limit: int = DEFAULT_AGENT_MESSAGE_LIMIT
 
     @property
     def directory(self):
@@ -270,6 +273,7 @@ def create_campaign(
     allow_all_tools=False,
     renew_after_turns=DEFAULT_RENEW_AFTER_TURNS,
     renew_after_compactions=DEFAULT_RENEW_AFTER_COMPACTIONS,
+    agent_message_limit=DEFAULT_AGENT_MESSAGE_LIMIT,
 ):
     check_name("campaign", name)
     workspace = Path(workspace).resolve()
@@ -281,6 +285,8 @@ def create_campaign(
         raise StoreError("the concurrency limit must be at least 1")
     if renew_after_turns < 1 or renew_after_compactions < 1:
         raise StoreError("a session must be renewed after at least 1 turn or compaction")
+    if agent_message_limit < 0:
+        raise StoreError("the limit on messages between agents cannot be less than 0")
     campaign = Campaign(
         Path(os.path.abspath(home_directory)),
         name,
@@ -290,6 +296,7 @@ def create_campaign(
         allow_all_tools,
         renew_after_turns,
         renew_after_compactions,
+        agent_message_limit,
     )
     if campaign.directory.exists():
         raise StoreError(f"a campaign named {name} already exists in {campaign.home}")
@@ -307,6 +314,7 @@ def create_campaign(
                 "allow_all_tools": allow_all_tools,
                 "renew_after_turns": renew_after_turns,
                 "renew_after_compactions": renew_after_compactions,
+                "agent_message_limit": agent_message_limit,
             },
         },
     )
@@ -396,7 +404,37 @@ def open_campaign(home_directory, name):
         # A campaign made before sessions were renewed has neither of these.
         _setting(path, settings, "renew_after_turns", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_TURNS),
         _setting(path, settings, "renew_after_compactions", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_COMPACTIONS),
+        # A campaign made before agents could ask hammer for things has no limit of its own.
+        _setting(path, settings, "agent_message_limit", lambda value: type(value) is int and value >= 0, "a whole number of at least 0", DEFAULT_AGENT_MESSAGE_LIMIT),
     )
+
+
+def change_campaign(campaign, **settings):
+    """Change settings of a campaign that exists, and return the campaign as it now is.
+
+    An engine that is running reads them again at each turn.
+    """
+    accepted = {"allow_all_tools": lambda value: type(value) is bool, "agent_message_limit": lambda value: type(value) is int and value >= 0}
+    for key, value in settings.items():
+        if key not in accepted or not accepted[key](value):
+            raise StoreError(f"{key} cannot be set to {value!r} for a campaign")
+    path = campaign.directory / "campaign.json"
+    with _held(campaign.directory / "campaign.guard", f"campaign {campaign.name}"):
+        data = read_state(path, CAMPAIGN_FORMAT)
+        data["settings"] = {**data.get("settings", {}), **settings}
+        write_state(path, CAMPAIGN_FORMAT, {key: value for key, value in data.items() if key not in ("format", "version")})
+    return open_campaign(campaign.home, campaign.name)
+
+
+@contextlib.contextmanager
+def requests_lock(campaign):
+    """Hold the campaign's requests and tasks, so that an engine and a command never change them at once.
+
+    Not re-entrant. What holds it may take an agent's lock; nothing that
+    holds an agent's lock takes this.
+    """
+    with _held(campaign.directory / "requests.guard", f"the requests of campaign {campaign.name}"):
+        yield
 
 
 def campaigns(home_directory):

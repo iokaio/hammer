@@ -142,8 +142,7 @@ two small real turns on a tool you name and says whether they worked.
 
 ## What works today
 
-hammer runs agents turn by turn; it does not yet let them work together.
-hammer can:
+hammer runs agents turn by turn and passes work between them. hammer can:
 
 - check a machine and say whether it can run agent turns (`hammer doctor`);
 - probe each installed AI tool for its version and the options it documents;
@@ -154,6 +153,13 @@ hammer can:
   becomes one turn of its AI tool, later turns continue the same session, and
   a turn that fails, runs too long or is interrupted leaves the agent blocked
   with the reason until you retry or release it;
+- let agents work together: an agent asks hammer for something in its
+  reply, and hammer gives a coordinator's tasks to other agents, returns
+  their reports, passes questions and answers, and passes a task between
+  the writer and the reviewer of a pair for up to three rounds;
+- keep the decisions yours: a new agent and a question put to you wait
+  until you approve, decline or answer, and after 30 messages between
+  agents the next ones wait until you let the agents carry on;
 - give an agent a fresh session, built from the records of its turns and the
   decisions you noted, after 40 turns or 3 compactions or when you ask;
 - take the tool and model of each role (coordinator, coordinator reviewer,
@@ -194,10 +200,21 @@ test suite. The page has been driven in Chrome against the stand-in tool,
 and has followed one real Codex turn as it ran. It has not been tried with
 a screen reader.
 
-Agents cannot yet send each other messages, work as pairs or be directed by
-a coordinator; those are the next increments of the plan. Until then you
-carry the work from one agent to the next, and a role decides only which
-tool and model an agent's turns ask for.
+On each of the five tools, at those versions, agents have also asked hammer
+for everything it lets them, told only in plain words what to ask for: a
+new agent, a task and its report as done and as failed, a task for a pair
+on which the reviewer asked for a change and then agreed, a question for
+the operator and one for another agent with their answers, and a note. The
+same ran in one campaign with each agent on a different tool.
+[How hammer works](docs/how-it-works.md#what-each-tool-was-seen-to-do) has
+the table. The agents passed words, not work: none of those turns changed
+a file.
+
+Not yet built: a worktree for each pair, so all agents of a campaign work
+in the one directory; the independent positions a pair takes before its
+members see each other's; the adapted peer skills; the console; and the
+troubleshooting agent. No pair of two models has yet done real work that
+changes files through hammer.
 
 ## Put it on a locked-down machine
 
@@ -303,6 +320,58 @@ agent's original instructions, every note you recorded with
 `hammer agent note`, a line for each earlier turn and the latest five turns
 in full. `hammer agent renew` asks for one at the next turn.
 
+## Let agents work together
+
+An agent cannot run hammer. It asks in the reply that ends its turn, with a
+block that every brief explains to it:
+
+````text
+```hammer-request
+kind: assign
+task: read-readme
+to: checker
+
+Read README.md and report in one sentence what the program does.
+```
+````
+
+You say what you want in ordinary words, and the coordinator writes the
+blocks:
+
+```sh
+hammer agent add demo checker --role coordinator-reviewer
+hammer agent send demo lead "Ask for an agent named helper with the role troubleshooter, and give checker a task named read-readme: report in one sentence what README.md says."
+hammer run demo
+hammer request list demo          # what waits for you
+hammer request approve demo 2     # add the agent the coordinator asked for
+hammer task list demo             # the tasks and their states
+```
+
+There are six kinds of request. A coordinator may ask for a new agent
+(`add-agent`) and give work to an agent or a pair (`assign`). Any agent may
+report on a task (`report`), ask an agent or you a question (`ask`), answer
+one (`answer`) and record a decision in its own ledger (`note`). hammer
+queues each as input for the agent it names, checks that every task is
+reported, and tells an agent what it refused and why.
+
+A new agent and a question for you wait until you decide, on the page or
+with `hammer request approve`, `decline` or `answer`. No request can change
+what tools may do without asking, a model or a limit. After 30 messages
+between agents hammer holds the next ones until
+`hammer request carry-on`; `hammer campaign limit NAME N` sets another
+number.
+
+A tool in a turn cannot ask you for permission, so by default an agent can
+read and cannot change files or run every command.
+`hammer campaign allow-tools NAME on` lets the campaign's tools act without
+asking, and `off` takes it back. Only that command changes it: the page
+shows the setting and cannot.
+
+[How to use hammer](docs/how-to-use.md#7-let-agents-work-together) has a
+real transcript, and
+[How hammer works](docs/how-it-works.md#how-agents-work-together) follows
+one task through every file hammer writes.
+
 ## Commands
 
 `hammer --help` lists the commands, the short way and the order of a first
@@ -344,9 +413,11 @@ hammer config show [CAMPAIGN]                  # the tool and model each role us
 hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.model
 hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
-                                               #   [--renew-turns N] [--renew-compactions N]
+                                               #   [--renew-turns N] [--renew-compactions N] [--message-limit N]
 hammer campaign list
 hammer campaign status NAME [--json]           # each agent's status, turns and block reason; whether an engine runs
+hammer campaign limit NAME N                   # how many messages agents may pass each other before hammer holds them
+hammer campaign allow-tools NAME on|off        # let the campaign's tools act without asking, or stop
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent show CAMPAIGN NAME [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
@@ -356,6 +427,13 @@ hammer agent release CAMPAIGN NAME [--turn N]
 hammer agent stop CAMPAIGN NAME [--turn N]     # end the agent's running turn, or only turn N
 hammer agent renew CAMPAIGN NAME               # a fresh session at the next turn
 hammer agent note CAMPAIGN NAME TEXT           # a decision and its reason; or --file PATH
+hammer request list CAMPAIGN [--all] [--json]  # what agents asked for; what waits for you
+hammer request show CAMPAIGN N [--json]        # one request in full
+hammer request approve CAMPAIGN N [--tool TOOL] [--model MODEL]   # add the agent a request asks for
+hammer request decline CAMPAIGN N [TEXT]       # turn a request down, with a reason; or --file PATH
+hammer request answer CAMPAIGN N TEXT          # answer an agent's question; or --file PATH
+hammer request carry-on CAMPAIGN               # deliver the messages held at the limit
+hammer task list CAMPAIGN [--json]             # the tasks agents gave each other
 hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input
 hammer view CAMPAIGN [--port N] [--no-browser] # the campaign in your browser
 hammer status examples/plan.json               # show a plan status file
@@ -389,8 +467,10 @@ says how to propose a change and what a change must keep true,
 
 ## License
 
-hammer is licensed under the [Apache License 2.0](LICENSE). The skills it
-carries under `src/hammer/bundle/skills` are copied unchanged from the peer
-skills project under the MIT License, whose text is in
+hammer is licensed under the [Apache License 2.0](LICENSE). Of the skills it
+carries under `src/hammer/bundle/skills`, `hammer-coordinator` and
+`hammer-pair` are written for hammer and are under the same license. The
+other three are copied unchanged from the peer skills project under the MIT
+License, whose text is in
 [`src/hammer/bundle/LICENSE-peer-skills-and-workflows`](src/hammer/bundle/LICENSE-peer-skills-and-workflows);
-`src/hammer/bundle/provenance.json` records the commit each came from.
+`src/hammer/bundle/provenance.json` records where each skill came from.

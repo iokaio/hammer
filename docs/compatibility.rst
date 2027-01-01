@@ -252,9 +252,85 @@ each with its default permissions:
 
 These turns were short and changed no file. They show that hammer starts,
 resumes and reads each tool, alone and beside the others; they do not show
-any of the four tools other than Codex doing long work through hammer. The
-script carried each reply from one agent to the next, as an operator does
-today: no agent sent another agent input by itself.
+any of the four tools other than Codex doing long work through hammer. In
+these three checks the script carried each reply from one agent to the
+next. The next section records agents passing work through hammer.
+
+What agents ask hammer for
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An agent asks hammer for something with a block in its final reply, and
+hammer queues it as input for the agent it names. ``tools/live_check.py
+--only requests`` checks every thing an agent may ask for. It makes one
+campaign for a tool, with a coordinator ``lead``, a second agent
+``checker`` and a peer writer and peer reviewer in one pair set, all on
+that tool, and types only what an operator would: input in plain words,
+``hammer run``, and the commands that approve and answer. Nothing tells the
+agents the form of a request but the brief hammer writes. It then reads
+hammer's records through ``hammer request list --json``, ``hammer task
+list --json`` and ``hammer agent show --json``.
+
+It ran on Windows 11 with Python 3.12.10, each tool with its default
+permissions:
+
+=========================================================  =======  =======  ===========  ===========  =======
+Check                                                      Codex    Copilot  Claude Code  Antigravity  Grok
+                                                           0.180.0  1.0.125  2.1.358      1.6.7        1.0.122
+=========================================================  =======  =======  ===========  ===========  =======
+A coordinator asks for a new agent, and the request waits  passed   passed   passed       passed       passed
+for the operator
+A coordinator gives an agent a task, the agent reports it  passed   passed   passed       passed       passed
+done, and the coordinator is told
+An agent reports a task as failed                          passed   passed   passed       passed       passed
+A coordinator gives a pair a task; the reviewer asks for   passed   passed   passed       passed       passed
+changes, the writer changes it, and the reviewer agrees
+An agent records a note in its own ledger                  passed   passed   passed       passed       passed
+An agent asks the operator a question, and is given the    passed   passed   passed       passed       passed
+answer
+The agent the operator approved is given a task and        passed   passed   passed       passed       passed
+reports it
+An agent asks another agent a question, and is given its   passed   passed   passed       passed       passed
+answer
+Every turn completed                                       passed   passed   passed       passed       passed
+Requests read                                              20       18       18           18           20
+Requests refused                                           0        0        0            0            0
+Seconds for the whole check                                258      285      81           307          212
+=========================================================  =======  =======  ===========  ===========  =======
+
+The models were ``gpt-6.3-astra``, ``claude-sonnet-5.5``,
+``claude-haiku-5-5``, ``gemini-4-carbon-low`` and ``grok-4.7``. Each pair
+took two rounds: the task told the reviewer to ask for a change in round 1.
+
+``--only mixed`` ran the same check in one campaign with each agent on a
+different tool: ``lead`` on Codex, ``checker`` on Copilot, ``writer`` on
+Claude Code, ``reviewer`` on Antigravity, and ``helper``, the agent the
+coordinator asked for, approved with ``hammer request approve --tool grok``.
+All nine checks passed in 214 seconds, with 18 requests read and none
+refused. Every request in it passed from one tool to another.
+
+An earlier, smaller form of the check, with the guide worded less
+exactly, found one refusal. Claude Code 2.1.358 wrote a request of kind
+``note`` with two headers of its own. hammer refused that request, carried
+out the others of the same reply, and told the agent, which wrote the note
+correctly in its next turn. The guide now says that a kind has only the
+headers listed for it.
+
+What these runs show is that the agent of each tool can write every kind
+of request from the brief alone and act on what hammer gives back. The
+agents were told what to ask for, passed words and changed no file. Not
+observed on a real tool: a coordinator that plans work from a goal alone;
+a pair that writes and reviews a change to files; an agent that goes
+silent and is reminded; a pair that does not agree in three rounds;
+messages held at the limit; and a campaign whose tools act without asking
+(``hammer campaign allow-tools NAME on``). The suite drives the silence,
+the disagreement, the limit and each refusal with scripted agents, in
+``tests/test_requests.py``.
+
+Whether an agent reads the skill of its role is known for one tool. The
+brief of a coordinator or of a pair's member names a file, ``method.md``,
+and tells the agent to read it. Codex 0.180.0's record of a coordinator's
+turn holds the command that read the file. The records of the other four
+tools were not examined for it.
 
 The suite runs the engine's other behavior against a stand-in tool that is a
 real child process: failure, silence, a tool that cannot start, a time limit,
@@ -543,12 +619,39 @@ back, and when a running turn ended and was drawn again.
 
 The input's button opened on the command hammer ran, the directory it ran
 in and the whole brief, with the sentence that hammer passes no skills
-with a turn, and closed again. It worked while the turn ran. A request
+with a turn, and closed again. (hammer has since begun to give a
+coordinator and a pair's members the skill of their role, and that sentence
+is gone from the page; the check of requests below covers what replaced
+it.) It worked while the turn ran. A request
 that failed was said beside the button, which stayed closed and worked
 when pressed again. A long queued input had the same button. Nothing
 scrolled sideways at 375 pixels or at 400% zoom with the command and the
 brief shown, and "How this works" described both buttons and named the
 command that prints the same.
+
+The page's part in what agents ask hammer for was driven in Chrome 159
+against a campaign run by the stand-in tool, whose agents' replies were
+scripted: 59 checks. The strip at the top listed each request that waited,
+and its button opened the turn and put the keyboard in the request's card.
+A long request was shown by its first lines and opened in full. A request
+for an agent was approved and declined, and a question answered, each by
+pointer and by keyboard, and the card then showed what became of it. What
+was typed into a card stayed through a redraw of the page. A decision the
+server refused was said in the card, and the keyboard was left where the
+operator had moved it. The card offered the tool and model the new agent
+would run on; choosing another tool emptied the model, and choosing the
+first again brought it back. A campaign whose tools ask before they act
+said so in the card and in the header. "Everything hammer sent" showed the
+guide and the skill of the role as files the brief points to. With a limit
+of 5 a message was held, the strip said so, and "Let the agents carry on"
+delivered it. "Work" listed the tasks with their states and a pair's
+round, and a pair's task ended when its reviewer agreed. Inputs hammer
+queued were labelled as written by hammer. The picture hammer carries
+appeared, 315 pixels square, only after input holding the word ``HAL`` by
+itself was sent from the page, closed with its button and with Escape, and
+changed nothing else. Nothing scrolled sideways at 375 pixels or at 400%
+zoom, "How this works" explained requests, tasks and pairs, no script
+error was logged, and no request left the machine.
 
 These checks are a script run by hand with a browser driver that is not
 part of the repository, so nothing repeats them when the page changes. The

@@ -19,7 +19,8 @@ from unittest import mock
 
 import hammer
 import stand_in
-from hammer import cli, engine, store, view
+from hammer import cli, engine, requests, store, view
+from test_requests import block, says
 
 ONE_TOOL = '[defaults]\nprovider = "copilot"\n[models]\ncopilot = "model-a"\n'
 
@@ -354,8 +355,11 @@ class ReadingTests(CommandCase):
         self.assertIn(f"--- input ---\nsay: one\n\n--- what hammer sent ---\nThe command hammer ran, in {sent['folder']}:\n{sent['command']}\n", output)
         for key, value in sent["environment"].items():
             self.assertIn(f"with {key}={value} added to its environment\n", output)
-        self.assertIn(f"\nThe brief that command points to, {directory / 'brief.md'} ({len(brief):,} characters):\n{brief.rstrip()}\n\n{cli.SENT_NOTE}\n\n--- reply ---\n", output)
-        self.assertIn("hammer passes no skills with a turn", cli.SENT_NOTE)
+        # lead is a coordinator, so its brief points to the method of that role, which is printed after the brief.
+        method = store.agent_directory(self.made, "lead") / "method.md"
+        pointed = f"A file the brief points to, as it is now: How an agent of its role works, {method} ({len(method.read_text(encoding='utf-8')):,} characters):\n{method.read_text(encoding='utf-8').rstrip()}"
+        self.assertIn(f"\nThe brief that command points to, {directory / 'brief.md'} ({len(brief):,} characters):\n{brief.rstrip()}\n\n{pointed}\n\n{cli.SENT_NOTE}\n\n--- reply ---\n", output)
+        self.assertIn("The tool adds its own instructions, skills and tools, and hammer cannot see them.", cli.SENT_NOTE)
         self.assertEqual(self.run_cli("show", "--sent")[1], output)
         self.assertEqual(json.loads(self.run_cli("show", "--json", "--sent")[1])["sent"], sent)
         # A part that is not on record is said to be missing, and a refused turn says why it has no command.
@@ -454,11 +458,174 @@ class ReadingTests(CommandCase):
     def test_every_action_of_the_page_has_a_command(self):
         parser = cli._parser()
         agent_actions = set(parser.groups["agent"]._subparsers._group_actions[0].choices)
+        request_actions = set(parser.groups["request"]._subparsers._group_actions[0].choices)
         for action in view.ACTIONS:
             with self.subTest(action=action):
                 # Retrying in a fresh session is the retry command with --new-session.
-                self.assertIn("retry" if action == "retry-fresh" else action, agent_actions)
+                # What decides a request is the hammer request command of the same name.
+                self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)
         self.assertIn("--new-session", parser.groups["agent"]._subparsers._group_actions[0].choices["retry"].format_help())
+
+    def test_the_page_cannot_let_tools_act_without_asking(self):
+        # Only the command changes what a campaign's tools may do; the page shows the setting.
+        self.assertFalse([action for action in view.ACTIONS if "allow" in action or "tools" in action or "limit" in action])
+
+
+class RequestCommandTests(CommandCase):
+    def started(self, *parts, limit=None):
+        """Make a campaign whose coordinator's first reply holds these parts, and run it."""
+        self.run_cli("campaign", "new", "orders", *(("--message-limit", str(limit)) if limit is not None else ()))
+        self.run_cli("agent", "add", "orders", "lead", "--role", "coordinator")
+        self.run_cli("agent", "send", "orders", "lead", says(*parts))
+        return self.run_cli("run", "orders")
+
+    def test_what_waits_is_listed_shown_approved_and_answered(self):
+        status, said, errors = self.started(
+            "I need a writer, and a decision.",
+            block("add-agent", "Writes the fixes.", name="impl-a", role="peer-writer"),
+            block("ask", "Fix the parser first, or the totals?"),
+        )
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("2 requests wait for you: hammer request list orders\n", said)
+        self.assertIn("Tools act without asking: no   (hammer campaign allow-tools orders on)\n", said)
+
+        status, said, _ = self.run_cli("request", "list", "orders")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            said,
+            "Campaign orders: 2 requests wait for you\n"
+            "  request 1 from lead, turn 1: add an agent: add impl-a as peer-writer\n"
+            "    it would run on copilot, with model model-a\n"
+            '    waits for you: hammer request approve orders 1   or: hammer request decline orders 1 "why"\n'
+            "  request 2 from lead, turn 1: a question: to you: Fix the parser first, or the totals?\n"
+            '    waits for your answer: hammer request answer orders 2 "your answer"\n'
+            "Messages between agents: 0 of 30 passed.\n",
+        )
+
+        status, said, _ = self.run_cli("request", "show", "orders", "1")
+        self.assertIn("Request 1 of campaign orders: add an agent\nFrom lead, in its turn 1, at ", said)
+        self.assertIn("  name: impl-a\n  role: peer-writer\nAn approval would use copilot, with model model-a.\n\nWrites the fixes.\n\nWaits for you: hammer request approve orders 1", said)
+        self.assertEqual(json.loads(self.run_cli("request", "show", "orders", "1", "--json")[1])["would_use"], {"tool": "copilot", "model": "model-a"})
+
+        status, said, errors = self.run_cli("request", "approve", "orders", "1", "--tool", "codex", "--model", "model-x")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Approved request 1: impl-a was added as peer-writer of pair set default, on codex with model model-x. lead is told in its next turn.\n", said)
+        self.assertEqual([agent["name"] for agent in store.agents(store.open_campaign(self.home, "orders"))], ["impl-a", "lead"])
+
+        status, said, errors = self.run_cli("request", "answer", "orders", "2", "The parser first.")
+        self.assertEqual((status, said), (0, "Answered request 2. lead is given your answer in its next turn.\n"))
+        status, said, errors = self.run_cli("request", "answer", "orders", "2", "And then the totals.")
+        self.assertEqual((status, said), (1, ""))
+        self.assertIn("request 2 does not wait for you: it is done", errors)
+
+        self.assertEqual(self.run_cli("request", "list", "orders")[1].splitlines()[0], "Campaign orders: nothing waits for you. Every request: hammer request list orders --all")
+        everything = json.loads(self.run_cli("request", "list", "orders", "--all", "--json")[1])
+        self.assertEqual([(item["number"], item["state"]) for item in everything["requests"]], [(1, "done"), (2, "done")])
+        self.assertEqual((everything["waiting"], everything["held"], everything["limit"]), ([], 0, 30))
+        said = self.run_cli("request", "list", "orders", "--all")[1]
+        self.assertIn("    done: impl-a was added as peer-writer of pair set default, on codex with model model-x\n", said)
+
+    def test_a_turn_is_printed_with_what_its_reply_asked_for(self):
+        self.started("I need a writer.", block("add-agent", "Writes the fixes.", name="impl-a", role="peer-writer"), "That is all.")
+
+        said = self.run_cli("agent", "show", "orders", "lead")[1]
+
+        self.assertIn("--- reply ---\nI need a writer.\n\n[Request 1: add an agent]\n\nThat is all.\n", said)
+        self.assertNotIn("kind: add-agent", said.split("--- reply ---")[1])
+        self.assertIn("--- what this reply asked hammer for ---\nrequest 1, add an agent: add impl-a as peer-writer\n  waits for you: hammer request approve orders 1", said)
+        turn = json.loads(self.run_cli("agent", "show", "orders", "lead", "--json")[1])
+        self.assertEqual([(item["number"], item["kind"], item["text"]) for item in turn["requests"]], [(1, "add-agent", "Writes the fixes.")])
+
+    def test_a_request_is_declined_with_a_reason_or_without(self):
+        self.started(block("add-agent", name="impl-a", role="peer-writer"), block("add-agent", name="impl-b", role="peer-reviewer"))
+
+        self.assertEqual(self.run_cli("request", "decline", "orders", "1", "One pair is enough for now.")[1], "Declined request 1. lead is told in its next turn, with your reason.\n")
+        self.assertEqual(self.run_cli("request", "decline", "orders", "2")[1], "Declined request 2. lead is told in its next turn.\n")
+
+        campaign = store.open_campaign(self.home, "orders")
+        self.assertEqual([agent["name"] for agent in store.agents(campaign)], ["lead"])
+        self.assertIn("    you declined it: One pair is enough for now.\n", self.run_cli("request", "list", "orders", "--all")[1])
+        status, _, errors = self.run_cli("request", "approve", "orders", "1")
+        self.assertEqual(status, 1)
+        self.assertIn("request 1 does not wait for you: it is declined", errors)
+        status, _, errors = self.run_cli("request", "show", "orders", "7")
+        self.assertEqual(status, 1)
+        self.assertIn("campaign orders has no request 7; its requests are 1 to 2", errors)
+
+    def test_messages_held_at_the_limit_are_shown_and_delivered_when_the_operator_says_so(self):
+        self.run_cli("campaign", "new", "orders", "--message-limit", "1")
+        self.run_cli("agent", "add", "orders", "lead", "--role", "coordinator")
+        self.run_cli("agent", "add", "orders", "impl-a", "--role", "coordinator-reviewer")
+        self.run_cli("agent", "add", "orders", "impl-b", "--role", "troubleshooter")
+        first = block("assign", "Fix the date parser.", task="parse-dates", to="impl-a")
+        second = block("assign", "Check the totals.", task="totals", to="impl-b")
+        (self.state / "script-impl-a.json").write_text(json.dumps({"1": "Done.\n\n" + block("report", "Fixed and tested.", task="parse-dates", outcome="done")}), encoding="utf-8")
+        self.run_cli("agent", "send", "orders", "lead", says(first, second))
+        self.run_cli("run", "orders")
+
+        said = self.run_cli("status", "orders")[1]
+        self.assertIn("2 messages between agents are held, because 1 of 1 have passed: hammer request carry-on orders\n", said)
+        said = self.run_cli("request", "list", "orders")[1]
+        self.assertIn("Messages between agents: 1 of 1 passed, 2 held. Deliver them: hammer request carry-on orders\n  held: a message for impl-b, from request 2\n  held: a message for lead, from request 3\n", said)
+        said = self.run_cli("task", "list", "orders")[1]
+        self.assertEqual(
+            said,
+            "Campaign orders: 2 tasks\n"
+            "  parse-dates: done; for impl-a; given by lead in request 1\n"
+            "  totals: open, with impl-b; for impl-b; given by lead in request 2\n",
+        )
+        self.assertEqual([task["state"] for task in json.loads(self.run_cli("task", "list", "orders", "--json")[1])], ["done", "open"])
+
+        said = self.run_cli("campaign", "limit", "orders", "5")[1]
+        self.assertEqual(said, "Campaign orders: agents may pass each other 5 messages before hammer holds the next ones for you; 1 has passed.\n2 are held now. Deliver them and start the count again: hammer request carry-on orders\n")
+        said = self.run_cli("request", "carry-on", "orders")[1]
+        self.assertEqual(said, "The agents carry on: 2 messages that waited were delivered, and the count starts again at 2 of 5.\n")
+        campaign = store.open_campaign(self.home, "orders")
+        self.assertEqual((len(store.inbox(campaign, "impl-b")), len(store.inbox(campaign, "lead"))), (1, 1))
+        self.assertEqual(requests.summary(campaign)["held"], 0)
+
+    def test_a_limit_must_be_a_whole_number_and_zero_holds_every_message(self):
+        self.run_cli("campaign", "new", "orders")
+        with self.assertRaises(SystemExit):
+            self.run_cli("campaign", "limit", "orders", "-1")
+        with self.assertRaisesRegex(Exception, "must be a whole number, 0 or more"):
+            cli._count("1.5")
+        self.assertEqual(store.open_campaign(self.home, "orders").agent_message_limit, 30)
+
+        self.assertEqual(self.run_cli("campaign", "limit", "orders", "0")[0], 0)
+
+        self.assertEqual(store.open_campaign(self.home, "orders").agent_message_limit, 0)
+
+    def test_only_the_command_lets_tools_act_without_asking_and_the_next_turn_is_started_that_way(self):
+        self.run_cli("campaign", "new", "orders")
+        self.run_cli("agent", "add", "orders", "lead", "--role", "coordinator")
+        campaign = store.open_campaign(self.home, "orders")
+        self.run_cli("ask", "say: one", "--campaign", "orders")
+        self.assertIs(store.read_state(store.turn_directory(campaign, "lead", 1) / "command.json", engine.COMMAND_FORMAT)["requested"]["allow_all_tools"], False)
+
+        status, said, errors = self.run_cli("campaign", "allow-tools", "orders", "on")
+
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("An agent can then run any command and change any file that you can on this machine.\nTake it back: hammer campaign allow-tools orders off\n", said)
+        self.assertTrue(store.open_campaign(self.home, "orders").allow_all_tools)
+        self.assertIn("Tools act without asking: yes   (hammer campaign allow-tools orders off)\n", self.run_cli("status", "orders")[1])
+        self.assertTrue(json.loads(self.run_cli("status", "orders", "--json")[1])["allow_all_tools"])
+        self.run_cli("ask", "say: two", "--campaign", "orders")
+        self.assertIs(store.read_state(store.turn_directory(campaign, "lead", 2) / "command.json", engine.COMMAND_FORMAT)["requested"]["allow_all_tools"], True)
+
+        self.run_cli("campaign", "allow-tools", "orders", "off")
+
+        self.assertFalse(store.open_campaign(self.home, "orders").allow_all_tools)
+
+    def test_the_help_names_every_request_command(self):
+        with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit):
+            cli.main(["--help"])
+        for command in ("hammer request list NAME", "hammer request approve NAME N", "hammer request decline NAME N", "hammer request answer NAME N", "hammer request carry-on NAME", "hammer task list NAME", "hammer campaign limit NAME N", "hammer campaign allow-tools NAME on"):
+            with self.subTest(command=command):
+                self.assertIn(command, said.getvalue())
+        said = self.run_cli("request")[1]
+        for action in ("list", "show", "approve", "decline", "answer", "carry-on"):
+            self.assertIn(f"    {action} ", said)
 
 
 class ModelQuestionTests(CommandCase):

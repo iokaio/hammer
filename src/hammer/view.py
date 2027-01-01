@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 
-from . import VERSION_LINE, engine, launch, providers, records, store
+from . import VERSION_LINE, engine, launch, providers, records, requests, store
 
 ADDRESS = "127.0.0.1"
 TOKEN_HEADER = "X-Hammer-Token"
@@ -40,7 +40,9 @@ DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "carry-on")
+# The actions that decide what agents asked for: each is the hammer request command of the same name.
+REQUEST_ACTIONS = ("approve", "decline", "answer", "carry-on")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
 SCOPES = ("home", "campaign")
@@ -69,6 +71,11 @@ def page():
 def tutorial():
     """Return the tutorial's HTML: reading matter with its own styles, no script, and the version as --version prints it."""
     return resources.files("hammer").joinpath("pages", "tutorial.html").read_text(encoding="utf-8").replace("__VERSION__", html.escape(VERSION_LINE))
+
+
+def picture():
+    """Return the bytes of the one picture the page can show."""
+    return resources.files("hammer").joinpath("pages", "hal.png").read_bytes()
 
 
 def _excerpt(text):
@@ -134,6 +141,10 @@ def state(campaign):
             "turn_time_limit_seconds": campaign.time_limit_seconds,
         },
         "agents": agents,
+        # What agents asked for that waits for the operator, the messages held at the limit, and the work they gave each other.
+        "requests": requests.summary(campaign),
+        # Shown, never changed, by the page: only hammer campaign allow-tools changes it.
+        "allow_all_tools": store.open_campaign(campaign.home, campaign.name).allow_all_tools,
         # What the page offers when an agent is added.
         "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.ALL_ROLES],
         # The tools hammer knows; whether each is installed is asked for when the page needs it.
@@ -266,6 +277,16 @@ def _sent(directory, command):
         text = None
     argv = command.get("argv") if isinstance(command.get("argv"), list) else []
     added = command.get("environment") if isinstance(command.get("environment"), dict) else {}
+    # The brief may point to files hammer wrote beside the agent's turns: how to ask hammer for
+    # something, and how an agent of its role works. hammer writes them again at each turn.
+    files = []
+    for name, title in (("guide.md", "How to ask hammer for something"), ("method.md", "How an agent of its role works")):
+        path = directory.parent.parent / name
+        if text and str(path) in text:
+            try:
+                files.append({"name": name, "title": title, "file": str(path), "text": path.read_text(encoding="utf-8", errors="replace")})
+            except OSError:
+                files.append({"name": name, "title": title, "file": str(path), "text": None})
     return {
         "command": _command_line(argv) if argv else None,
         "argv": [str(argument) for argument in argv],
@@ -273,6 +294,7 @@ def _sent(directory, command):
         "environment": {str(key): str(value) for key, value in added.items()} if argv else {},
         "brief": text,
         "brief_file": str(brief),
+        "files": files,
     }
 
 
@@ -289,6 +311,18 @@ def _turn(campaign, record, number, whole):
         command = {}
     asked = command.get("requested") if isinstance(command.get("requested"), dict) else {}
     reply = result.get("reply") or ""
+    try:
+        made = requests.of_turn(campaign, name, number) or []
+        cards = [requests.card(campaign, requests.read(campaign, item)) for item in made]
+    except store.StoreError:
+        made, cards = [], []
+    if cards:
+        # Each request block is shown as one line in the reply and as a card under it.
+        reply = requests.shown(reply, made)
+    for card in cards:
+        card["characters"] = len(card["text"] or "")
+        if not whole:
+            card["text"] = _excerpt(card["text"])
     return {
         "number": number,
         "outcome": outcome,
@@ -313,6 +347,7 @@ def _turn(campaign, record, number, whole):
         "reply_truncated": not whole and len(reply) > EXCERPT_CHARACTERS,
         "input_characters": len(given),
         "reply_characters": len(reply),
+        "requests": cards,
         # What hammer gave the tool is read only when one turn is asked for in full.
         "sent": _sent(directory, command) if whole else None,
     }
@@ -487,6 +522,23 @@ def act(campaign, action, name, text="", turn=None):
         return f"{name} will start its next turn in a fresh session built from its records."
     if action == "stop":
         return f"Asked the engine to stop turn {store.request_stop(campaign, name, turn)} of {name}."
+    raise store.StoreError(f"unknown action {action!r}; the actions are: {', '.join(ACTIONS)}")
+
+
+def decide(campaign, action, number=None, text="", tool="", model=""):
+    """Decide what an agent asked for, as the hammer request command of the same name does; return what to tell the operator."""
+    if action == "carry-on":
+        return requests.carry_on(campaign)
+    if number is None:
+        raise store.StoreError(f"name the request to {action}, by its number")
+    if action == "approve":
+        if tool and tool not in [item.key for item in providers.PROVIDERS]:
+            raise store.StoreError(f"the tool {tool!r} is not one hammer knows; the tools are: {', '.join(item.key for item in providers.PROVIDERS)}")
+        return requests.approve(campaign, number, tool or None, model.strip() or None)
+    if action == "decline":
+        return requests.decline(campaign, number, text)
+    if action == "answer":
+        return requests.answer(campaign, number, text)
     raise store.StoreError(f"unknown action {action!r}; the actions are: {', '.join(ACTIONS)}")
 
 
@@ -728,7 +780,7 @@ class Viewer:
                     status, content_type, body, headers = 500, "application/json", json.dumps({"error": message}).encode("utf-8"), {}
                 self._drain()
                 self.send_response(status)
-                self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+                self.send_header("Content-Type", content_type if content_type.startswith("image/") else f"{content_type}; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -759,13 +811,16 @@ class Viewer:
         parsed = urllib.parse.urlsplit(request.path)
         if parsed.path == "/":
             nonce = secrets.token_urlsafe(16)
-            policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             return 200, "text/html", page().replace("__NONCE__", nonce).encode("utf-8"), {"Content-Security-Policy": policy}
         if parsed.path == "/tutorial":
             # Reading matter that says nothing of any campaign: it runs no script and asks the server for nothing.
             nonce = secrets.token_urlsafe(16)
             policy = f"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             return 200, "text/html", tutorial().replace("__NONCE__", nonce).encode("utf-8"), {"Content-Security-Policy": policy}
+        if parsed.path == "/hal.png":
+            # An img element cannot send the token. This is always the same bundled file and says nothing of any campaign.
+            return 200, "image/png", picture(), {}
         if not parsed.path.startswith("/api/"):
             raise Refused(404, "there is nothing at this address")
         self._check_token(request)
@@ -841,15 +896,17 @@ class Viewer:
                 raise Refused(400, "a change to the settings names where to save it and gives each setting as text")
             message = configure(self.campaign, asked["scope"], changes, seen)
         else:
-            turn_seen, queued_input = asked.get("turn"), asked.get("input")
-            counts = all(value is None or (type(value) is int and value > 0) for value in (turn_seen, queued_input))
+            turn_seen, queued_input, request_number = asked.get("turn"), asked.get("input"), asked.get("request")
+            counts = all(value is None or (type(value) is int and value > 0) for value in (turn_seen, queued_input, request_number))
             if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text", "role", "set", "tool", "model")) or not counts:
-                raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set, a tool, a model and the number of the turn or queued input it is about")
+                raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set, a tool, a model, the number of a request and the number of the turn or queued input it is about")
             action, name = asked.get("action", ""), asked.get("agent", "")
             if action == "add":
                 message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""), asked.get("tool", ""), asked.get("model", ""))
             elif action == "withdraw":
                 return 200, "application/json", json.dumps(withdraw(self.campaign, name, queued_input)).encode("utf-8"), {}
+            elif action in REQUEST_ACTIONS:
+                message = decide(self.campaign, action, request_number, asked.get("text", ""), asked.get("tool", ""), asked.get("model", ""))
             else:
                 message = act(self.campaign, action, name, asked.get("text", ""), turn_seen)
         return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}

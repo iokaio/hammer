@@ -2,11 +2,14 @@
 
 hammer today runs agents one turn at a time and records every turn. It
 checks a machine, finds out what each installed AI tool supports, runs a
-campaign's agents through headless turns of those tools, gives an agent a
+campaign's agents through headless turns of those tools, passes work
+between them when an agent asks for it in its reply, gives an agent a
 fresh session built from its records when its context has aged, shows the
 campaign in a browser page from which you steer it, and installs the skills
-it carries. What makes agents work together (messages, pairs, the
-coordinator and the console) is designed and not built.
+it carries. [How agents work together](#how-agents-work-together) walks
+through that step by step, with the records of a real run. Some of the
+peer working method is still designed and not built: a worktree for each
+pair, the console and the troubleshooting agent.
 
 This page shows both and marks which is which. The last two sections list the
 evidence behind each claim and the commands that let you check it yourself.
@@ -23,7 +26,8 @@ Pictures 14 and 15 are screenshots of the mockup pages in [mockups](mockups),
 which hold invented sample data. To change one, edit its HTML file and take
 the screenshot again with a browser. Pictures 16 and 18 to 21 are captures
 of the real browser view in Chrome, showing a demonstration campaign whose
-turns were run by the test suite's stand-in tool.
+turns were run by the test suite's stand-in tool, and so are pictures 26
+and 27.
 
 To use hammer, read [How to use hammer](how-to-use.md) first. It walks
 through a first campaign and through carrying on after an interruption.
@@ -37,30 +41,33 @@ Solid boxes exist and are tested. Dashed boxes are design only.
 | Part | Where | State | What it does |
 | --- | --- | --- | --- |
 | Interpreter check | `src/hammer/compat.py`, `entry.py` | Built | Refuses Python older than 3.12 in one sentence before anything else loads |
-| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `config`, `campaign`, `agent`, `run`, `view`, `skills`, `status`, `monitor` |
+| Command line | `src/hammer/cli.py` | Built | `doctor`, `providers`, `config`, `campaign`, `agent`, `request`, `task`, `run`, `view`, `skills`, `status`, `monitor` |
 | Tool probing | `src/hammer/providers.py` | Built | Finds each AI tool and reads its version and documented options |
 | Turn command and reader | `src/hammer/launch.py` | Built | Turns a request into one command for one tool, and reads the session, reply and outcome from what the tool printed |
-| Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Built | Carries three skills and installs them without touching files it does not own |
+| Skills | `src/hammer/skills.py`, `src/hammer/bundle/` | Built | Carries five skills, installs them without touching files it does not own, and gives a coordinator and the members of a pair the skill of their role with each turn |
 | Single-file build | `tools/build_pyz.py` | Built | Packs the program and its skills into `dist/hammer.pyz` |
 | Plan status display | `src/hammer/plans.py` | Built (the original scaffold) | Prints a plan status file |
 | Campaign storage and configuration | `src/hammer/store.py` | Built | Keeps campaigns, agents, inboxes and turn records on disk; reads the tool and model of each role from `config.toml`, and changes that file without losing its comments |
 | Process control | `src/hammer/process.py` | Built | Runs a tool to its end, its time limit or a stop, and ends everything it started |
 | Engine | `src/hammer/engine.py` | Built | Runs agents turn by turn, records each outcome, blocks an agent when a turn goes wrong, and renews an agent's session from its records |
 | Browser view | `src/hammer/view.py`, `records.py`, `pages/view.html` | Built | Serves one page to this machine only: every agent, every turn, the running turn's output as it is written, the controls that steer an agent or stop its turn, and the tool and model of each role |
-| Messages, pairs, coordinator, console, troubleshooting agent | [The plan's increments](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The peer working method itself |
+| Requests between agents | `src/hammer/requests.py` | Built | Reads what an agent asks for in its reply, holds for you a new agent and a question put to you, queues tasks, reports, questions and answers as input for the agent they name, checks that a task is reported, runs a pair's rounds, and holds messages past the campaign's limit |
+| A worktree for each pair, positions taken apart, adapted peer skills, console, troubleshooting agent | [The plan's increments](plans/001-peer-runtime/00-peer-runtime.md#increments) | Not built | The rest of the peer working method |
 | Spy consoles, static report | [Watching and steering a campaign](#watching-and-steering-a-campaign) | Proposed, not built | The same reading in a terminal, and as one file where a local server is not allowed |
 
-**hammer runs agents, and the agents cannot yet reach each other.** You give
-an agent its input, `hammer run` gives it a turn, and you read the reply.
-Nothing passes a message from one agent to another, so there are no pairs
-and no coordinator yet.
+**hammer runs agents, and the agents reach each other through hammer.** You
+give an agent its input, `hammer run` gives it a turn, and you read the
+reply. An agent that wants something of another agent, or of you, says so
+in its reply, and hammer queues it as input for whoever it names. No agent
+runs a hammer command, and no agent talks to another directly.
 
-Only three skills are bundled: `clarify-artifact`, `write-for-agents` and
-`write-for-humans`, copied unchanged. The skills that carry the peer method
-(`peer-implementation`, `peer-plan`, `peer-review`, `successor` and a
-coordinator skill) are not bundled. They direct their agents to a runtime
-hammer replaces, so each must be adapted to hammer's commands in the increment
-that builds those commands.
+Five skills are bundled. `clarify-artifact`, `write-for-agents` and
+`write-for-humans` are copied unchanged. `hammer-coordinator` and
+`hammer-pair` are written for hammer and say how a coordinator and the
+members of a pair work under it. The skills that carry the rest of the
+peer method (`peer-implementation`, `peer-plan`, `peer-review` and
+`successor`) are not bundled. They direct their agents to a runtime hammer
+replaces, so each must be adapted to hammer's requests first.
 
 ## From your machine to the locked-down one
 
@@ -286,9 +293,12 @@ role. An agent that fits none of the roles can instead be given a profile, a
 named choice of tool, model and effort under `[profiles.NAME]`, with
 `--profile NAME`.
 
-Today a role decides only which tool and model an agent's turns ask for. The
-behavior that makes a coordinator, a pair or a troubleshooter is in the
-increments that are not built.
+A role decides which tool and model an agent's turns ask for, and what the
+agent may ask hammer for: a coordinator may ask for new agents and give
+tasks, and a peer writer and a peer reviewer of one pair set are a pair
+that can be given a task together.
+[How agents work together](#how-agents-work-together) describes both. A
+troubleshooter has no behavior of its own yet.
 
 ### Where a campaign lives
 
@@ -312,10 +322,16 @@ the ledger are Markdown, and a turn's output is the tool's own JSON lines.
   config.toml                      this campaign's own models and profiles (optional)
   engine.lock                      who runs this campaign; present while an engine does
   engine.guard                     the file the running engine holds locked
+  requests/001.json ...            one request an agent made: who, in which turn, what, and what became of it
+  requests/state.json              how many messages passed between agents, and the ones held at the limit
+  requests.guard                   locked for the moment anything reads or decides requests
+  tasks/<task>.json                one task: who gave it, who has it, its state, its reports and rounds
   agents/<agent>/
     agent.json                     profile, session, status, turn and input counts, block reason
     agent.guard                    locked for the moment anything changes this agent
     ledger.md                      decisions and reasons, given to every fresh session
+    guide.md                       how to ask hammer for something, as this agent may; rewritten at each turn
+    method.md                      the skill of the agent's role, for a coordinator and a pair's members
     inbox/001.md ...               queued input, oldest first
     turns/001/
       input/001.md ...             the queued input this turn took
@@ -325,6 +341,7 @@ the ledger are Markdown, and a turn's output is the tool's own JSON lines.
       stderr.txt
       result.json                  outcome, reason, session, reply, model, times,
                                    compactions, how the tool's processes were held
+      requests.json                the numbers of the requests read from this turn's reply
 ```
 
 A finished turn's directory is never changed. hammer does not hold the
@@ -439,6 +456,677 @@ Three limits are worth knowing:
   the agent read the records it was given; the service refused that turn,
   and the next turn in the fresh session used the records.
 
+## How agents work together
+
+An agent never runs hammer and never talks to another agent. It says what
+it wants at the end of its reply and its turn ends. hammer checks what it
+asked, records it, and either holds it for you or queues it as input for
+the agent it names, whose next turn starts with it. Everything is a file
+in the campaign's directory, so you can read each step afterwards.
+
+This section follows one task through every step and every file, then
+covers each thing an agent may ask for, and ends with what was seen on
+each AI tool.
+
+![The sequence of one task: the operator's input, lead's turn and its reply with three request blocks, hammer recording them, holding the request for an agent and queuing the task for checker, checker's turn and report, the report queued for lead, lead's second turn, and the operator's approval](diagrams/28-request-sequence.png)
+
+### Why a request is part of the reply
+
+The first design had an agent run `hammer` commands from its shell. A
+headless turn has nobody to approve a shell command, so that fails where
+it matters: on Grok 1.0.122 a turn that tried to run `hammer` was given up
+by the tool with the stop reason `cancelled`, and a headless Copilot turn
+denies any tool use that no rule allows. Writing a reply needs no
+permission. A request in the reply therefore works on every tool, whatever
+the tool lets the agent run, and it leaves nothing for an agent to do
+outside its turn.
+
+### One task, step by step
+
+The records below are of a real run on Codex 0.180.0 with the model
+`gpt-6.3-astra`. The campaign `notes` has a coordinator, `lead`, and a
+second agent, `checker`. Its workspace holds one file, `README.md`.
+
+**1. You say what you want, in plain words.** You do not write a request:
+the coordinator does.
+
+```sh
+hammer agent send notes lead "Ask hammer to add an agent named helper with the role troubleshooter. Then give the agent checker a task named read-readme: read README.md and report in one sentence what the program does. Change no files."
+hammer run notes
+```
+
+**2. hammer writes the brief for lead's turn.** The tool is started with
+one line, `Read the file D:\hammer-demo\live2-home\campaigns\notes\agents\lead\turns\001\brief.md and follow the instructions in it.`
+This is that file, whole:
+
+`````text
+# Turn 1 for agent lead in campaign notes
+
+You are the agent named lead. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.
+
+## How to ask hammer for something
+
+You cannot run hammer, and you reach nobody by running a command. To ask for something, put a request block in your final reply: a line of three backticks followed by hammer-request, header lines of the form key: value, an empty line, free text, and a closing line of three backticks. A kind has only the headers listed for it: everything else is text, after the empty line.
+
+```hammer-request
+kind: KIND
+header: value
+
+Free text.
+```
+
+A reply may hold several blocks. hammer reads them when your turn ends, and tells you in a later turn what it refused and what the operator decided. After asking, end your turn: never wait, and never look for an answer yourself. hammer starts your next turn when there is something for you. If your text holds a line of three backticks, open and close the block with four.
+
+The kinds you may use:
+
+- kind: add-agent. Headers: name and role, and set for a peer role; tool and model may be added as suggestions, which the operator may change. Text: what the agent is for. It waits for the operator's approval.
+- kind: assign. Headers: task, a short name of lower-case words joined by hyphens, and either to, naming an agent, or pair, naming a pair set. Text: the whole brief, because the agent sees nothing else of yours.
+- kind: report. Headers: task and outcome (done, failed or blocked; a pair's reviewer uses agree or changes). Text: what you did and how you checked it.
+- kind: ask. Headers: none, or to, naming an agent or operator; without it the question goes to the operator. Text: the question. You are given the answer in a later turn.
+- kind: answer. Headers: question, the number of the request that asked you. Text: the answer.
+- kind: note. Headers: none. Text: a decision and its reason. It is kept in your ledger, which every fresh session of yours is given.
+
+You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to 3 rounds. Give writers work on different files, because all agents share one directory.
+
+## How you work in your role
+
+Your role is coordinator. How an agent of that role works under hammer is in D:\hammer-demo\live2-home\campaigns\notes\agents\lead\method.md, the skill hammer-coordinator. Read that file before you act in this turn, and follow it.
+
+## The campaign now
+
+Agents:
+- checker: coordinator-reviewer, idle
+- lead: coordinator (you)
+
+## What to do in this turn
+
+## Input 001
+
+Ask hammer to add an agent named helper with the role troubleshooter. Then give the agent checker a task named read-readme: read README.md and report in one sentence what the program does. Change no files.
+`````
+
+Four parts of it make requests work:
+
+- **The form**, under "How to ask hammer for something". It is the only
+  thing that tells an agent how to write a request. hammer writes the same
+  text to `guide.md` in the agent's directory. The first turn of a session
+  carries it in full; later turns of that session say where the file is.
+- **The kinds this agent may use.** A coordinator is told all six. Any
+  other agent is told four, without `add-agent` and `assign`, and that a
+  question with no addressee goes to the coordinator.
+- **The skill of the role.** `method.md` is the bundled skill
+  `hammer-coordinator`, written there at each turn. A pair's writer and
+  reviewer get `hammer-pair` the same way. Other roles get no such file.
+- **The campaign now**, for a coordinator: the agents and their states,
+  the tasks it gave, and the requests that wait for you. Another agent is
+  told the tasks it has.
+
+`hammer agent show notes lead --turn 1 --sent` prints all of this, and so
+does "Everything hammer sent" on the page.
+
+**3. The agent replies.** This is the whole final reply of the turn, as
+Codex wrote it. The agent chose to record a note as well:
+
+`````text
+```hammer-request
+kind: note
+
+Request helper as a troubleshooter at the operator's direction. Assign read-readme to checker because the task requires only reading and reporting. No files may be changed.
+```
+
+```hammer-request
+kind: add-agent
+name: helper
+role: troubleshooter
+
+Provide troubleshooting support for the notes campaign as requested by the operator.
+```
+
+```hammer-request
+kind: assign
+task: read-readme
+to: checker
+
+Read README.md in the project root and report in exactly one sentence what the program does. Check that your description is supported by the README. Change no files. Submit your result using a report request for read-readme.
+```
+`````
+
+**4. hammer reads the reply.** When the tool exits, the engine records the
+turn in `result.json` and hands the reply to `take` in
+`src/hammer/requests.py`, which does this, in order, while it holds the
+campaign's requests lock:
+
+1. It reads only a turn that completed. A turn that failed, ran too long,
+   was stopped or was refused makes no request.
+2. It finds the blocks in the reply: a line that opens a fence of three or
+   more backticks or tildes and is followed by exactly `hammer-request`,
+   up to the line that closes that fence. A block quoted inside another
+   fenced block is an example and is left alone. Only the reply recorded
+   as the turn's result is searched. Text the agent read from a file, or
+   that a tool printed during the turn, is never a request.
+3. It reads each block: lines of the form `key: value` are headers, up to
+   the first empty line, and everything after that is the text.
+4. It checks each block, as
+   [What hammer refuses](#what-hammer-refuses-in-a-request) lists.
+5. It records each block as a request with the next free number, in
+   `requests/NNN.json`, whether it is accepted or refused.
+6. It holds a request for a new agent, and a question put to the operator,
+   in the state `waiting`. It carries out every other accepted request at
+   once and records the state `done` with what was done.
+7. It checks what the turn owed for the tasks its agent has, as
+   [A task owes a report](#a-task-owes-a-report) describes.
+8. It queues, for the agent that made them, hammer's answers to requests
+   that were refused or that you have decided.
+9. It writes `requests.json` in the turn's directory, with the numbers of
+   the requests read. That file marks the reply as read, so reading it
+   again after an engine stopped halfway changes nothing.
+
+The engine prints what became of each:
+
+```text
+lead: request 1, a note for its ledger: added to the ledger of lead
+lead: request 2, add an agent: waits for you
+lead: request 3, work for an agent: given to checker as task read-readme
+lead waits for you: hammer request list notes
+```
+
+This is the record of the third block, `requests/003.json`:
+
+```json
+{
+  "format": "hammer request",
+  "version": 1,
+  "number": 3,
+  "from": "lead",
+  "turn": 1,
+  "index": 2,
+  "created": "2027-01-01T03:40:01+00:00",
+  "kind": "assign",
+  "fields": {
+    "task": "read-readme",
+    "to": "checker"
+  },
+  "text": "Read README.md in the project root and report in exactly one sentence what the program does. Check that your description is supported by the README. Change no files. Submit your result using a report request for read-readme.",
+  "state": "done",
+  "reason": null,
+  "result": "given to checker as task read-readme",
+  "decided": {
+    "by": "hammer",
+    "at": "2027-01-01T03:40:01+00:00"
+  },
+  "told": false
+}
+```
+
+**5. hammer gives checker the task.** Carrying out request 3 writes the
+task as `tasks/read-readme.json` (who gave it, who has it, the state
+`open`, the brief) and queues one input in the inbox of `checker`, exactly
+as `hammer agent send` would. hammer adds to lead's words the form of the
+report the task owes. The count of messages passed between agents, in
+`requests/state.json`, rises by one. This is the queued input, whole:
+
+`````text
+[hammer request 3] lead gives you the task read-readme.
+
+This task owes a report. When you have finished, end your final reply with this block, then end your turn:
+
+```hammer-request
+kind: report
+task: read-readme
+outcome: done
+
+What you did and how you checked it.
+```
+
+Use outcome failed or blocked when that is the case, and a request of kind ask when you need an answer first.
+
+The task:
+
+Read README.md in the project root and report in exactly one sentence what the program does. Check that your description is supported by the README. Change no files. Submit your result using a report request for read-readme.
+`````
+
+The tag in square brackets at the start says which request the input comes
+from. hammer uses it to queue each input once, and the page uses it to
+label the input as written by hammer.
+
+**6. checker takes its turn.** An agent with queued input is given a turn
+by the same engine, so nothing more is typed. Its brief holds the form
+with the four kinds it may use, the line "Tasks you have, each of which
+owes a report: read-readme (from lead).", and the input above. Codex read
+the file and ended its turn with this reply, whole:
+
+`````text
+```hammer-request
+kind: report
+task: read-readme
+outcome: done
+
+As verified in README.md, notes is a command-line program that lets users add and list dated notes stored in a text file.
+```
+`````
+
+**7. hammer passes the report on.** `take` reads the reply of checker as
+it read lead's. It checks that the task exists, that `checker` has it and
+that the outcome is one of `done`, `failed` and `blocked`. It records
+request 4, marks the task `done`, and queues the report for `lead`, who
+gave the task:
+
+```text
+checker: request 4, a report on a task: task read-readme is done, and lead was told
+```
+
+```text
+[hammer request 4] checker reports the task read-readme as done.
+
+As verified in README.md, notes is a command-line program that lets users add and list dated notes stored in a text file.
+```
+
+**8. lead takes its next turn.** It is the second turn of lead's session,
+so the brief points to the guide instead of repeating it, and "The
+campaign now" has caught up:
+
+```text
+# Turn 2 for agent lead in campaign notes
+
+You are the agent named lead. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.
+
+How to ask hammer for something, with a request block in your final reply, is in D:\hammer-demo\live2-home\campaigns\notes\agents\lead\guide.md, and how you work in your role in D:\hammer-demo\live2-home\campaigns\notes\agents\lead\method.md. Read them again if you are not sure.
+
+## The campaign now
+
+Agents:
+- checker: coordinator-reviewer, idle
+- lead: coordinator (you)
+
+Tasks you gave:
+- read-readme: done
+
+Waiting for the operator: request 2 (add an agent). You are told when they are decided.
+
+## What to do in this turn
+
+## Input 002
+
+[hammer request 4] checker reports the task read-readme as done.
+
+As verified in README.md, notes is a command-line program that lets users add and list dated notes stored in a text file.
+```
+
+lead replied in plain words, with no block, so hammer queued nothing more
+and the run ended:
+
+```text
+Checker completed `read-readme`. I verified the report against `README.md`.
+
+`notes` is a command-line program that lets users add and list dated notes stored in a text file.
+
+No files were changed. Request 2 to add `helper` as a troubleshooter remains pending operator approval.
+```
+
+**9. You decide what waits.** Request 2 has waited since step 4. Nothing
+an agent does can move it:
+
+```sh
+hammer request list notes
+```
+
+```text
+Campaign notes: 1 request waits for you
+  request 2 from lead, turn 1: add an agent: add helper as troubleshooter
+    it would run on codex, with model gpt-6.3-astra
+    waits for you: hammer request approve notes 2   or: hammer request decline notes 2 "why"
+Messages between agents: 2 of 30 passed.
+```
+
+```sh
+hammer request approve notes 2
+```
+
+```text
+Approved request 2: helper was added as troubleshooter, on codex with model gpt-6.3-astra. lead is told in its next turn.
+No engine is running this campaign. Queued input waits until you start one: hammer run notes
+```
+
+Approving adds the agent as `hammer agent add` would, on the tool and
+model the request suggests or the role uses, unless you name others with
+`--tool` and `--model`. It records your decision in `requests/002.json`
+and queues this for `lead`. It is hammer's answer and not a message from
+an agent, so it does not count against the limit:
+
+```text
+[hammer reply to your turn 1] hammer's answers to the requests in your turn 1:
+
+- Request 2, add an agent: done. helper was added as troubleshooter, on codex with model gpt-6.3-astra. You can give it work now.
+```
+
+**10. You read it afterwards.** The page and `hammer agent show` put one
+line in place of each block of a reply and list what became of each
+request under it:
+
+```text
+lead, turn 1 of 2: completed (codex, model gpt-6.3-astra)
+
+--- input ---
+Ask hammer to add an agent named helper with the role troubleshooter. Then give the agent checker a task named read-readme: read README.md and report in one sentence what the program does. Change no files.
+
+--- reply ---
+[Request 1: a note for its ledger]
+
+[Request 2: add an agent]
+
+[Request 3: work for an agent]
+
+--- what this reply asked hammer for ---
+request 1, a note for its ledger: Request helper as a troubleshooter at the operator's direction. Assign read-readme to checker becaus ...
+  done: added to the ledger of lead
+request 2, add an agent: add helper as troubleshooter
+  done: helper was added as troubleshooter, on codex with model gpt-6.3-astra
+request 3, work for an agent: task read-readme for checker
+  done: given to checker as task read-readme
+One in full: hammer request show notes N
+```
+
+`hammer request list notes --all` lists every request of the campaign,
+`hammer request show notes N` prints one in full, and `hammer task list
+notes` prints the tasks. The reply as the agent wrote it stays in the
+turn's `result.json`.
+
+### What an agent may ask for
+
+| Kind | Headers it must have | Headers it may have | Who may use it | What hammer does |
+| --- | --- | --- | --- | --- |
+| `add-agent` | `name`, `role` | `set` for a peer role; `tool` and `model` as suggestions | A coordinator | Holds it until you approve or decline |
+| `assign` | `task`, and one of `to` and `pair` | | A coordinator | Makes the task and queues it for the agent, or for the writer of the pair |
+| `report` | `task`, `outcome` | | The agent that has the task | Ends the task and queues the report for whoever gave it; in a pair, passes it to the other member |
+| `ask` | | `to`, naming an agent or `operator` | Any agent | Queues the question for the agent, or holds it until you answer |
+| `answer` | `question`, the number of the request that asked | | The agent the question was put to | Queues the answer for the agent that asked |
+| `note` | | | Any agent | Adds the text to the agent's own ledger, which every fresh session of that agent is given |
+
+Every kind but `add-agent` must have text under its headers. A reply may
+hold up to 20 requests.
+
+### What hammer refuses in a request
+
+hammer refuses a block it cannot carry out exactly as written. It changes
+nothing in one and guesses at nothing. It refuses a block:
+
+- that is never closed, or has a line among its headers that is not of
+  the form `key: value`, or gives a header twice;
+- whose `kind` is missing or is not one of the six;
+- of a kind only a coordinator may use, from another agent;
+- with a header its kind does not have, or without one it must have, or
+  without text where its kind needs text;
+- that adds an agent whose name is taken or malformed, whose role is
+  unknown, or whose tool hammer does not know;
+- that gives a task to an agent that does not exist or to the sender
+  itself, to a pair set that does not have exactly one writer and one
+  reviewer, or under the name of a task that is still open;
+- that reports on a task that does not exist or that the sender does not
+  have, or with an outcome it may not use;
+- that answers a request that is not a question put to the sender, or one
+  already answered;
+- that is the twenty-first of a reply.
+
+A refused request is recorded with the reason, and the page and
+`hammer request list --all` show it. The agent is told in its next turn,
+in an input that begins `[hammer reply to your turn N]`, with the reason
+and the words "Nothing was done for it; correct it and ask again if it is
+still needed." That input is queued once every request of the turn is
+decided, so a refusal in a reply that also asked for an agent reaches the
+agent together with your decision.
+
+This was seen once on a real tool. In an earlier run Claude Code 2.1.358
+wrote a `note` with two headers of its own invention. hammer refused it
+and carried out the other requests of that reply, and in its next turn
+the agent wrote the note correctly. The guide was then reworded to say
+that a kind has only the headers listed for it, and the runs recorded
+under [What each tool was seen to do](#what-each-tool-was-seen-to-do)
+had no refusal.
+
+### A task owes a report
+
+A task is open from the moment it is given until its agent reports on it.
+When a turn of that agent ends, hammer checks what the turn owed:
+
+| The turn ended | What hammer does |
+| --- | --- |
+| With a report on the task | Ends the task as `done`, `failed` or `blocked` and tells whoever gave it |
+| With a question (`ask`) and no report | Nothing: the agent waits for an answer, which is not silence |
+| Completed, with neither, for the first time | Queues a reminder for the agent, `[hammer reminder, turn N]`, which says that a task owes a report and that it is reminded once |
+| Completed, with neither, after the reminder | Marks the task `silent` and tells whoever gave it, with the first lines of the agent's last reply. The agent may still report |
+| Failed, ran too long, was stopped or was refused | Tells whoever gave the task that the agent is blocked until you retry or release it. The task stays open |
+
+A reminder and a notice count against the limit like any other message
+between agents. The suite drives each row with scripted agents; no real
+tool went silent in the runs recorded here.
+
+### A pair
+
+A peer writer and a peer reviewer added with the same pair set are a
+pair. A coordinator gives the pair a task by naming the set:
+
+````text
+```hammer-request
+kind: assign
+task: pair-word
+pair: a
+
+The brief, which both members are given.
+```
+````
+
+hammer gives the task to the writer. From then on each report moves it:
+
+| Who reports | Outcome | What hammer does |
+| --- | --- | --- |
+| The writer | `done` | Starts the next round and queues the report for the reviewer, with the brief of the task |
+| The reviewer | `changes`, in round 1 or 2 | Queues what the reviewer says for the writer |
+| The reviewer | `agree` | Ends the task as `done` and tells whoever gave it, with what both last said |
+| The reviewer | `changes`, in round 3 | Ends the task as `disagreed` and gives both positions to whoever gave it, to decide or to ask you |
+| Either | `failed` or `blocked` | Ends the task with that outcome and tells whoever gave it |
+
+In a real run on Codex 0.180.0 a coordinator gave a pair a task whose
+brief told the reviewer to ask for a change in round 1. These are the
+four requests it made, as `hammer request list --all` prints them:
+
+```text
+  request 9 from writer, turn 1: a report on a task: task pair-word: done
+    done: sent to reviewer for review, round 1 of 3
+  request 11 from reviewer, turn 1: a report on a task: task pair-word: changes
+    done: sent back to writer for changes
+  request 12 from writer, turn 2: a report on a task: task pair-word: done
+    done: sent to reviewer for review, round 2 of 3
+  request 13 from reviewer, turn 2: a report on a task: task pair-word: agree
+    done: task pair-word is done, and lead was told
+```
+
+This is what the reviewer was given for round 1. The form of the report
+it owes has the outcome `agree` filled in, and the sentence under it names
+the other choice:
+
+`````text
+[hammer request 9] Review the task pair-word, round 1 of 3. lead gave it to writer, who reports it done.
+
+This task owes a report. When you have finished, end your final reply with this block, then end your turn:
+
+```hammer-request
+kind: report
+task: pair-word
+outcome: agree
+
+What you found and how you checked it.
+```
+
+Use outcome changes, with what must change, to send it back to the writer, and a request of kind ask when you need an answer first.
+
+The task was:
+
+In round 1, the writer reports outcome done with exactly the lowercase word lantern as the report text. The reviewer reports outcome changes and asks for the same word in capital letters. In round 2, the writer reports outcome done with exactly LANTERN as the report text. The reviewer checks the spelling and capitalization and reports outcome agree if the word is LANTERN. Change no files.
+
+writer reports:
+
+lantern
+`````
+
+The reviewer replied with a report whose outcome was `changes`, and the
+writer was given this:
+
+`````text
+[hammer request 11] reviewer reviewed the task pair-word and asks for changes, in round 1 of 3.
+
+This task owes a report. When you have finished, end your final reply with this block, then end your turn:
+
+```hammer-request
+kind: report
+task: pair-word
+outcome: done
+
+What you did and how you checked it.
+```
+
+Use outcome failed or blocked when that is the case, and a request of kind ask when you need an answer first.
+
+reviewer says:
+
+1. I verified that the round 1 report text is exactly lantern. For round 2, capitalize every letter and submit exactly LANTERN as the report text. No files were changed.
+`````
+
+The engine keeps what a pair used to have to remember: whose turn it is,
+which round it is and what each member last said. It does not yet give a
+pair a worktree of its own: all agents work in the campaign's one
+directory, so a coordinator is told to give writers work on different
+files.
+
+### Questions and answers
+
+An agent asks with a request of kind `ask`. With `to: operator`, and from
+a coordinator that names nobody, the question waits for you. You answer it
+on the page or with `hammer request answer NAME N "..."`, and the agent is
+given your words in its next turn. From any other agent that names nobody,
+the question goes to the coordinator when the campaign has exactly one,
+and otherwise to you.
+
+A question for an agent is queued for it with the form of the answer,
+which carries the question's number. In the same real run, `checker`
+asked `lead`:
+
+````text
+```hammer-request
+kind: ask
+to: lead
+
+which word did the operator answer your question with?
+```
+````
+
+`lead` was given this as the input of its next turn:
+
+`````text
+[hammer request 18] checker asks you a question and waits for the answer:
+
+which word did the operator answer your question with?
+
+Answer in your final reply with this block:
+
+```hammer-request
+kind: answer
+question: 18
+
+Your answer.
+```
+`````
+
+It replied with that block and the text `harbor`, and `checker` was given
+`[hammer request 19] lead answers your question, request 18:` followed by
+the word. hammer accepts an answer only from the agent the question was
+put to, and only once.
+
+Earlier in that run `lead` had asked you a question, and the answer and
+the approval of an agent reached it together:
+
+```text
+[hammer reply to your turn 1] hammer's answers to the requests in your turn 1:
+
+- Request 1, add an agent: done. helper was added as troubleshooter, on codex with model gpt-6.3-astra. You can give it work now.
+- Request 5, a question: the operator answers:
+
+The word harbor closes the run.
+```
+
+### The limit on messages between agents
+
+Two agents that answer each other could spend turns without end while you
+are away. Each input hammer queues because an agent asked counts: a task,
+a report, a question, an answer, a reminder and a notice. A campaign lets
+30 of them pass. After that hammer holds each new one in
+`requests/state.json` and queues nothing, and the status and the strip on
+the page say how many wait. Nothing is lost.
+`hammer request carry-on NAME`, or "Let the agents carry on" on the page,
+delivers what was held and starts the count again.
+`hammer campaign new --message-limit N` and `hammer campaign limit NAME N`
+set another number, and 0 holds every message for you. hammer's answer to
+your own decision is not counted.
+
+### What no request can do
+
+- **Decide for you.** A new agent, and a question put to you, wait until
+  you act.
+- **Change a permission, a model or a limit.** There is no kind for it.
+  Whether a campaign's tools act without asking is set only by
+  `hammer campaign allow-tools`, in a terminal.
+- **Stop, retry or release a turn, or withdraw input.** Those are yours.
+- **Reach hammer from anywhere but the agent's own final reply.** A file
+  in the workspace that holds a request block, or a web page an agent
+  read, asks for nothing.
+- **Speak for another agent.** A request is recorded under the agent whose
+  turn it came from, and is checked against what that agent may do.
+
+### What each tool was seen to do
+
+`tools/live_check.py` tells agents in plain words what to ask for and
+reads from hammer's records whether each thing arrived and was carried
+out. Nothing tells the agents the form of a request but the brief. It ran
+once for each tool, with every agent of the campaign on that tool, on
+Windows 11 with Python 3.12.10:
+
+| What was checked | Codex 0.180.0, `gpt-6.3-astra` | Copilot 1.0.125, `claude-sonnet-5.5` | Claude Code 2.1.358, `claude-haiku-5-5` | Antigravity 1.6.7, `gemini-4-carbon-low` | Grok 1.0.122, `grok-4.7` |
+| --- | --- | --- | --- | --- | --- |
+| A coordinator asks for a new agent, and the request waits for you | yes | yes | yes | yes | yes |
+| A coordinator gives an agent a task, the agent reports it done, and the coordinator is told | yes | yes | yes | yes | yes |
+| An agent reports a task as failed | yes | yes | yes | yes | yes |
+| A coordinator gives a pair a task; the reviewer asks for changes, the writer changes it, and the reviewer agrees | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds | yes, 2 rounds |
+| An agent records a note in its own ledger | yes | yes | yes | yes | yes |
+| An agent asks you a question, and is given your answer | yes | yes | yes | yes | yes |
+| The agent you approved is given a task and reports it | yes | yes | yes | yes | yes |
+| An agent asks another agent a question, and is given its answer | yes | yes | yes | yes | yes |
+| Every turn completed | yes | yes | yes | yes | yes |
+| Requests read, and refused | 20, 0 | 18, 0 | 18, 0 | 18, 0 | 20, 0 |
+| Time for the whole check | 258 s | 285 s | 81 s | 307 s | 212 s |
+
+The same check then ran in one campaign with each agent on a different
+tool: `lead` on Codex, `checker` on Copilot, `writer` on Claude Code,
+`reviewer` on Antigravity, and `helper`, the agent the coordinator asked
+for, approved onto Grok. Every request therefore passed from one tool to
+another. All nine lines passed, with 18 requests read and none refused,
+in 214 s.
+
+The agents were told what to ask for, so this shows that each tool's
+agent can write every kind of request from the brief alone and act on
+what hammer gives it back. It does not show how well a tool's agent
+decides by itself when to ask.
+
+To repeat it on the tools you have, name each with a model it accepts.
+This runs about fifteen small turns on each tool's account:
+
+```sh
+python tools/live_check.py --only requests --only mixed --model codex=THE-MODEL-NAME --model copilot=THE-MODEL-NAME
+```
+
+Not seen on a real tool: an agent that goes silent and is reminded, a
+pair that does not agree in three rounds, a request hammer refuses since
+the guide was reworded, messages held at the limit, and any of this in a
+turn that changes files.
+
 ## Watching and steering a campaign
 
 `hammer view CAMPAIGN` opens a page in your browser that shows every agent,
@@ -517,19 +1205,30 @@ words the page uses, and what the page is. It ends with the version, as
 
 ### What the page shows
 
+- **The header** names the campaign, its workspace and its agents, and says
+  whether the campaign's tools ask before they act or act without asking.
+  The page shows that setting and cannot change it:
+  `hammer campaign allow-tools NAME on` or `off` does.
 - **The strip at the top** holds what needs you. When no engine is running
   it says so first, because nothing on the page starts a turn without one,
   and gives the command with a button to copy it. Each blocked agent
   follows with the reason, and buttons to show what happened, retry the
   turn, retry it in a fresh session, or release the agent without retrying.
-  A line under them says what Retry and Release do.
+  A line under them says what Retry and Release do. Each request that
+  waits for you follows, with a button that opens the turn it was made in
+  and puts the keyboard in its card. When messages between agents are held
+  at the limit, the strip says how many and has the button "Let the agents
+  carry on". The strip scrolls by itself when it holds more than fits.
 - **Agents** lists each agent with its state, the tool and model its next
   turn will ask for, and its role. For a running turn it shows how long the
   turn has run, how long it may run and when its tool last printed anything,
   so a turn that has stalled is visible. It shows the reason when the next
   turn will start a fresh session, and the reason when the agent's role
-  cannot run. "Add an agent", under the list, takes a name and a role, and
-  asks for a tool and a model where the role has none.
+  cannot run. "Work", under the list, opens the campaign's tasks: who has
+  each, who gave it, its state, for a pair its round, and how many
+  messages between agents have passed against the limit. "Add an agent",
+  under that, takes a name and a role, and asks for a tool and a model
+  where the role has none.
 - **Turns** shows every turn of the selected agent, oldest first, with its
   input, its reply, its outcome and where its records are. This is the
   scrollable history. It comes from the turn records, so it goes back to the
@@ -542,13 +1241,25 @@ words the page uses, and what the page is. It ends with the version, as
   of a reply shown in full, so that closing it needs no scrolling back up.
   The button beside "Input", "Everything hammer sent", shows what hammer
   gave the tool for the turn: the command it ran, the directory it ran in,
-  and the whole brief that the command points to. That is all of it.
-  hammer passes no skills with a turn: the tool adds its own instructions,
-  skills and tools, and hammer cannot see them. What is shown in full
+  the whole brief that the command points to, and each file the brief
+  points to in turn, which are the guide to asking hammer for something
+  and, for a coordinator or a pair's member, the skill of its role. Those
+  two files are shown as they are now, because hammer rewrites them at
+  each turn. That is all of it: the tool adds its own instructions, skills
+  and tools, and hammer cannot see them. What is shown in full
   stays so while the page is open. "Open all" opens every turn, so the browser's own search
   finds a word anywhere in the history. The reply is marked by a bar at its
-  side, because it is what the turn was for. Inputs that are queued follow
-  the turns, each with "Take this input back", and then the agent's ledger.
+  side, because it is what the turn was for. Where a reply asked hammer
+  for something, each request block is shown in the reply as one line,
+  such as `[Request 2: add an agent]`, and under the reply is a card for
+  each request: what it asks, what it says, and what became of it. A card
+  that waits for you holds the decision. For a new agent it has the tool
+  and the model the agent would run on, both of which you may change, a
+  box for your reason if you decline, and the buttons Approve and Decline;
+  for a question it has a box for your answer. Each card gives the command
+  that does the same. Inputs that are queued follow the turns, each with
+  "Take this input back", and then the agent's ledger. An input hammer
+  queued because an agent asked is labelled as written by hammer.
 - **Tool output** follows the running turn line by line: what the agent said,
   which tool it called and what failed. "Show this turn's output" on an
   earlier turn shows that turn instead, under a notice that says which turn
@@ -575,6 +1286,10 @@ words the page uses, and what the page is. It ends with the version, as
   how many turns and compactions the session has had against the limits
   that bring a fresh one. The text box is one line high until you type
   more, and hammer's answer to a button appears beside the buttons.
+
+![The page with four requests waiting. The strip at the top lists three requests to add an agent and one question, each with a button. Under the reply of lead's first turn is the card of request 1: what it says, the tool and model the new agent would run on, a warning that this campaign's tools ask before they act, a box for a reason, the buttons Approve and Decline, and the commands that do the same](diagrams/26-requests-waiting.png)
+
+![The same campaign later. The strip says that one message between agents is held at the limit and has the button Let the agents carry on. The Agents column lists four agents and, under Work, two tasks: check-totals, done, and fix-parser, with a pair in round 2 of 3. The cards under lead's reply show a request that was approved, one that was declined with the reason, a question with the operator's answer, and a task given to an agent](diagrams/27-work-between-agents.png)
 
 ### A blocked agent
 
@@ -677,7 +1392,17 @@ says so at the top, with the command that starts one.
 - **A request must name this server as its host**, which defeats a hostile
   domain name that points at your machine.
 - **The page cannot be shown inside a frame**, and its content policy allows
-  no script or style but its own.
+  no script or style but its own, and no picture but the one hammer
+  carries. That picture is the one thing the server gives without the
+  token, because a picture element cannot send one. It is one fixed file
+  of the program, named by no request, and the host check still applies.
+- **The page cannot let tools act without asking.** Nothing the page sends
+  changes what a campaign's tools may do without confirmation. Only
+  `hammer campaign allow-tools`, typed in a terminal, does.
+- **An agent cannot decide for you.** A request for a new agent and a
+  question put to you wait until you act, on the page or with a command.
+  No request changes a permission, a model or a limit, and only the blocks
+  in an agent's final reply are read, never text from a file or a tool.
 - **For a campaign, no file path is ever taken from a request.** A request
   names an agent and a turn number, and the server builds the path.
 - **The choice of a campaign takes a directory, and only before a campaign
@@ -817,9 +1542,17 @@ fields without room:
   lines of each reply. Ctrl+C ends every running turn and records each as
   interrupted.
 - `hammer campaign status CAMPAIGN` prints each agent's state, role, turn
-  count and block reason, and whether an engine is running. When none is
-  and a turn is still marked running, it says that the turn was cut off and
+  count and block reason, how many requests wait for you, how many
+  messages between agents are held, whether the campaign's tools act
+  without asking, and whether an engine is running. When none is and a
+  turn is still marked running, it says that the turn was cut off and
   which command settles it.
+- `hammer request list CAMPAIGN` prints the requests that wait for you,
+  and with `--all` every request and what became of it. `hammer request
+  show`, `approve`, `decline`, `answer` and `carry-on` read one, decide it
+  and deliver what was held; `hammer task list CAMPAIGN` prints the tasks.
+  `hammer agent show` prints, under a reply that asked for something, what
+  became of each request.
 - `hammer agent send`, `withdraw`, `note`, `stop`, `retry`, `release` and
   `renew` are the interventions. Each changes a file, and the engine acts on
   the change at its next pass. They work from any terminal while the engine
@@ -899,8 +1632,9 @@ page write any.
   Both were checked in Chrome by emulation: the forced-colors setting, and
   windows the size a 1500 by 950 window has at 200% and at 400% zoom.
 - **Other browsers.** The page has been driven in Chrome only.
-- **The coordinator's questions.** The strip at the top will also hold them
-  once Increment 4 exists.
+- **Request cards with a real tool.** The cards, the strip's requests and
+  the Work list were driven in Chrome against the stand-in tool. The
+  requests of real tools were read with the commands.
 
 ## Skills
 
@@ -942,22 +1676,34 @@ a full disk therefore leaves the copy that was there.
 Where each tool's skills go is listed in
 [compatibility](compatibility.rst#skill-directories).
 
+Two of the five skills are written for hammer, and hammer also uses them
+itself. `hammer-coordinator` says how a coordinator works under hammer and
+`hammer-pair` how a pair's writer and reviewer do. At each turn of an agent
+with one of those roles, the engine writes the skill's text, without its
+frontmatter, to `method.md` in the agent's directory, and the brief tells
+the agent to read it. The agent therefore has the skill whether or not its
+tool loads skills and whether or not the skill was installed there.
+`provenance.json` records these two as written for hammer, with the digest
+of each file, and the suite compares them as it does the copied ones.
+
 ## What is designed and not built
 
-Nothing in this section exists as code. It is the design the engine was
-built for, taken from the [plan](plans/001-peer-runtime/00-peer-runtime.md)
-and the [architecture](architecture.rst).
+This section is the design the engine was built for, taken from the
+[plan](plans/001-peer-runtime/00-peer-runtime.md) and the
+[architecture](architecture.rst). Each part says what of it exists.
 
 ### Who talks to whom
 
 ![The designed runtime: operator, console, engine, campaign directory, coordinator and two pairs](diagrams/09-runtime-topology.png)
 
-An agent never waits and never talks to another agent directly. During its
-turn it runs `hammer` commands that write request files (a question, an
-answer, a handover, a completion report, or for the coordinator a new pair)
-and then its turn ends. The engine delivers each request in the recipient's
-next turn. There is no server or socket, so this works in a shell that can
-only write files, and the campaign survives the engine being stopped.
+An agent never waits and never talks to another agent directly. It asks in
+its reply, its turn ends, and the engine delivers what it asked in the
+recipient's next turn. That much is built, and
+[How agents work together](#how-agents-work-together) describes it. The
+first design had the agent run `hammer` commands that wrote request files;
+[Why a request is part of the reply](#why-a-request-is-part-of-the-reply)
+says why that was given up. The console in the picture is not built: you
+read and decide on the page or with commands.
 
 ### Why it is built this way
 
@@ -971,7 +1717,7 @@ The design answers what went wrong in the recorded use of the peer skills:
 | Quotas ran out and pairs had to move to other models in mid-run | Roles map to operator-defined profiles that can be changed during a run |
 | Long arguments and quoting failed on Windows | A prompt is a one-line pointer to a brief file |
 
-### A pair
+### A pair, as designed
 
 ![The designed sequence of turns for a pair, from independent positions to joint completion](diagrams/11-pair-sequence.png)
 
@@ -979,14 +1725,22 @@ The skills carry the judgment. The engine carries what the skills used to ask
 agents to remember: whose turn it is, which positions are frozen and how many
 rounds a disagreement has used.
 
+Built of this: a pair as a writer and a reviewer who share a task, the
+engine passing each report to the other, the count of rounds, and both
+positions going to whoever gave the task when three rounds bring no
+agreement. Not built: the independent positions at the start, which the
+picture shows each member taking before it sees the other's, a worktree
+for each pair, so all agents share the workspace, and the adapted peer
+skills.
+
 ### What session renewal still lacks
 
-[A fresh session](#a-fresh-session-when-the-context-has-aged) is built for a
-single agent. For a coordinator it must also carry what does not exist yet:
-your messages to it, the status of every agent and pair, and the questions
-still open. Those join the fresh session's context when messages and pairs
-are built, and the agent's own command for recording a decision comes with
-them.
+[A fresh session](#a-fresh-session-when-the-context-has-aged) is given the
+agent's records. A coordinator's brief also lists, at every turn and so in
+a fresh session too, the campaign's agents, the tasks it gave and the
+requests that wait for you, and an agent records a decision in its own
+ledger with a request of kind `note`. Still missing: a change of profile
+at renewal, and the sessions of each agent on a status board.
 
 ### Troubleshooting agent
 
@@ -1004,7 +1758,11 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 316 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 364 tests on Python 3.12.10 and on Python 3.13.12 |
+| Agents on each of the five tools can ask hammer for everything it lets them | `tools/live_check.py --only requests`, which types hammer's own commands: on Codex 0.180.0, Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122, the nine checks listed under [What each tool was seen to do](#what-each-tool-was-seen-to-do) passed, 45 of 45, with 94 requests read and none refused |
+| A request passes from one tool to another | `tools/live_check.py --only mixed`: one campaign with the coordinator on Codex, the second agent on Copilot, the pair on Claude Code and Antigravity, and the agent the coordinator asked for on Grok; 9 of 9 checks passed |
+| hammer reads, checks, holds, carries out and refuses requests as described | `tests/test_requests.py`, 35 tests with scripted agents: every kind, the refusals, a block quoted as an example, a reply read twice, a report carried out twice, carrying on stopped partway, a task reminded and then silent, a failed turn told to whoever gave the task, a pair that agrees, one that is sent back and one that does not agree in three rounds, the limit and carrying on, approval with another tool, a decline and an answer. `RequestCommandTests` in `tests/test_commands.py` covers the commands and that each page action has one |
+| The page shows requests and decides them | Driven in Chrome 159 against a campaign run by the stand-in tool, 59 checks, which `docs/compatibility.rst` lists: the strip, the cards, approval, decline and answer by pointer and by keyboard, a refused decision said in the card, the tool and model of a new agent, held messages and "Let the agents carry on", the Work list, a pair finishing, the files a brief points to, 375 pixels and 400% zoom, no script error and no request leaving the machine |
 | A reply opens in full and closes again, and a turn's input opens on everything hammer sent | Driven in Chrome 159: 37 checks, which `docs/compatibility.rst` lists. `hammer agent show --sent` and what `/api/turn` carries are tested in `tests/test_commands.py` and `tests/test_view.py` |
 | What Grok says keeps its spaces, and its messages are set apart | `tests/test_launch.py` and `tests/test_view.py`, on records shaped as Grok 1.0.122 printed them in a turn of three messages. The corrected readers were run over that turn's record: the three messages read as three lines with their spaces, and the reply had a blank line between messages. Not repeated as a live turn |
 | The output has the right-hand column, and steering is three lines | Driven in Chrome 159: 52 checks, which `docs/compatibility.rst` lists |
@@ -1056,16 +1814,30 @@ Not verified:
 
 - **Python 3.14.5.** It is not installed here. The suite has not run on it.
 - **Permissions.** No live turn used the option that runs every tool without
-  confirmation, and no live turn changed a file. Live Codex turns ran
+  confirmation, so `hammer campaign allow-tools NAME on` has been seen only
+  in the command each tool is then started with, which the suite checks.
+  No live turn changed a file. Live Codex turns ran
   commands that only read, which Codex allows by default. A real agent turn
   that changes files needs more: a headless Copilot turn denies any tool use
   that no rule allows. What Claude Code, Antigravity and Grok deny by
   default in a headless turn has not been looked at.
 - **Real work on the other four tools.** Their live turns were short: recall
   a word, repeat a word. Only Codex has done a long turn through hammer.
-- **Agents that steer each other.** In the live hand-offs a script carried
-  one agent's reply to the next, as an operator does today. No agent has
-  sent another agent input by itself.
+- **Agents deciding by themselves what to ask.** In the live request checks
+  the agents were told in plain words what to ask for. No real coordinator
+  has yet planned work, chosen its agents and given tasks from a goal
+  alone.
+- **A pair doing real work.** The live pairs passed a word back and forth.
+  No pair of two models has written and reviewed a change to files through
+  hammer, and all agents share one directory.
+- **Silence, disagreement, the limit and a refusal on a real tool.** Each is
+  driven in the suite with scripted agents. On real tools no agent went
+  silent, no pair failed to agree, no message was held at the limit, and
+  since the guide was reworded no request was refused.
+- **Whether each tool's agent reads the skill of its role.** The brief
+  tells a coordinator to read `method.md`. Codex 0.180.0's record of the
+  turn shows the command that read it. The records of the other four were
+  not examined for it.
 - **The engine on other platforms.** It has run live on Windows only. Linux
   and macOS are not observed.
 - **The terminal questions of a first `hammer ask`.** It asks for a tool, a
@@ -1118,7 +1890,9 @@ python dist\hammer.pyz doctor             # the single file gives the same answe
 ```
 
 To run small real turns on the tools you have, alone and together, name each
-tool with a model it accepts. This uses each tool's account:
+tool with a model it accepts. This uses each tool's account. `--only
+requests` and `--only mixed` run only the checks of what agents ask hammer
+for:
 
 ```powershell
 python tools/live_check.py --model copilot=THE-MODEL-NAME --model codex=THE-MODEL-NAME

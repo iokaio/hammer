@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION_LINE, __version__, engine, launch, providers, skills, store, view
+from . import VERSION_LINE, __version__, engine, launch, providers, requests, skills, store, view
 from .compat import MINIMUM_PYTHON, python_problem
 from .plans import format_plan, load_plan
 
@@ -57,6 +57,16 @@ def _add_view_options(parser):
     parser.add_argument("--no-browser", action="store_true", help="Print the view's address without opening a browser.")
 
 
+def _count(value):
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number, 0 or more") from exc
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be a whole number, 0 or more")
+    return number
+
+
 def _port(value):
     try:
         port = int(value)
@@ -89,6 +99,18 @@ the same, command by command:
   hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
   hammer agent show NAME AGENT --sent            also read everything hammer gave the tool for that turn
 
+when agents work together:
+  An agent cannot run hammer. It asks in its reply, in a block hammer reads when the turn ends: to add an
+  agent, to give another agent a task, to report on a task, to ask a question or to answer one.
+  hammer request list NAME                       what waits for you: agents to add and questions to answer
+  hammer request approve NAME N                  add the agent request N asks for; --tool and --model choose
+  hammer request decline NAME N "why"            turn a request down; the agent is told why
+  hammer request answer NAME N "the answer"      answer a question an agent put to you
+  hammer request carry-on NAME                   deliver the messages hammer held at the limit
+  hammer task list NAME                          the work agents gave each other, and what was reported
+  hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
+  hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
+
 the words used here:
   campaign  a project: one directory, its workspace, with the agents that work on it
   agent     a named worker in a campaign; everything it does is done in turns
@@ -99,6 +121,9 @@ the words used here:
   engine    the running "hammer run"; turns start only while one is running
   blocked   an agent whose last turn did not complete; it waits for you to retry or release it
   ledger    an agent's notes of decisions and reasons, given to each fresh session
+  request   what an agent asks hammer for in its reply; adding an agent and a question for you wait for you
+  task      work one agent gave another; it owes a report, and hammer says so when none comes
+  pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
 for scripts and for agents that drive hammer:
   Every command works without a terminal and asks nothing there. Name the campaign and the agent in full:
@@ -117,8 +142,17 @@ Every command explains itself: hammer COMMAND --help, and hammer COMMAND ACTION 
 
 
 SENT_HELP = "Also print everything hammer gave the tool for the turn: the command it ran and the brief that command points to. --json always carries it, as sent."
-# hammer installs skills where a tool looks for them, and the tool loads them itself: none goes with a turn.
-SENT_NOTE = "That is all hammer gave the tool for this turn. hammer passes no skills with a turn: the tool adds its own instructions, skills and tools, and hammer cannot see them."
+# hammer installs skills where a tool looks for them, and the tool loads them itself. What hammer gives a
+# turn is the brief and the files the brief points to, which --sent prints.
+SENT_NOTE = "That is all hammer gave the tool for this turn. The tool adds its own instructions, skills and tools, and hammer cannot see them."
+
+
+MESSAGE_LIMIT_HELP = "How many messages agents may pass each other, as tasks, reports, questions and answers, before hammer holds the next ones until you let them carry on; 0 holds every one"
+ALLOW_TOOLS_HELP = (
+    "Let the tools of a campaign's turns run commands and change files without asking, or stop letting them. "
+    "Nobody can answer a tool's question during a turn, so a tool that must ask refuses the step or gives up the turn. "
+    "With this on, an agent can do on this machine whatever you can. Only this command changes it: the page shows the setting and cannot change it."
+)
 
 
 def _add_show_options(parser):
@@ -228,7 +262,7 @@ def _parser():
     unset.add_argument("key", help="The setting to remove, named as for set.")
     unset.add_argument("--campaign", help="Change this campaign's own config.toml instead of the one in the hammer home.")
 
-    campaign = parser.groups["campaign"] = _add(commands, "campaign", "Create, list or inspect campaigns.")
+    campaign = parser.groups["campaign"] = _add(commands, "campaign", "Create, list or inspect campaigns, and change what a campaign lets its agents do.")
     actions = campaign.add_subparsers(dest="action")
     new = _add(actions, "new", "Create a campaign for a workspace directory.")
     new.add_argument("name", help="Campaign name: lower-case words joined by hyphens.")
@@ -238,7 +272,14 @@ def _parser():
     new.add_argument("--allow-all-tools", action="store_true", help="Let turns use every tool without confirmation.")
     new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
     new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
+    new.add_argument("--message-limit", type=_count, default=store.DEFAULT_AGENT_MESSAGE_LIMIT, metavar="N", help=f"{MESSAGE_LIMIT_HELP} (default: {store.DEFAULT_AGENT_MESSAGE_LIMIT}).")
     _add(actions, "list", "List the campaigns in the hammer home.")
+    limit = _add(actions, "limit", "Change how many messages agents may pass each other before hammer holds the next ones for you.")
+    limit.add_argument("campaign", help="Campaign name.")
+    limit.add_argument("number", type=_count, metavar="N", help=f"{MESSAGE_LIMIT_HELP}.")
+    allow = _add(actions, "allow-tools", ALLOW_TOOLS_HELP)
+    allow.add_argument("campaign", help="Campaign name.")
+    allow.add_argument("setting", choices=("on", "off"), help="on: tools act without asking. off: each tool keeps its own rules, and a tool that must ask cannot in a turn.")
     shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.")
     shown.add_argument("campaign", help="Campaign name.")
     shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
@@ -295,6 +336,44 @@ def _parser():
     note.add_argument("name", help="Agent name.")
     note.add_argument("text", nargs="?", help="The note. Use --file for anything longer than a line.")
     note.add_argument("--file", help="Read the note from this UTF-8 file.")
+
+    request = parser.groups["request"] = _add(
+        commands,
+        "request",
+        "See what agents asked hammer for in their replies, and decide what waits for you: approve or decline a new agent, answer a question, or let the agents carry on.",
+    )
+    actions = request.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List the requests that wait for you, and how many messages between agents have passed and how many are held.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--all", action="store_true", help="List every request, with what became of each.")
+    listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+    shown = _add(actions, "show", "Print one request in full: who made it, what it asks and what became of it.")
+    shown.add_argument("campaign", help="Campaign name.")
+    shown.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
+    shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+    approve = _add(actions, "approve", "Add the agent a request asks for. Its tool and model are the request's or the role's, unless you name others here.")
+    approve.add_argument("campaign", help="Campaign name.")
+    approve.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
+    approve.add_argument("--tool", choices=[item.key for item in providers.PROVIDERS], help="The AI tool the new agent's turns run on.")
+    approve.add_argument("--model", help="The model to ask that tool for, named as the tool accepts it.")
+    decline = _add(actions, "decline", "Turn down a request that waits for you. The agent that made it is told, with your reason if you give one.")
+    decline.add_argument("campaign", help="Campaign name.")
+    decline.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
+    decline.add_argument("text", nargs="?", help="Why, for the agent to read.")
+    decline.add_argument("--file", help="Read the reason from this UTF-8 file.")
+    answer = _add(actions, "answer", "Answer a question an agent put to you. The agent is given the answer in its next turn.")
+    answer.add_argument("campaign", help="Campaign name.")
+    answer.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
+    answer.add_argument("text", nargs="?", help="The answer. Use --file for anything longer than a line.")
+    answer.add_argument("--file", help="Read the answer from this UTF-8 file.")
+    carry = _add(actions, "carry-on", "Deliver the messages between agents that hammer held at the limit, and start the count again.")
+    carry.add_argument("campaign", help="Campaign name.")
+
+    task = parser.groups["task"] = _add(commands, "task", "See the work agents gave each other: who has each task, and whether it was reported.")
+    actions = task.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List the campaign's tasks: who gave each, who has it, and its state.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
     run = _add(commands, "run", "Run a campaign's agents through their turns.")
     run.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
@@ -466,6 +545,17 @@ def _print_status(campaign):
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
             print(f"    to give it that input again: hammer agent retry {campaign.name} {agent['name']}   to drop that input: hammer agent release {campaign.name} {agent['name']}")
+    found = requests.summary(campaign)
+    waiting = len(found["waiting"])
+    if waiting:
+        print(f"{waiting} request{' waits' if waiting == 1 else 's wait'} for you: hammer request list {campaign.name}")
+    if found["held"]:
+        print(
+            f"{found['held']} message{' between agents is' if found['held'] == 1 else 's between agents are'} held, because {found['passed']} of {found['limit']} have passed: "
+            f"hammer request carry-on {campaign.name}"
+        )
+    allowed = store.open_campaign(campaign.home, campaign.name).allow_all_tools
+    print(f"Tools act without asking: {'yes' if allowed else 'no'}   (hammer campaign allow-tools {campaign.name} {'off' if allowed else 'on'})")
     if any(agent["turns"] for agent in agents):
         print(f"Read a turn and its reply: hammer agent show {campaign.name} AGENT")
 
@@ -551,7 +641,7 @@ def _campaign(args):
     home = store.home()
     if args.action == "new":
         campaign = store.create_campaign(
-            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions
+            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions, args.message_limit
         )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
         print(f"Its agents work in {campaign.workspace}")
@@ -566,7 +656,124 @@ def _campaign(args):
         names = store.campaigns(home)
         print("\n".join(names) if names else f"No campaigns in {home}. Create one: hammer campaign new NAME --workspace DIR")
         return 0
-    return _campaign_status(store.open_campaign(home, args.campaign), args.json)
+    campaign = store.open_campaign(home, args.campaign)
+    if args.action == "limit":
+        store.change_campaign(campaign, agent_message_limit=args.number)
+        found = requests.summary(campaign)
+        print(
+            f"Campaign {campaign.name}: agents may pass each other {args.number} message{'' if args.number == 1 else 's'} before hammer holds the next ones for you; "
+            f"{found['passed']} {'has' if found['passed'] == 1 else 'have'} passed."
+        )
+        if found["held"]:
+            print(f"{found['held']} {'is' if found['held'] == 1 else 'are'} held now. Deliver them and start the count again: hammer request carry-on {campaign.name}")
+        return 0
+    if args.action == "allow-tools":
+        allowed = args.setting == "on"
+        store.change_campaign(campaign, allow_all_tools=allowed)
+        if allowed:
+            print(f"Campaign {campaign.name}: from the next turn that starts, each tool is run with its own switch for acting without asking.")
+            print("An agent can then run any command and change any file that you can on this machine.")
+            print(f"Take it back: hammer campaign allow-tools {campaign.name} off")
+        else:
+            print(f"Campaign {campaign.name}: from the next turn that starts, each tool keeps its own rules for what it may do without asking.")
+            print("Nobody can answer a tool during a turn, so a tool that must ask refuses the step or gives up the turn.")
+        return 0
+    return _campaign_status(campaign, args.json)
+
+
+def _became(campaign, request):
+    """Say what became of a request, with the command for one that waits."""
+    number, state = request["number"], request["state"]
+    if state == requests.WAITING and request["kind"] == "ask":
+        return f'waits for your answer: hammer request answer {campaign.name} {number} "your answer"'
+    if state == requests.WAITING:
+        return f'waits for you: hammer request approve {campaign.name} {number}   or: hammer request decline {campaign.name} {number} "why"'
+    if state == requests.DONE:
+        return f"done: {request['result']}"
+    if state == requests.DECLINED:
+        return "you declined it" + (f": {request['reason']}" if request["reason"] else "")
+    if state == requests.REFUSED:
+        return f"hammer refused it: {request['reason']}"
+    return str(state)
+
+
+def _request(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "list":
+        found = requests.summary(campaign)
+        every = [requests.card(campaign, request) for request in requests.listing(campaign)]
+        if args.json:
+            print(json.dumps({**{key: found[key] for key in ("waiting", "held", "holding", "passed", "limit")}, **({"requests": every} if args.all else {})}, indent=2))
+            return 0
+        listed = every if args.all else found["waiting"]
+        if not every:
+            print(f"Campaign {campaign.name}: no agent has asked hammer for anything yet.")
+        elif not listed:
+            print(f"Campaign {campaign.name}: nothing waits for you. Every request: hammer request list {campaign.name} --all")
+        else:
+            waiting = len(found["waiting"])
+            print(f"Campaign {campaign.name}: {waiting} request{' waits' if waiting == 1 else 's wait'} for you" + (f", of {len(every)}" if args.all else ""))
+        for request in listed:
+            print(f"  request {request['number']} from {request['from']}, turn {request['turn']}: {request['title']}: {request['line']}")
+            if request.get("would_use"):
+                using = request["would_use"]
+                print(f"    it would run on {using['tool'] or 'a tool you choose with --tool'}, with {'model ' + using['model'] if using['model'] else 'a model you choose with --model'}")
+            print(f"    {_became(campaign, request)}")
+        print(f"Messages between agents: {found['passed']} of {found['limit']} passed" + (f", {found['held']} held. Deliver them: hammer request carry-on {campaign.name}" if found["held"] else "."))
+        for item in found["holding"]:
+            print(f"  held: a message for {item['to']}" + (f", from request {item['request']}" if item["request"] else ""))
+        return 0
+    if args.action == "show":
+        request = requests.card(campaign, requests.read(campaign, args.number))
+        if args.json:
+            print(json.dumps(request, indent=2))
+            return 0
+        print(f"Request {request['number']} of campaign {campaign.name}: {request['title']}")
+        print(f"From {request['from']}, in its turn {request['turn']}, at {request['created']}")
+        for key, value in (request["fields"] or {}).items():
+            print(f"  {key}: {value}")
+        if request.get("would_use"):
+            using = request["would_use"]
+            print(f"An approval would use {using['tool'] or 'the tool you name with --tool'}, with {'model ' + using['model'] if using['model'] else 'the model you name with --model'}.")
+        if request["text"]:
+            print(f"\n{request['text']}\n")
+        if request.get("answer"):
+            print(f"Your answer:\n\n{request['answer']}\n")
+        became = _became(campaign, request)
+        print(became[0].upper() + became[1:])
+        return 0
+    if args.action == "approve":
+        print(requests.approve(campaign, args.number, args.tool, args.model))
+        if not engine.holder(campaign) or not engine.holder(campaign)["running"]:
+            print(_engine_note(campaign))
+        return 0
+    if args.action == "decline":
+        reason = _given_text(args, "reason", "") if args.text or args.file else ""
+        print(requests.decline(campaign, args.number, reason))
+        return 0
+    if args.action == "answer":
+        print(requests.answer(campaign, args.number, _given_text(args, "answer", f"hammer request answer {campaign.name} {args.number}")))
+        return 0
+    print(requests.carry_on(campaign))
+    return 0
+
+
+def _task(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    found = requests.summary(campaign)["tasks"]
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return 0
+    if not found:
+        print(f"Campaign {campaign.name}: no agent has given another a task yet.")
+        return 0
+    print(f"Campaign {campaign.name}: {len(found)} task{'' if len(found) == 1 else 's'}")
+    for task in found:
+        pair = task["pair"]
+        who = f"pair {pair['set']} ({pair['writer']} writes, {pair['reviewer']} reviews), round {task['rounds']} of {requests.ROUNDS}" if pair else f"for {task['agent']}"
+        holder = f", with {task['with']}" if task["with"] else ""
+        print(f"  {task['name']}: {task['state']}{holder}; {who}; given by {task['by']} in request {task['request']}")
+    return 0
 
 
 def _campaign_status(campaign, as_json=False):
@@ -647,6 +854,12 @@ def _show(campaign, args):
         else:
             print(f"\n{'The brief that command points to' if sent['command'] else 'The brief hammer wrote for this turn'}, {sent['brief_file']} ({len(sent['brief']):,} characters):")
             print(sent["brief"].rstrip())
+        for file in sent["files"]:
+            if file["text"] is None:
+                print(f"\nA file the brief points to, {file['file']}, is no longer there.")
+            else:
+                print(f"\nA file the brief points to, as it is now: {file['title']}, {file['file']} ({len(file['text']):,} characters):")
+                print(file["text"].rstrip())
         print(f"\n{SENT_NOTE}")
     if args.output:
         print("\n--- what the tool did ---")
@@ -669,6 +882,12 @@ def _show(campaign, args):
         print(f"(the turn is still running; hammer agent show {campaign.name} {args.name} --output prints what it has done so far)")
     else:
         print("(no reply on record)")
+    if turn["requests"]:
+        print("\n--- what this reply asked hammer for ---")
+        for request in turn["requests"]:
+            print(f"request {request['number']}, {request['title']}: {request['line']}")
+            print(f"  {_became(campaign, request)}")
+        print(f"One in full: hammer request show {campaign.name} N")
     print(f"\nThe turn's files: {turn['directory']}")
     if record["blocked"] and record["blocked"]["turn"] == number:
         print(f"{args.name} is blocked on this turn. To give it that input again: hammer agent retry {campaign.name} {args.name}   To drop that input: hammer agent release {campaign.name} {args.name}")
@@ -682,7 +901,8 @@ def _given_text(args, what, command):
     if args.text and args.file:
         raise store.StoreError(f"give the {what} as text or with --file PATH, not both")
     if not args.text and not args.file:
-        raise store.StoreError(f"give the {what} as text or with --file PATH", hint=f'{command} "{"what was decided and why" if what == "note" else "what to do"}"')
+        example = {"note": "what was decided and why", "answer": "your answer"}.get(what, "what to do")
+        raise store.StoreError(f"give the {what} as text or with --file PATH", hint=f'{command} "{example}"')
     if args.file and not Path(args.file).is_file():
         raise store.StoreError(f"there is no file named {args.file}")
     try:
@@ -1172,7 +1392,7 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "run": _run, "view": _view, "start": _start, "ask": _ask}
     commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
     if args.command is None:
         args = parser.parse_args(["start"])

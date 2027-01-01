@@ -135,8 +135,16 @@ hammer config set models.TOOL MODEL</pre>
     <tr><td><strong class="name">Peer writer and peer reviewer</strong></td><td>A pair for one piece of work: the writer does it and the reviewer checks it. Both belong to one pair set, and a campaign can have several sets.</td></tr>
     <tr><td><strong class="name">Troubleshooter</strong></td><td>Is asked for a way out when another agent is stuck.</td></tr>
   </table>
-  <h3>You carry the work between agents</h3>
-  <p>hammer does not pass one agent's reply to another. You read the writer's reply and tell the reviewer what to check. All agents of a campaign work in the same directory, so "review the change the writer made in src/orders" is enough when the writer changed files. You see every hand-off, and nothing moves on without you.</p>
+  <h3>Agents pass work through hammer</h3>
+  <p>An agent cannot run hammer, and it cannot reach another agent by itself. It asks in its reply, and hammer reads the request when the turn ends. Every agent is told how at the start of each session, so you only say what you want: "ask for a writer and a reviewer, and have them fix the parser" is enough for a coordinator.</p>
+  <ul>
+    <li><strong>A new agent waits for you.</strong> The coordinator names the agent and its role, and may suggest a tool and model. The strip at the top of the page says so, and the request, under the reply it came in, has <strong>Approve</strong> and <strong>Decline</strong>. The tool and model are yours to choose.</li>
+    <li><strong>A question for you waits for you</strong> in the same place, with a box for your answer.</li>
+    <li><strong>Work between agents goes through without you.</strong> A coordinator gives an agent or a pair a task, and the report comes back to it. In a pair, the reviewer is sent what the writer reports and the writer what the reviewer wants changed, for up to three rounds. <strong>Work</strong>, under Agents, lists the tasks and who has each.</li>
+    <li><strong>A task owes a report.</strong> An agent that ends a turn without one is reminded once. After that the task is marked silent and whoever gave it is told.</li>
+    <li><strong>Agents cannot keep each other busy without end.</strong> After 30 messages between them, hammer holds the next ones until you press <strong>Let the agents carry on</strong>. <code>hammer campaign limit NAME N</code> changes the number, and 0 holds every message for you.</li>
+  </ul>
+  <p>All agents of a campaign work in the same directory, so have the coordinator give writers different files. You can still carry work yourself: read one agent's reply and tell another what to do with it. Every request, and every message hammer passed, is on record in the turn it came in.</p>
   <h3>Give the reviewer a different model</h3>
   <p>Under <strong>Roles and models</strong>, each role has its own tool and model, and each pair set has one for its writer and one for its reviewer. A reviewer on another model checks the work with different habits than the model that wrote it. With a single tool installed, choose two of its models.</p>
 
@@ -164,7 +172,7 @@ hammer config set models.TOOL MODEL</pre>
   <p>When turns must change files, you have two choices:</p>
   <ul>
     <li>Allow what is needed in the tool's own settings for that directory. This is the narrower choice.</li>
-    <li>Create the campaign from a terminal with <code>hammer campaign new NAME --allow-all-tools</code>, which lets its turns use every tool without confirmation. Do this only in a directory you can restore, such as a repository whose work is committed. The hammer page never turns this on.</li>
+    <li>Let the campaign's turns use every tool without confirmation: <code>hammer campaign allow-tools NAME on</code> for a campaign that exists, or <code>hammer campaign new NAME --allow-all-tools</code> for a new one. An agent can then do on this machine whatever you can, so do this only in a directory you can restore, such as a repository whose work is committed. <code>hammer campaign allow-tools NAME off</code> takes it back. The hammer page shows the setting at the top and never changes it.</li>
   </ul>
   <p>A turn may run for 120 minutes unless the campaign was created with another limit. If an agent's card shows that its tool has printed nothing for a long time, press <strong>Stop</strong>, then retry or release the agent.</p>
 
@@ -178,6 +186,8 @@ hammer config set models.TOOL MODEL</pre>
     <tr><td><code>hammer show</code></td><td>Prints the newest turn: its input, how it ended and the reply.</td></tr>
     <tr><td><code>hammer status</code></td><td>Says what each agent is doing and what waits for you.</td></tr>
     <tr><td><code>hammer retry</code>, <code>hammer release</code></td><td>Decide about a blocked agent.</td></tr>
+    <tr><td><code>hammer request list NAME</code></td><td>Lists what agents asked for that waits for you; <code>approve</code>, <code>decline</code> and <code>answer</code> decide it.</td></tr>
+    <tr><td><code>hammer task list NAME</code></td><td>Lists the work agents gave each other and what was reported.</td></tr>
   </table>
   <p>For a script, name the campaign and the agent in full, as in <code>hammer agent send NAME AGENT --file PATH</code>, and read results with <code>--json</code> on <code>status</code> and <code>show</code>. <code>hammer --help</code> lists every command and says what each exit status means.</p>
 

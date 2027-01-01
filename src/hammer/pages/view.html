@@ -33,9 +33,10 @@
   a { color: var(--accent); }
   header a { color: var(--bar-ink); font-weight: 600; font-size: .9rem; }
   header .engine.on { color: #9fe6ab; } header .engine.off { color: #ffd27a; }
-  #attention { background: var(--alert-bg); border-bottom: 2px solid var(--alert-line); padding: .5rem 1rem; display: flex; flex-direction: column; gap: .45rem; }
+  /* Many things can wait at once; the strip never takes more than part of the window. */
+  #attention { background: var(--alert-bg); border-bottom: 2px solid var(--alert-line); padding: .5rem 1rem; display: flex; flex-direction: column; gap: .45rem; max-height: 45vh; overflow: auto; }
   #attention:empty { display: none; }
-  #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; flex: none; }
   #attention .text { flex: 1 1 22rem; overflow-wrap: anywhere; }
   #attention .explain { font-size: .9rem; }
   #start { background: var(--card); border-bottom: 2px solid var(--accent); padding: .1rem 1rem .7rem; }
@@ -83,7 +84,26 @@
   .pill.running, .pill.completed { color: var(--ok); background: var(--ok-bg); }
   .pill.queued { color: var(--wait); background: var(--wait-bg); }
   .pill.blocked, .pill.failed, .pill.timed-out, .pill.interrupted, .pill.refused, .pill.unrecorded, .pill.unreadable { color: var(--bad); background: var(--bad-bg); }
-  .pill.idle { color: var(--rest); background: var(--rest-bg); }
+  .pill.idle, .pill.declined { color: var(--rest); background: var(--rest-bg); }
+  .pill.done { color: var(--ok); background: var(--ok-bg); }
+  .pill.waiting, .pill.open { color: var(--wait); background: var(--wait-bg); }
+  .pill.silent, .pill.disagreed { color: var(--bad); background: var(--bad-bg); }
+  /* What a reply asked hammer for: one box for each request, under the reply it came in. */
+  .request { border: 1px solid var(--edge); border-left: 4px solid var(--wait); border-radius: .4rem; background: var(--bg); padding: .45rem .7rem .6rem; margin-top: .5rem; display: flex; flex-direction: column; gap: .4rem; }
+  .request.done { border-left-color: var(--ok); } .request.refused { border-left-color: var(--bad); } .request.declined { border-left-color: var(--rest); }
+  .request .head { margin: 0; display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; overflow-wrap: anywhere; }
+  .request .bar, .request .label { margin: .1rem 0 0; }
+  .request > .field { flex: none; }
+  .request .facts { margin: 0; }
+  .request .warn { margin: 0; border: 1px solid var(--alert-line); background: var(--alert-bg); border-radius: .4rem; padding: .35rem .6rem; font-size: .9rem; overflow-wrap: anywhere; }
+  .request .said { margin: 0; color: var(--bad); font-weight: 600; font-size: .9rem; overflow-wrap: anywhere; }
+  .request .said:empty { display: none; }
+  #work { margin: 0 .75rem .55rem; flex: none; }
+  #work summary { flex-wrap: nowrap; align-items: baseline; }
+  #work summary span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  #work .body { max-height: 14rem; overflow: auto; }
+  #work .task { margin: .45rem 0 0; display: flex; flex-wrap: wrap; gap: .2rem .5rem; align-items: center; overflow-wrap: anywhere; }
+  #work .who { flex: 1 0 100%; color: var(--soft); font-size: .85rem; }
   details.turn { background: var(--card); border: 1px solid var(--edge); border-radius: .45rem; margin-bottom: .55rem; }
   details.turn summary { cursor: pointer; padding: .5rem .7rem; display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; font-weight: 600; list-style: none; }
   details.turn summary::-webkit-details-marker { display: none; }
@@ -151,6 +171,10 @@
   /* What a button does and the command that does the same, shown while the pointer or the keyboard is on it. */
   #hint { position: fixed; z-index: 5; max-width: min(26rem, calc(100vw - 1rem)); background: var(--ink); color: var(--bg); border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .7rem; font-size: .88rem; line-height: 1.4; overflow-wrap: anywhere; overflow: auto; }
   #hint .command { display: block; margin-top: .3rem; font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .82rem; }
+  /* A picture over the page that leaves everything beside it in use. It sits under the hint. */
+  #hal { position: fixed; z-index: 4; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(315px, 100%, 100vh); outline: 2px solid var(--edge); box-shadow: 0 .5rem 2rem rgba(8, 10, 16, .6); }
+  #hal img { display: block; width: 100%; height: auto; }
+  #hal-close { position: absolute; top: .4rem; right: .4rem; width: 2.2rem; height: 2.2rem; min-height: 0; padding: 0; font-size: 1.3rem; line-height: 1; }
   code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .9em; background: var(--rest-bg); padding: 0 .3em; border-radius: .2em; overflow-wrap: anywhere; }
   .gone { padding: 2rem 1rem; max-width: 40rem; }
   header button { background: transparent; color: var(--bar-ink); border-color: #c7cedb; }
@@ -202,6 +226,7 @@
   <h1 id="title">hammer</h1>
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
+  <span class="meta" id="tools"></span>
   <span class="engine" id="engine" role="status"></span>
   <span class="meta" id="updated"></span>
   <span class="meta" id="version"></span>
@@ -243,6 +268,10 @@
   <section aria-labelledby="agents-title">
     <h2 id="agents-title">Agents</h2>
     <div class="scroll" id="agents"></div>
+    <details class="turn" id="work" hidden>
+      <summary><span id="work-title">Work</span></summary>
+      <div class="body" id="work-list"></div>
+    </details>
     <details class="turn" id="adding">
       <summary>Add an agent</summary>
       <div class="body">
@@ -342,11 +371,16 @@
         <li>Type what it should do under Steer and press Send. The text is queued, and the agent's next turn is given it. Until then you can take it back from the Turns column.</li>
         <li>Watch the turn under Tool output. When it ends, its reply is in the Turns column, marked by a coloured bar.</li>
       </ol>
-      <p>A long reply is shown by its first lines. The button beside <strong>Reply</strong> shows all of it, and the same button brings the first lines back. The button beside <strong>Input</strong> shows everything hammer gave the tool for the turn: the command it ran and the brief that command points to. hammer passes no skills with a turn; the tool loads its own. <code data-command="agent show NAME AGENT --sent"></code> prints the same.</p>
+      <p>A long reply is shown by its first lines. The button beside <strong>Reply</strong> shows all of it, and the same button brings the first lines back. The button beside <strong>Input</strong> shows everything hammer gave the tool for the turn: the command it ran, the brief that command points to, and the files the brief points to. The tool adds its own instructions and skills, which hammer cannot see. <code data-command="agent show NAME AGENT --sent"></code> prints the same.</p>
       <p><strong>Save Note</strong> keeps what you typed in the agent's ledger instead of sending it. <strong>New Session</strong> starts the agent's next turn in a fresh session. Point at a button under Steer, or move the keyboard to it, to read what it does and the command that does the same. <strong>Options</strong>, above the output, chooses what the output shows and whether it follows new lines.</p>
       <h3>When a turn does not complete</h3>
       <p>A turn can fail, run out of time, be refused or be stopped, by you or with its engine. Its agent is then blocked: it takes no new turn until you decide. A strip at the top of the page names the agent and the reason.</p>
       <p><strong>Retry</strong> gives the agent the same input again in a new turn. <strong>Retry in a fresh session</strong> does that in a new session built from the agent's records. <strong>Release</strong> drops that input, so the agent goes on to what is queued next. <strong>Stop</strong> ends a running turn. Whatever you choose, the turn that ended stays on record.</p>
+      <h3>When agents work together</h3>
+      <p>An agent cannot run hammer. It asks in its reply, in a block that hammer reads when the turn ends: to add an agent, to give another agent a task, to report on a task, to ask a question or to answer one. Each request is shown under the reply it came in, with what became of it. <code data-command="request list NAME"></code> lists them in a terminal.</p>
+      <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer carries out every other request itself, by queueing input for the agent it names, and refuses one that is malformed or not that agent's to make. The agent is told what was refused, declined and decided in a later turn.</p>
+      <p>Work one agent gives another is a task, and a task owes a report. An agent that ends a turn without one is reminded once; after that the task is marked silent and whoever gave it is told. <strong>Work</strong>, under Agents, lists the tasks. So that agents never spend turns on each other without end, hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
+      <p>The top of the page says whether this campaign's tools may run commands and change files without asking. Nobody can answer a tool during a turn, so a tool that must ask refuses the step or gives up the turn. This page never changes that setting: only <code data-command="campaign allow-tools NAME on"></code> does, in a terminal, and with it an agent can do on this machine whatever you can.</p>
       <h3>The words used here</h3>
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
@@ -360,6 +394,9 @@
         <dt>Compaction</dt><dd>What a tool does when a session grows long: it shortens what it remembers, and detail can be lost.</dd>
         <dt>Fresh session</dt><dd>A new session that hammer starts from the agent's records and ledger: after a set number of turns or compactions, when the role's tool changes, or when you ask. Nothing on record is lost.</dd>
         <dt>Ledger</dt><dd>An agent's notes of decisions and their reasons. Every fresh session is given them, so save here what must not be forgotten.</dd>
+        <dt>Request</dt><dd>What an agent asks hammer for in its reply. Adding an agent and a question for you wait for you; hammer does the rest.</dd>
+        <dt>Task</dt><dd>Work one agent gave another. It owes a report, and hammer says so when none comes.</dd>
+        <dt>Pair</dt><dd>A peer writer and a peer reviewer in one pair set. Given a task, the reviewer is sent what the writer reports, and the writer what the reviewer wants changed, for up to three rounds.</dd>
       </dl>
       <h3>What this page is</h3>
       <p>hammer serves it on this machine. Only this machine can reach it, only with the address hammer printed, and it loads nothing from the network. Each button does what a hammer command does, so everything here can also be done in a terminal: <code>hammer --help</code> lists the commands.</p>
@@ -373,6 +410,7 @@
   </div>
 </dialog>
 <div id="model-lists" hidden></div>
+<div id="hal" hidden><button id="hal-close" aria-label="Close">×</button></div>
 <div id="hint" aria-hidden="true" hidden></div>
 <script nonce="__NONCE__">
 "use strict";
@@ -518,6 +556,10 @@
   const drawn = new Map();   // key -> { node, signature } for each item in the turn list
   const drafts = new Map();  // agent -> text typed for it and not sent
   const pending = new Set(); // agents with a change on its way to hammer
+  const deciding = new Set();        // requests with a decision on its way to hammer
+  const requestDrafts = new Map();   // request/field -> what was typed or chosen there and not sent
+  const NO_REQUESTS = { waiting: [], held: 0, holding: [], passed: 0, limit: 0, tasks: [], questions: [], stamp: "" };
+  const requestsNow = () => (campaign && campaign.requests) || NO_REQUESTS;
   const problems = { state: "", turns: "", output: "" };
   const shown = { agent: null, turn: null, offset: 0, pinned: false, busy: false, lines: 0, plain: 0, dropped: 0, unseen: 0, explained: false };
 
@@ -582,6 +624,7 @@
     // Only a change of state is written here, so it is announced once. The clock is kept apart.
     setText($("engine"), on ? "Engine running, process " + engine.pid : "No engine running");
     $("updated").textContent = "updated " + clock(campaign.time);
+    setText($("tools"), campaign.allow_all_tools ? "tools act without asking" : "tools ask before they act");
     setText($("version"), campaign.version);
     setText($("help-version"), campaign.version);
     setText($("help-data"), campaign.data);
@@ -595,7 +638,8 @@
     const engine = campaign.engine;
     const on = !!(engine && engine.running);
     const elsewhere = !on && engine && !engine.here ? engine.pid + " on " + engine.host : "";
-    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked])]);
+    const asked = requestsNow();
+    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit]);
     if (region.dataset.drawn === wanted) return;
     region.dataset.drawn = wanted;
     const active = document.activeElement;
@@ -638,6 +682,34 @@
       region.append(item);
     });
     if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input, so the agent goes on to what is queued next. Either way the turn that ended stays on record."));
+    // What agents asked for that only the operator can decide. The request itself, under its turn, has the buttons.
+    asked.waiting.forEach((request) => {
+      const item = make("div", "item");
+      const text = make("span", "text");
+      const question = request.kind === "ask";
+      text.append(
+        make("strong", "", request.from + (question ? " asks you a question and waits for your answer" : " asks to " + request.title + " and waits for you")),
+        document.createTextNode(": " + request.line.replace(/^to you: /, "") + " (request " + request.number + ")"));
+      const go = make("button", "", (question ? "Answer request " : "Decide request ") + request.number);
+      go.dataset.agent = request.from;
+      go.dataset.action = "request-" + request.number;
+      go.addEventListener("click", () => revealRequest(request));
+      item.append(text, go);
+      region.append(item);
+    });
+    if (asked.held) {
+      const item = make("div", "item");
+      const text = make("span", "text");
+      text.append(
+        make("strong", "", plural(asked.held, "message") + " between agents " + (asked.held === 1 ? "is" : "are") + " held"),
+        document.createTextNode(": " + asked.passed + " of " + asked.limit + " have passed since the count last started. Nothing is lost: " + (asked.held === 1 ? "it is" : "they are") + " delivered when you say so, and the count starts again."));
+      const go = make("button", "", "Let the agents carry on");
+      go.dataset.agent = "";
+      go.dataset.action = "carry-on";
+      go.addEventListener("click", () => carryOn(go));
+      item.append(text, go);
+      region.append(item);
+    }
     markPending();
     if (held) {
       const again = Array.from(region.querySelectorAll("button")).find((button) => button.dataset.agent === held[0] && button.dataset.action === held[1]);
@@ -742,6 +814,27 @@
       setText(button.querySelector(".third"), agent.problem ? "Cannot run: " + agent.problem : "");
       button.setAttribute("aria-pressed", String(agent.name === selected));
     });
+  }
+
+  // The work agents gave each other, and how many messages hammer has passed between them.
+  function drawWork() {
+    const asked = requestsNow();
+    const box = $("work");
+    const wanted = JSON.stringify([asked.tasks, asked.passed, asked.held, asked.limit]);
+    if (box.dataset.drawn === wanted) return;
+    box.dataset.drawn = wanted;
+    box.hidden = !asked.tasks.length && !asked.passed && !asked.held;
+    const open = asked.tasks.filter((task) => task.state === "open" || task.state === "silent").length;
+    setText($("work-title"), asked.tasks.length ? "Work: " + plural(asked.tasks.length, "task") + ", " + open + " open" : "Work");
+    const list = $("work-list");
+    list.replaceChildren();
+    asked.tasks.forEach((task) => {
+      const row = make("p", "task");
+      const who = task.pair ? "pair " + task.pair.set + ": " + task.pair.writer + " writes, " + task.pair.reviewer + " reviews, round " + task.rounds + " of 3" : "for " + task.agent;
+      row.append(make("strong", "", task.name), make("span", "pill " + task.state, task.state), make("span", "who", (task.with ? "with " + task.with + " · " : "") + who + " · given by " + task.by + ", request " + task.request));
+      list.append(row);
+    });
+    list.append(make("p", "facts", "Messages between agents: " + asked.passed + " of " + asked.limit + " passed" + (asked.held ? ", " + asked.held + " held" : "") + ". At the limit hammer holds the next ones until you let the agents carry on."));
   }
 
   // Adding an agent: what hammer agent add does, with the roles hammer knows.
@@ -1059,6 +1152,7 @@
     }
     say(message, !done);
     if (done && action === "note") listed = "";
+    if (done && action === "send" && /\bHAL\b/.test(text)) showHal();
     if (done && action === "send" && !(campaign.engine && campaign.engine.running)) say(message + " No engine is running, so it waits: the strip at the top has the command that starts one.");
     await refresh();
     // The button that was pressed may be gone or switched off by now: put the keyboard somewhere useful.
@@ -1173,8 +1267,165 @@
     } else {
       nodes.push(make("p", "label", "The brief"), make("p", "text", "None is on record for this turn."));
     }
-    nodes.push(make("p", "facts", "That is all hammer gave the tool for this turn. hammer passes no skills with a turn: the tool adds its own instructions, skills and tools, and hammer cannot see them."));
+    (sent.files || []).forEach((file) => {
+      nodes.push(make("p", "label", "A file the brief points to · " + file.name + (typeof file.text === "string" ? ", " + characters(file.text.length) + ", as it is now" : "")));
+      nodes.push(typeof file.text === "string" ? make("pre", "", file.text.replace(/\s+$/, "")) : make("p", "text", "It is no longer there: " + file.file));
+    });
+    nodes.push(make("p", "facts", "That is all hammer gave the tool for this turn. The tool adds its own instructions, skills and tools, and hammer cannot see them."));
     return nodes;
+  }
+
+  // Decide a request, as the hammer request command of the same name does. A refusal is said in the request
+  // itself, which stays as it was; a decision redraws it with what became of it.
+  // Whether the operator has put the keyboard somewhere else since a button was pressed: they may be typing
+  // already, and are left there. A redraw that took away what had the keyboard is not their doing.
+  const movedSince = (was) => {
+    const active = document.activeElement;
+    return !!was && was.isConnected && !!active && active.isConnected && active !== was && active !== document.body;
+  };
+
+  async function decide(action, number, change, origin, failed) {
+    if (deciding.has(number)) return;
+    const was = document.activeElement;
+    deciding.add(number);
+    origin.disabled = true;
+    let done = false, message;
+    try { message = (await ask("/api/action", Object.assign({ action: action, request: number }, change))).message; done = true; }
+    catch (error) { message = error.message; }
+    deciding.delete(number);
+    say(message, !done);
+    if (done) Array.from(requestDrafts.keys()).forEach((key) => { if (key.startsWith(number + "/")) requestDrafts.delete(key); });
+    else if (failed.isConnected) setText(failed, message);
+    listed = "";
+    await refresh();
+    const card = document.querySelector('#turns [data-request="' + number + '"]');
+    if (origin.isConnected) origin.disabled = false;
+    if (movedSince(was)) return;
+    if (done && card) card.focus();
+    else if (origin.isConnected) origin.focus();
+  }
+
+  async function carryOn(origin) {
+    const was = document.activeElement;
+    origin.disabled = true;
+    let done = false, message;
+    try { message = (await ask("/api/action", { action: "carry-on" })).message; done = true; }
+    catch (error) { message = error.message; }
+    say(message, !done);
+    await refresh();
+    if (origin.isConnected) origin.disabled = false;
+    if (movedSince(was)) return;
+    if (origin.isConnected) origin.focus(); else $("said").focus();
+  }
+
+  // Open the turn a request came in and put the keyboard on the request.
+  async function revealRequest(request) {
+    await reveal(request.from, request.turn);
+    const card = document.querySelector('#turns [data-request="' + request.number + '"]');
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest" });
+    (card.querySelector("textarea, select, input") || card).focus();
+  }
+
+  // A field of a request keeps what was typed in it while the turn list is redrawn around it.
+  function kept(control, number, name, first) {
+    const key = number + "/" + name;
+    control.value = requestDrafts.has(key) ? requestDrafts.get(key) : first || "";
+    const keep = () => requestDrafts.set(key, control.value);
+    control.addEventListener("input", keep);
+    control.addEventListener("change", keep);
+    return control;
+  }
+  const labelled = (words, control, short) => {
+    const label = make("label", "field" + (short ? " short" : ""));
+    label.append(make("span", "", words), control);
+    return label;
+  };
+
+  const BECAME = { waiting: "waits for you", done: "done", declined: "declined", refused: "refused" };
+  // One request of a reply: what it asks, what became of it, and for one that waits the means to decide it.
+  function requestNode(request, key, whole) {
+    const number = request.number;
+    const box = make("div", "request " + request.state);
+    box.dataset.request = number;
+    box.tabIndex = -1;
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Request " + number + ", " + request.title + ", " + (BECAME[request.state] || request.state));
+    const head = make("p", "head");
+    // A question, an answer and a note are their text, which follows; the others are named by what they ask for.
+    const fields = request.fields || {};
+    const what = request.state === "refused" || !["ask", "answer", "note"].includes(request.kind) ? request.title + (request.line ? ": " + request.line : "")
+      : request.kind === "ask" ? "a question for " + (fields.to === "operator" ? "you" : fields.to)
+      : request.kind === "answer" ? "an answer to request " + fields.question : request.title;
+    head.append(make("strong", "", "Request " + number), make("span", "", what), make("span", "pill " + request.state, BECAME[request.state] || request.state));
+    box.append(head);
+    if (request.text) {
+      foldText(box, key + "/request/" + number, "What it says", request.text, "", request.characters > request.text.length && {
+        more: "All of it · " + characters(request.characters),
+        less: "The first lines only",
+        whole: async () => ({ text: (((await whole()).requests || []).find((item) => item.number === number) || request).text, long: true }),
+      });
+    }
+    const name = campaign.campaign;
+    if (request.state === "refused") box.append(make("p", "text", "hammer refused it: " + request.reason + ". Nothing was done for it, and " + request.from + " is told in its next turn."));
+    else if (request.state === "declined") box.append(make("p", "text", "You declined it" + (request.reason ? ": " + request.reason : ".")));
+    else if (request.state === "done") {
+      if (request.answer) box.append(make("p", "label", "Your answer"), make("p", "text", request.answer));
+      else box.append(make("p", "text", "Done: " + request.result + "."));
+    }
+    if (request.state !== "waiting") return box;
+    const failed = make("p", "said");
+    failed.setAttribute("role", "status");
+    const row = make("div", "row");
+    const off = deciding.has(number);
+    if (request.kind === "add-agent") {
+      const using = request.would_use || {};
+      const tool = kept(make("select"), number, "tool", "");
+      tool.append(new Option("Choose a tool", ""), ...campaign.tools.map((item) => new Option(item.name, item.key)));
+      tool.value = requestDrafts.has(number + "/tool") ? requestDrafts.get(number + "/tool") : using.tool || "";
+      const model = kept(make("input"), number, "model", using.model);
+      model.type = "text";
+      model.autocomplete = "off";
+      model.spellcheck = false;
+      askForModels();
+      offer(model, tool.value);
+      // A model goes with its tool: another tool starts with no model, and the tool first shown brings its model back.
+      tool.addEventListener("change", () => {
+        model.value = tool.value === (using.tool || "") ? using.model || "" : "";
+        requestDrafts.set(number + "/model", model.value);
+        offer(model, tool.value);
+      });
+      model.addEventListener("focus", () => offer(model, tool.value));
+      const fields = make("div", "fields");
+      fields.append(labelled("AI tool its turns run on", tool, true), labelled("Model to ask that tool for", model, true));
+      const why = kept(make("input"), number, "why", "");
+      why.type = "text";
+      why.autocomplete = "off";
+      box.append(fields, make("p", "facts", "These are what the request asks for, and otherwise what the role uses. Change either before you approve: the choice is saved for this campaign's " + request.fields.role + " role."));
+      if (!campaign.allow_all_tools) box.append(make("p", "warn", "This campaign's tools ask before they run a command or change a file, and nobody can answer during a turn, so a new agent may be unable to do its work. To let them act, type in a terminal: hammer campaign allow-tools " + name + " on"));
+      const approve = make("button", "primary", "Approve: add " + request.fields.name);
+      approve.disabled = off;
+      approve.addEventListener("click", () => decide("approve", number, { tool: tool.value, model: model.value.trim() }, approve, failed));
+      const decline = make("button", "", "Decline");
+      decline.disabled = off;
+      decline.addEventListener("click", () => decide("decline", number, { text: why.value }, decline, failed));
+      row.append(approve, decline);
+      box.append(labelled("If you decline, why: " + request.from + " reads it (optional)", why), row, failed,
+        make("p", "facts", "The same in a terminal: hammer request approve " + name + " " + number + " --tool TOOL --model MODEL, or hammer request decline " + name + " " + number + ' "why"'));
+    } else {
+      const words = kept(make("textarea"), number, "answer", "");
+      words.rows = 3;
+      const answer = make("button", "primary", "Answer");
+      answer.disabled = off;
+      answer.addEventListener("click", () => decide("answer", number, { text: words.value }, answer, failed));
+      const decline = make("button", "", "Decline to answer");
+      decline.disabled = off;
+      decline.addEventListener("click", () => decide("decline", number, { text: words.value }, decline, failed));
+      row.append(answer, decline);
+      box.append(labelled("Your answer for " + request.from + ", or why you decline", words), row, failed,
+        make("p", "facts", request.from + " is given it in its next turn. The same in a terminal: hammer request answer " + name + " " + number + ' "your answer"'));
+    }
+    return box;
   }
 
   function turnNode(turn) {
@@ -1193,7 +1444,7 @@
     foldText(body, key + "/input", "Input", turn.input, "", {
       more: "Everything hammer sent",
       less: turn.input_truncated ? "Only the first lines of my input" : "Only my input",
-      whole: async () => { const all = await whole(); return { text: all.input, sent: all.sent, outcome: all.outcome, long: turn.input_truncated || ((all.sent || {}).brief || "").length > LONG_CHARACTERS }; },
+      whole: async () => { const all = await whole(); return { text: all.input, sent: all.sent, outcome: all.outcome, long: turn.input_truncated || ((all.sent || {}).brief || "").length > LONG_CHARACTERS || ((all.sent || {}).files || []).length > 0 }; },
       extra: sentNodes,
     });
     if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running."));
@@ -1202,6 +1453,10 @@
       less: "The first lines only",
       whole: async () => ({ text: (await whole()).reply, long: true }),
     });
+    if ((turn.requests || []).length) {
+      body.append(make("p", "label", "What this reply asked hammer for"));
+      turn.requests.forEach((request) => body.append(requestNode(request, key, whole)));
+    }
     if (turn.reason) {
       const label = turn.outcome === "unrecorded" || turn.outcome === "unreadable" ? "What is wrong with this turn's record" : turn.outcome === "completed" ? "Note" : "Why the turn ended this way";
       body.append(make("p", "label", label), make("p", "text", turn.reason));
@@ -1245,7 +1500,9 @@
     const summary = make("summary");
     summary.append(make("span", "", "Input " + String(item.number).padStart(3, "0")), make("span", "pill queued", "queued"));
     const body = make("div", "body");
-    foldText(body, agent + "/queued/" + item.number, "Waits for the agent's next turn", item.text, "", item.truncated && {
+    // What hammer queued because an agent asked opens with a tag in brackets that says what it answers.
+    const tag = /^\[hammer ([^\]]+)\]/.exec(item.text);
+    foldText(body, agent + "/queued/" + item.number, (tag ? "Written by hammer (" + tag[1] + ") · waits" : "Waits") + " for the agent's next turn", item.text, "", item.truncated && {
       more: "All of it · " + characters(item.characters),
       less: "The first lines only",
       whole: async () => ({ text: (await ask("/api/queued?name=" + encodeURIComponent(agent) + "&number=" + item.number)).text, long: true }),
@@ -1284,7 +1541,7 @@
       return;
     }
     const on = !!(campaign.engine && campaign.engine.running);
-    const wanted = [agent.name, agent.turns, agent.status, (agent.inbox || []).join(","), agent.blocked && agent.blocked.turn, agent.running && agent.running.turn, agent.ledger_bytes, on].join("|");
+    const wanted = [agent.name, agent.turns, agent.status, (agent.inbox || []).join(","), agent.blocked && agent.blocked.turn, agent.running && agent.running.turn, agent.ledger_bytes, on, requestsNow().stamp, campaign.allow_all_tools].join("|");
     if (wanted === listed) return;
     let view;
     try { view = await ask("/api/agent?name=" + encodeURIComponent(agent.name)); problem("turns", null); }
@@ -1463,6 +1720,7 @@
     drawStart();
     drawHeader();
     drawAgents();
+    drawWork();
     drawAdding();
     drawSteer();
     await refreshTurns();
@@ -1816,6 +2074,31 @@
   $("larger").addEventListener("click", () => larger($("larger").getAttribute("aria-pressed") !== "true"));
   try { if (localStorage.getItem("hammer-larger-text") === "yes") larger(true); } catch (error) { /* Storage is refused: the usual size is used. */ }
   window.addEventListener("resize", () => { if (campaign) measure(); fitWords(); if (hinting.shown) syncHint(); });
+
+  // An input that speaks to HAL by name brings up its picture. The input has
+  // been sent by then. The picture is fetched when it is first wanted, shown
+  // only once it has loaded, and never takes the keyboard from the operator.
+  let halCameFrom = null;
+  function showHal() {
+    const box = $("hal"), held = box.querySelector("img");
+    if (held) { if (held.complete) box.hidden = false; return; }
+    const picture = make("img");
+    picture.alt = "HAL: I'm sorry, Dave. I'm afraid I can't do that.";
+    picture.addEventListener("load", () => { box.hidden = false; });
+    picture.addEventListener("error", () => picture.remove());
+    picture.setAttribute("src", "/hal.png");
+    box.append(picture);
+  }
+  function closeHal() {
+    const box = $("hal"), inside = box.contains(document.activeElement);
+    box.hidden = true;
+    if (inside) (halCameFrom && halCameFrom.isConnected && halCameFrom.offsetParent ? halCameFrom : $("words")).focus();
+    halCameFrom = null;
+  }
+  $("hal").addEventListener("focusin", (event) => { if (event.relatedTarget) halCameFrom = event.relatedTarget; });
+  $("hal-close").addEventListener("click", closeHal);
+  // An open dialog lies over the picture, so Escape is the dialog's first.
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("hal").hidden && !document.querySelector("dialog[open]")) closeHal(); });
 
   (async function loop() {
     await refresh();
