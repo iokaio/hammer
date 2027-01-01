@@ -2412,6 +2412,7 @@ holds the design they come from; it is no longer kept current.
   from its records, with `--output` what the tool said and did. hammer has
   no command that keeps following a running turn in a second terminal, and
   none that writes the page as a file to read without a server.
+  [A plan for the first](roadmap/console.md) is on the roadmap.
 - **Two parts of session renewal.**
   [A fresh session](#a-fresh-session-when-the-context-has-aged) is given
   the agent's records, and a coordinator's brief lists the campaign's
@@ -2519,8 +2520,9 @@ Not verified:
   pair. The operator had asked for the pair and named its models. No real
   coordinator has chosen its agents from a goal alone.
 - **How good a pair's work is.** One pair of two models has written and
-  reviewed changes to a real project. Its results are the agents' own
-  reports, and nobody has independently reviewed the changes yet.
+  reviewed changes to a real project. The pair agreed on every task in the
+  first round, and an independent review then found two defects and two gaps
+  in the tests. One run does not show how often that happens.
 - **Silence, disagreement and the limit on a real tool.** Each is
   driven in the suite with scripted agents. In the recorded runs no agent stayed
   silent after its reminder, no pair failed to agree and no message was

@@ -18,6 +18,15 @@ hammer's own page carries a tutorial as well: run `hammer` and choose
 The [README](../README.md) at the top of the repository says what works
 today, and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to change hammer.
 
+## Roadmap
+
+`roadmap/` holds plans for work that is not built. Each is revised before
+it is built.
+
+| Plan | What it proposes |
+| --- | --- |
+| [Watch hammer from a second terminal](roadmap/console.md) | `hammer watch`, a read-only screen in another terminal, with mockups. |
+
 ## Archive
 
 `archive/` holds documents that are no longer current. Each says so at its

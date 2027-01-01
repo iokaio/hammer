@@ -542,8 +542,11 @@ This is what hammer's records of the run show:
 
 The writer reported that the project's whole unit suite passed on .NET 10
 and .NET Framework 4.8, and the reviewer reported passing runs of selected
-tests. These are the agents' reports: the tests were not run again, and
-nobody has independently reviewed the changes yet.
+tests. These are the agents' reports: the tests were not run again.
+
+GitHub Copilot, working outside hammer, then reviewed the uncommitted
+changes by reading them. It reported two defects and two gaps in the tests.
+It ran no tests.
 
 The writer also reported deleting a temporary file outside the project
 that it had not made. Full access allows that.

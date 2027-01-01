@@ -43,7 +43,8 @@ command-line tool. Every rule below protects that.
 - `tools/` holds development tools that never run on the target machine.
 - `docs/architecture.rst` and `docs/compatibility.rst` describe the design
   and what is verified. `docs/archive/` holds documents that are no longer
-  current; each says so at its top.
+  current; each says so at its top. `docs/roadmap/` holds plans that are not
+  built.
 
 ## Checks
 

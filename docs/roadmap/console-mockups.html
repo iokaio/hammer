@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hammer watch mockups</title>
+<style>
+body { margin: 16px; background: #111; color: #ddd; font-family: sans-serif; }
+pre { font-family: Consolas, Courier New, monospace; font-size: 16px; line-height: 16px;
+white-space: pre; background: #000; color: #cfc; margin: 0; }
+.focus { background: #333; color: #fff; }
+.blocked { color: #f66; font-weight: bold; }
+.waiting { color: #fc6; font-weight: bold; }
+figure { margin: 0 0 24px; }
+figcaption { margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<h1>hammer watch</h1>
+<p>Open this file from disk. It loads nothing else. Clocks in the frames are Eastern Daylight Time, four hours behind UTC, on 12 Apr 2026. Running-for is the local clock minus the turn start. Quiet is the local clock minus the last output. These screens are mockups of a command that is not built.</p>
+<figure>
+<figcaption>Main board, 80 columns by 24 rows. Local clock, selected row, and recent output.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 11:04:02 EDT   watch only                                                 
+--------------------------------------------------------------------------------
+  agent   role            status  turn  detail                                  
+<span class="focus">> lead    coordinator     running    4  11:03:11 EDT  running for 51s           </span>
+<span class="blocked">  checker peer-reviewer   blocked    2  outcome failed                          </span>
+  impl-a  peer-writer     queued     3  inbox 1                                 
+  impl-b  peer-writer     idle       3                                          
+--------------------------------------------------------------------------------
+running for 51s    started 11:03:11 EDT                                         
+output quiet 1s    last 11:04:01 EDT                                            
+order 18 is still open                                                          
+the warehouse field is empty                                                    
+no shipment row for order 18                                                    
+checker asked which warehouse ships it                                          
+reading the warehouse field on order 18                                         
+line items are 3                                                                
+--------------------------------------------------------------------------------
+<span class="waiting">waiting  request 7  ask  from checker  turn 1                                   </span>
+to you: which warehouse ships order 18                                          
+hammer request answer orders 7 "South warehouse"                                
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+</pre>
+</figure>
+<figure>
+<figcaption>Follow, 80 columns by 24 rows. Lead through running turn 4.</figcaption>
+<pre>hammer watch orders lead                                           HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 11:04:02 EDT   follow lead                                                
+--------------------------------------------------------------------------------
+<span class="focus">> lead  coordinator  running  turn 4                                            </span>
+running for 51s    started 11:03:11 EDT                                         
+output quiet 1s    last 11:04:01 EDT                                            
+--------------------------------------------------------------------------------
+output.jsonl                                                                    
+order 18 is still open                                                          
+the warehouse field is empty                                                    
+no shipment row for order 18                                                    
+line items are 3                                                                
+status field is open                                                            
+no dock is assigned                                                             
+customer region is north                                                        
+checker asked which warehouse ships it                                          
+reading the warehouse field on order 18                                         
+still reading order 18                                                          
+older lines remain in the turn output file                                      
+--------------------------------------------------------------------------------
+status running   no result yet                                                  
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+</pre>
+</figure>
+<figure>
+<figcaption>Attention, 80 columns by 24 rows. A question from checker turn 1, and checker blocked on turn 2.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 11:04:02 EDT   watch only                                                 
+--------------------------------------------------------------------------------
+<span class="focus waiting">> waiting  request 7  ask  from checker  turn 1                                 </span>
+to you: which warehouse ships order 18                                          
+hammer request answer orders 7 "South warehouse"                                
+                                                                                
+<span class="blocked">checker  peer-reviewer  blocked  turn 2                                         </span>
+outcome failed                                                                  
+hammer agent retry orders checker                                               
+hammer agent release orders checker                                             
+--------------------------------------------------------------------------------
+lead  coordinator  running  turn 4                                              
+running for 51s    output quiet 1s                                              
+impl-a  peer-writer  queued  turn 3  inbox 1                                    
+impl-b  peer-writer  idle  turn 3                                               
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+</pre>
+</figure>
+<figure>
+<figcaption>Idle, 80 columns by 24 rows. The engine is up and no agent is running.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 14:00:00 EDT   watch only                                                 
+engine started 10:00:00 EDT                                                     
+--------------------------------------------------------------------------------
+  agent   role            status  turn  detail                                  
+  lead    coordinator     idle       5                                          
+  checker peer-reviewer   idle       2                                          
+  impl-a  peer-writer     idle       4                                          
+  impl-b  peer-writer     idle       3                                          
+--------------------------------------------------------------------------------
+no agent is running                                                             
+no request is waiting                                                           
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+</pre>
+</figure>
+<figure>
+<figcaption>Narrow terminal, 40 columns by 24 rows. One pane.</figcaption>
+<pre>hammer watch orders                     
+HAL 9000.42.1                           
+campaign orders                         
+D:\work\orders-service                  
+local 11:04:02 EDT                      
+watch only                              
+----------------------------------------
+<span class="focus">> lead  coordinator                     </span>
+running for 51s                         
+checker  peer-reviewer                  
+<span class="blocked">blocked  turn 2                         </span>
+impl-a  peer-writer                     
+queued  turn 3  inbox 1                 
+impl-b  peer-writer                     
+idle  turn 3                            
+----------------------------------------
+output quiet 1s                         
+<span class="waiting">waiting request 7 turn 1                </span>
+----------------------------------------
+q leave  ? help                         
+arrows move  enter follow               
+                                        
+                                        
+                                        
+</pre>
+</figure>
+<figure>
+<figcaption>Browser closed, originating terminal still running. 80 columns by 24 rows. This caption names that scenario. The frame says the run continues without the page and the engine is up.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 11:11:40 EDT   watch only                                                 
+engine started 10:02:00 EDT   engine is up                                      
+--------------------------------------------------------------------------------
+  agent   role            status  turn  detail                                  
+<span class="focus">> lead    coordinator     running    5  11:10:02 EDT  running for 98s           </span>
+<span class="blocked">  checker peer-reviewer   blocked    2  outcome failed                          </span>
+  impl-a  peer-writer     queued     3  inbox 1                                 
+  impl-b  peer-writer     idle       3                                          
+--------------------------------------------------------------------------------
+running for 98s    started 11:10:02 EDT                                         
+output quiet 2s    last 11:11:38 EDT                                            
+order 18 still has no warehouse                                                 
+the run continues without the page                                              
+page: hammer view orders                                                        
+address is in the originating terminal                                          
+--------------------------------------------------------------------------------
+<span class="waiting">waiting  request 7  ask  from checker  turn 1                                   </span>
+to you: which warehouse ships order 18                                          
+hammer request answer orders 7 "South warehouse"                                
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+                                                                                
+</pre>
+</figure>
+<figure>
+<figcaption>Stopped, 80 columns by 24 rows. A confirmed stop. No engine.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+local 14:10:00 EDT   watch only                                                 
+engine stopped 14:09:58 EDT                                                     
+no engine                                                                       
+--------------------------------------------------------------------------------
+  agent   role            status  turn  detail                                  
+  lead    coordinator     idle       5                                          
+  checker peer-reviewer   idle       2                                          
+  impl-a  peer-writer     idle       4                                          
+  impl-b  peer-writer     idle       3                                          
+--------------------------------------------------------------------------------
+confirmed stop                                                                  
+no agent is running                                                             
+no request is waiting                                                           
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+</pre>
+</figure>
+<figure>
+<figcaption>Stale, 80 columns by 24 rows. The feed has stopped updating. Engine liveness is unknown.</figcaption>
+<pre>hammer watch orders                                                HAL 9000.42.1
+campaign orders   workspace D:\work\orders-service                              
+clock 14:00:00 EDT   watch only                                                 
+last update 13:40:00 EDT                                                        
+no update for 20m                                                               
+engine liveness unknown                                                         
+--------------------------------------------------------------------------------
+frozen at last update                                                           
+  agent   role            status  turn  detail                                  
+<span class="focus">> lead    coordinator     running    4  since 11:03:11, 2h 36m 49s              </span>
+<span class="blocked">  checker peer-reviewer   blocked    2  outcome failed                          </span>
+  impl-a  peer-writer     queued     3  inbox 1                                 
+  impl-b  peer-writer     idle       3                                          
+--------------------------------------------------------------------------------
+cannot tell whether an engine is running                                        
+no fresh snapshot                                                               
+--------------------------------------------------------------------------------
+q leave  ? help  arrows move  enter follow                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+</pre>
+</figure>
+</body>
+</html>

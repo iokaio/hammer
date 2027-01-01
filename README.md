@@ -63,8 +63,8 @@ For a machine without a browser, follow the
 All agents in a campaign share one directory. Give concurrent tasks
 separate files. One writer and reviewer pair on two models has
 [changed a real project through hammer](docs/compatibility.rst#a-pair-that-changed-a-real-project).
-Its agents reported passing tests. Nobody has independently reviewed those
-changes yet.
+Its agents reported passing tests. An independent review of the changes
+then found two defects and two gaps in the tests.
 
 The [compatibility record](docs/compatibility.rst) lists the Windows 11
 checks on Python 3.12.10 and 3.13.12, tool versions, live trials and gaps.
