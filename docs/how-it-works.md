@@ -455,7 +455,7 @@ test suite's stand-in tool, so its names, paths and models are invented. The
 pictures of the console and of the spy consoles further down are mockups and
 say so.
 
-![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open. On the right the running turn's output fills most of the column, with an Options button above it. Under it are the heading Steer impl-a with the label of the text box and the session's count of turns and compactions, the text box, and the buttons Send to impl-a, Save Note, New Session and Stop turn 3](diagrams/16-browser-view.png)
+![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open, the button Everything hammer sent beside its input. On the right the running turn's output fills most of the column, with an Options button above it. Under it are the heading Steer impl-a with the label of the text box and the session's count of turns and compactions, the text box, and the buttons Send to impl-a, Save Note, New Session and Stop turn 3](diagrams/16-browser-view.png)
 
 ### Where a newcomer starts
 
@@ -513,7 +513,7 @@ to get an agent working, what to do when a turn does not complete, the
 words the page uses, and what the page is. It ends with the version, as
 `hammer --version` prints it.
 
-![The "How this works" panel: the four steps that get an agent working, what Save Note, New Session and Options are for, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
+![The "How this works" panel: the four steps that get an agent working, what the buttons beside a turn's reply and input show, what Save Note, New Session and Options are for, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
 
 ### What the page shows
 
@@ -536,8 +536,16 @@ words the page uses, and what the page is. It ends with the version, as
   first turn and is still there after the browser, the view and the engine
   have been closed. Each turn says which model hammer asked for and which
   model the tool reported, and tells a session the tool confirmed from one
-  hammer only asked for. A long input or reply is shortened, with "Show all
-  of it" beside it. "Open all" opens every turn, so the browser's own search
+  hammer only asked for. A long reply is shown by its first lines. The
+  button beside "Reply" shows all of it and says how long it is, and the
+  same button brings the first lines back; a second one stands at the end
+  of a reply shown in full, so that closing it needs no scrolling back up.
+  The button beside "Input", "Everything hammer sent", shows what hammer
+  gave the tool for the turn: the command it ran, the directory it ran in,
+  and the whole brief that the command points to. That is all of it.
+  hammer passes no skills with a turn: the tool adds its own instructions,
+  skills and tools, and hammer cannot see them. What is shown in full
+  stays so while the page is open. "Open all" opens every turn, so the browser's own search
   finds a word anywhere in the history. The reply is marked by a bar at its
   side, because it is what the turn was for. Inputs that are queued follow
   the turns, each with "Take this input back", and then the agent's ledger.
@@ -575,7 +583,7 @@ its agent blocked, and the agent takes no further turn until you decide.
 "Show what happened" in the strip selects the agent, opens the turn it is
 blocked on and shows that turn's output.
 
-![The page after "Show what happened" for the blocked agent impl-b. Its second turn is open and shows the input it was given, that it gave no reply, why the turn ended, and that hammer asked Codex for a model which the tool did not report. The output pane shows the session and the failure. The strip at the top has the buttons Show what happened, Retry turn 2, Retry in a fresh session and Release without retrying](diagrams/19-blocked-agent.png)
+![The page after "Show what happened" for the blocked agent impl-b. Its second turn is open and shows the input it was given with the button Everything hammer sent beside it, that it gave no reply, why the turn ended, and that hammer asked Codex for a model which the tool did not report. The output pane shows the session and the failure. The strip at the top has the buttons Show what happened, Retry turn 2, Retry in a fresh session and Release without retrying](diagrams/19-blocked-agent.png)
 
 You then choose one of three, on the strip:
 
@@ -800,9 +808,10 @@ fields without room:
   has one. When another engine is already running the campaign, it queues
   the input and waits for that engine's turn.
 - `hammer agent show CAMPAIGN AGENT` prints a turn: its input, how it ended
-  and the reply. `--output` adds what the tool said and did, `--list` lists
-  every turn and the queued input, `--ledger` prints the notes, and `--json`
-  prints what the page reads.
+  and the reply. `--sent` adds everything hammer gave the tool for the
+  turn, which is the command it ran and the brief, `--output` adds what the
+  tool said and did, `--list` lists every turn and the queued input,
+  `--ledger` prints the notes, and `--json` prints what the page reads.
 - `hammer run CAMPAIGN --watch` prints one line when a turn starts and one
   when it ends, with the reason when it did not complete, and the first
   lines of each reply. Ctrl+C ends every running turn and records each as
@@ -995,7 +1004,9 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 310 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 316 tests on Python 3.12.10 and on Python 3.13.12 |
+| A reply opens in full and closes again, and a turn's input opens on everything hammer sent | Driven in Chrome 159: 37 checks, which `docs/compatibility.rst` lists. `hammer agent show --sent` and what `/api/turn` carries are tested in `tests/test_commands.py` and `tests/test_view.py` |
+| What Grok says keeps its spaces, and its messages are set apart | `tests/test_launch.py` and `tests/test_view.py`, on records shaped as Grok 1.0.122 printed them in a turn of three messages. The corrected readers were run over that turn's record: the three messages read as three lines with their spaces, and the reply had a blank line between messages. Not repeated as a live turn |
 | The output has the right-hand column, and steering is three lines | Driven in Chrome 159: 52 checks, which `docs/compatibility.rst` lists |
 | A fifth review covered the given-up turn and the rebuilt column | Codex 0.180.0 on `gpt-6.3-astra`, run read-only on the change before the column was committed: 1 defect to fix first, in when a failed turn's reason quotes the tool's error output, 10 more and 3 suggestions. Thirteen were acted on, with tests in `tests/test_engine.py` and `tests/test_launch.py` and the browser checks above. The fourteenth, browser checks that repeat themselves, was left: they need a browser driver, which the repository does not carry |
 | A turn the tool gave up is recorded as failed, with the cause | `tests/fixtures/grok-1.0.122-cancelled-turn.jsonl`, recorded on Grok 1.0.122 from a turn whose tool call needed approval, read by `tests/test_launch.py` and `tests/test_view.py`; the engine's reason by `tests/test_engine.py` with the stand-in tool. Not repeated as a live turn through the engine |

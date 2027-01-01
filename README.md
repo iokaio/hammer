@@ -279,7 +279,8 @@ hammer campaign status demo
 every agent and turn and has a button for each intervention.
 `hammer view demo` opens the same page from another terminal. Only your
 machine can reach the page, and only with the address hammer prints.
-`hammer agent show` prints a turn's input, how it ended and the reply.
+`hammer agent show` prints a turn's input, how it ended and the reply, and
+with `--sent` everything hammer gave the tool for that turn.
 
 Everything a campaign knows is kept in hammer's data folder: `.hammer`
 beside `hammer.pyz` or at the top of a copy of the source folder,
@@ -316,7 +317,7 @@ say otherwise:
 hammer                                         # open hammer in your browser; the same as hammer start
 hammer ask TEXT [--to AGENT]                   # give input, run the turn, print the reply; or --file PATH
 hammer send TEXT [--to AGENT]                  # queue input without running it
-hammer show [AGENT] [--turn N] [--output] [--list] [--ledger] [--json]
+hammer show [AGENT] [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
 hammer status [NAME] [--json]                  # a campaign's agents and whether an engine runs
 hammer withdraw [AGENT] [--input N]            # take queued input back
 hammer stop [AGENT] [--turn N]
@@ -348,7 +349,7 @@ hammer campaign list
 hammer campaign status NAME [--json]           # each agent's status, turns and block reason; whether an engine runs
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
-hammer agent show CAMPAIGN NAME [--turn N] [--output] [--list] [--ledger] [--json]
+hammer agent show CAMPAIGN NAME [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
 hammer agent withdraw CAMPAIGN NAME [--input N]   # take queued input back
 hammer agent retry CAMPAIGN NAME [--new-session] [--turn N]
 hammer agent release CAMPAIGN NAME [--turn N]

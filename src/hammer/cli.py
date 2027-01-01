@@ -87,6 +87,7 @@ the same, command by command:
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
   hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
+  hammer agent show NAME AGENT --sent            also read everything hammer gave the tool for that turn
 
 the words used here:
   campaign  a project: one directory, its workspace, with the agents that work on it
@@ -113,6 +114,11 @@ for scripts and for agents that drive hammer:
 Everything hammer keeps is plain text in one folder beside the program; hammer doctor says where.
 Every command explains itself: hammer COMMAND --help, and hammer COMMAND ACTION --help.
 """
+
+
+SENT_HELP = "Also print everything hammer gave the tool for the turn: the command it ran and the brief that command points to. --json always carries it, as sent."
+# hammer installs skills where a tool looks for them, and the tool loads them itself: none goes with a turn.
+SENT_NOTE = "That is all hammer gave the tool for this turn. hammer passes no skills with a turn: the tool adds its own instructions, skills and tools, and hammer cannot see them."
 
 
 def _add_show_options(parser):
@@ -167,6 +173,7 @@ def _parser():
     _add_agent_argument(show)
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
     show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn.")
+    show.add_argument("--sent", action="store_true", help=SENT_HELP)
     _add_show_options(show)
     withdraw = _add(commands, "withdraw", "Take queued input back before a turn is given it. Short for agent withdraw.")
     _add_agent_argument(withdraw)
@@ -261,6 +268,7 @@ def _parser():
     show.add_argument("name", help="Agent name.")
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
     show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn: what it said, the tools it called and what failed.")
+    show.add_argument("--sent", action="store_true", help=SENT_HELP)
     _add_show_options(show)
     withdraw = _add(actions, "withdraw", "Take queued input back before a turn is given it. The input queued last unless you name one.")
     withdraw.add_argument("campaign", help="Campaign name.")
@@ -620,6 +628,26 @@ def _show(campaign, args):
         print(f"Reason: {turn['reason']}")
     print("\n--- input ---")
     print(turn["input"] or "(none on record)")
+    if args.sent:
+        sent = turn["sent"]
+        print("\n--- what hammer sent ---")
+        if sent["command"]:
+            print(f"The command hammer ran, in {sent['folder']}:")
+            print(sent["command"])
+            for key, value in sorted(sent["environment"].items()):
+                print(f"with {key}={value} added to its environment")
+        elif turn["outcome"] == "running":
+            print("No command yet: hammer is still starting this turn's tool.")
+        elif turn["outcome"] == "refused":
+            print("No command: hammer refused this turn before it ran a tool.")
+        else:
+            print("No command is on record for this turn.")
+        if sent["brief"] is None:
+            print(f"\nNo brief is on record for this turn; it would be {sent['brief_file']}")
+        else:
+            print(f"\n{'The brief that command points to' if sent['command'] else 'The brief hammer wrote for this turn'}, {sent['brief_file']} ({len(sent['brief']):,} characters):")
+            print(sent["brief"].rstrip())
+        print(f"\n{SENT_NOTE}")
     if args.output:
         print("\n--- what the tool did ---")
         offset, more, printed = 0, True, False

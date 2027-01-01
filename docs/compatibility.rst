@@ -152,7 +152,14 @@ Notes on the other tools
   session works only in its cwd"), so hammer passes Grok no other directory
   and refuses a request that needs one. A turn read its brief from outside
   its working directory without it. Grok prints what it says a few
-  characters to a record, which hammer joins into one line. ``grok models``
+  characters to a record, a leading space in the record that needs one,
+  and prints other records between one message and the next. hammer joins
+  the records of a message as they stand, shows each message as one line of
+  output, and sets the messages of a reply apart by a blank line. A turn
+  on 1.0.122 printed three messages of 9, 24 and 920 records: hammer had
+  trimmed each record and so lost the spaces in the output, and had run
+  the messages together in the reply. Both were corrected and checked
+  against that turn's record, not with a new live turn. ``grok models``
   lists models without a session, and hammer reads the names it offers from
   it. A fourth was learned from a turn on 1.0.122 in which Grok called a
   tool of an MCP server that needed approval. Grok wrote "permission
@@ -520,6 +527,28 @@ was stopped with the button, which then left. Nothing scrolled sideways at
 375 pixels or at 400% zoom with the 64-letter name on Send, and the text
 box fitted its text after the window and the text size changed. Captures in
 the dark theme and at 400% zoom were read by eye.
+
+A seventh script made 37 checks on the texts of a turn, against a stand-in
+campaign with an agent of two finished turns and a running one, and each
+passed. Every turn's input had the button "Everything hammer sent", and a
+reply had a button only when it was longer than its first lines, saying
+how many characters the whole is. Pressing it showed the whole reply,
+changed its words to "The first lines only" and its mark from closed to
+open, and left the button where it was. Pressing it again, or the second
+button at the end of the whole reply, brought the first lines back, and
+from the second button the keyboard and the view returned to the first.
+Enter and Space did the same as a press. A reply shown in full stayed so
+across refreshes, after another agent was selected and the first came
+back, and when a running turn ended and was drawn again.
+
+The input's button opened on the command hammer ran, the directory it ran
+in and the whole brief, with the sentence that hammer passes no skills
+with a turn, and closed again. It worked while the turn ran. A request
+that failed was said beside the button, which stayed closed and worked
+when pressed again. A long queued input had the same button. Nothing
+scrolled sideways at 375 pixels or at 400% zoom with the command and the
+brief shown, and "How this works" described both buttons and named the
+command that prints the same.
 
 These checks are a script run by hand with a browser driver that is not
 part of the repository, so nothing repeats them when the page changes. The

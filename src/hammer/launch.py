@@ -379,13 +379,20 @@ def _read_grok(output):
     # usage record names what the turn was billed under: on 1.0.122 a turn
     # asked for "grok-4.7" is billed as "grok-4.7-build", a name --model
     # itself refuses. So no model is reported, as for Codex and Antigravity.
+    # Grok prints a message a few characters at a time and prints other
+    # records between one message and the next: on 1.0.122 a word of intent,
+    # the tool calls, then the answer. The pieces of one message are joined
+    # as they stand, and the messages are set apart by a blank line.
     session = exit_code = None
-    chunks, errors = [], []
+    messages, chunks, errors = [], [], []
     for record in _records(output):
         kind = record.get("type")
         if kind == "text" and isinstance(record.get("data"), str):
             chunks.append(record["data"])
-        elif kind == "end":
+            continue
+        messages.append("".join(chunks).strip())
+        chunks = []
+        if kind == "end":
             session = record.get("sessionId") or session
             unfinished = grok_unfinished(record)
             exit_code = 1 if unfinished else 0
@@ -394,7 +401,8 @@ def _read_grok(output):
         elif kind == "error":
             exit_code = 1
             errors.append(str(record.get("message") or "the turn failed"))
-    return TurnResult(session, _text("".join(chunks)), None, None, exit_code, tuple(errors))
+    messages.append("".join(chunks).strip())
+    return TurnResult(session, _text("\n\n".join(message for message in messages if message)), None, None, exit_code, tuple(errors))
 
 
 _READERS = {

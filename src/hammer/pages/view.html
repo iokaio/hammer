@@ -95,6 +95,19 @@
   .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
   /* The reply is what a turn is for, so it is the part of a turn that stands out. */
   .text.reply { border-left: 4px solid var(--accent); padding: .1rem 0 .1rem .6rem; }
+  /* A text that can be shown in full has its button on its label's line, where it stays while the text grows and shrinks. */
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; margin: .6rem 0 .15rem; }
+  .bar .label { margin: 0; }
+  .bar .bad { color: var(--bad); font-size: .85rem; font-weight: 600; overflow-wrap: anywhere; }
+  .bar .bad:empty { display: none; }
+  button.fold { font-weight: 400; font-size: .88rem; padding: .15rem .6rem; max-width: 100%; overflow-wrap: anywhere; }
+  button.fold::before { content: "\25B8\00a0"; color: var(--soft); }
+  button.fold[aria-expanded="true"]::before { content: "\25BE\00a0"; }
+  button.fold.up { margin-top: .45rem; }
+  button.fold.up::before { content: "\25B4\00a0"; }
+  .sent { border: 1px solid var(--line); border-radius: .4rem; background: var(--bg); padding: .5rem .7rem; margin-top: .45rem; }
+  .sent .label:first-child { margin-top: 0; }
+  .sent pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; }
   #adding { margin: 0 .75rem .75rem; flex: none; }
   #adding .body { display: flex; flex-direction: column; gap: .55rem; align-items: flex-start; }
   #adding .field { flex: none; width: 100%; }
@@ -329,6 +342,7 @@
         <li>Type what it should do under Steer and press Send. The text is queued, and the agent's next turn is given it. Until then you can take it back from the Turns column.</li>
         <li>Watch the turn under Tool output. When it ends, its reply is in the Turns column, marked by a coloured bar.</li>
       </ol>
+      <p>A long reply is shown by its first lines. The button beside <strong>Reply</strong> shows all of it, and the same button brings the first lines back. The button beside <strong>Input</strong> shows everything hammer gave the tool for the turn: the command it ran and the brief that command points to. hammer passes no skills with a turn; the tool loads its own. <code data-command="agent show NAME AGENT --sent"></code> prints the same.</p>
       <p><strong>Save Note</strong> keeps what you typed in the agent's ledger instead of sending it. <strong>New Session</strong> starts the agent's next turn in a fresh session. Point at a button under Steer, or move the keyboard to it, to read what it does and the command that does the same. <strong>Options</strong>, above the output, chooses what the output shows and whether it follows new lines.</p>
       <h3>When a turn does not complete</h3>
       <p>A turn can fail, run out of time, be refused or be stopped, by you or with its engine. Its agent is then blocked: it takes no new turn until you decide. A strip at the top of the page names the agent and the reason.</p>
@@ -499,6 +513,8 @@
   let listed = "";           // what the turn list was drawn from, to ask again only on change
   let turns = [];            // the selected agent's turns
   const opened = new Map();  // agent/turn -> whether its details are open
+  const unfolded = new Set();  // agent/turn/part -> a text that is shown in full
+  let folds = 0;
   const drawn = new Map();   // key -> { node, signature } for each item in the turn list
   const drafts = new Map();  // agent -> text typed for it and not sent
   const pending = new Set(); // agents with a change on its way to hammer
@@ -1084,17 +1100,81 @@
     }
   }
 
-  function longText(body, label, text, truncated, whole, kind) {
-    body.append(make("p", "label", label));
-    const shownText = make("p", "text" + (kind ? " " + kind : ""), text || "(none)");
-    body.append(shownText);
-    if (!truncated) return;
-    const more = make("button", "link", "Show all of it");
-    more.addEventListener("click", async () => {
-      try { shownText.textContent = (await whole()) || "(none)"; more.remove(); shownText.tabIndex = -1; shownText.focus(); }
-      catch (error) { more.textContent = error.message + " Try again."; }
-    });
-    body.append(more);
+  const LONG_CHARACTERS = 600;  // a text longer than this has a second button at its end
+  const characters = (count) => count.toLocaleString("en-US") + " character" + (count === 1 ? "" : "s");
+
+  // A text is drawn as its first lines. Where there is more, one button on
+  // the label's line shows it and brings the first lines back, and the page
+  // remembers which texts are shown in full while it is open. A text that is
+  // long in full has a second button at its end, so that closing it needs no
+  // scrolling back up. fold names the button's two wordings, how the whole
+  // is fetched, and for a turn's input the nodes that say what hammer sent.
+  function foldText(body, key, label, first, kind, fold) {
+    const bar = make("div", "bar");
+    bar.append(make("p", "label", label));
+    const text = make("p", "text" + (kind ? " " + kind : ""), first || "(none)");
+    text.id = "fold-" + (++folds);
+    body.append(bar, text);
+    if (!fold) return;
+    const toggle = make("button", "fold", fold.more);
+    const failed = make("span", "bad");
+    failed.setAttribute("role", "status");
+    const extra = make("div", "sent");
+    extra.id = text.id + "-sent";
+    extra.hidden = true;
+    const foot = make("button", "fold up", fold.less);
+    foot.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-controls", fold.extra ? text.id + " " + extra.id : text.id);
+    const show = async (open, from) => {
+      if (open) {
+        let whole;
+        try { whole = await fold.whole(); }
+        catch (error) { setText(failed, error.message + " Press the button to try again."); return; }
+        text.textContent = whole.text || "(none)";
+        if (fold.extra) { extra.replaceChildren(...fold.extra(whole)); extra.hidden = false; }
+        foot.hidden = !whole.long;
+        unfolded.add(key);
+      } else {
+        text.textContent = first || "(none)";
+        extra.hidden = true;
+        foot.hidden = true;
+        unfolded.delete(key);
+      }
+      setText(failed, "");
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.textContent = open ? fold.less : fold.more;
+      // Closed from its end, a text is far shorter: the keyboard and the view go back to where it starts.
+      if (from === foot) { toggle.focus(); bar.scrollIntoView({ block: "nearest" }); }
+    };
+    toggle.addEventListener("click", () => show(toggle.getAttribute("aria-expanded") !== "true", toggle));
+    foot.addEventListener("click", () => show(false, foot));
+    bar.append(toggle, failed);
+    if (fold.extra) body.append(extra);
+    body.append(foot);
+    if (unfolded.has(key)) show(true, null);
+  }
+
+  // Everything hammer gave a turn's tool: the command, and the brief the command points to.
+  function sentNodes(turn) {
+    const sent = turn.sent || {};
+    const nodes = [make("p", "label", "The command hammer ran")];
+    if (sent.command) {
+      nodes.push(make("pre", "", sent.command));
+      const added = Object.keys(sent.environment || {}).sort().map((name) => name + "=" + sent.environment[name]);
+      nodes.push(make("p", "facts", "run in " + sent.folder + (added.length ? " · with " + added.join(" and ") + " added to its environment" : "")));
+    } else {
+      nodes.push(make("p", "text", turn.outcome === "running" ? "None yet: hammer is still starting this turn's tool."
+        : turn.outcome === "refused" ? "None: hammer refused this turn before it ran a tool." : "None is on record for this turn."));
+    }
+    if (typeof sent.brief === "string") {
+      nodes.push(make("p", "label", (sent.command ? "The brief that command points to" : "The brief hammer wrote for this turn") + " · brief.md, " + characters(sent.brief.length)));
+      nodes.push(make("pre", "", sent.brief.replace(/\s+$/, "")));
+    } else {
+      nodes.push(make("p", "label", "The brief"), make("p", "text", "None is on record for this turn."));
+    }
+    nodes.push(make("p", "facts", "That is all hammer gave the tool for this turn. hammer passes no skills with a turn: the tool adds its own instructions, skills and tools, and hammer cannot see them."));
+    return nodes;
   }
 
   function turnNode(turn) {
@@ -1108,10 +1188,20 @@
     const when = turn.outcome === "running" ? "started " + clock(turn.started) : [clock(turn.started), turn.finished && turn.started ? span(turn.started, turn.finished) : ""].filter(Boolean).join(" · ");
     summary.append(make("span", "", "Turn " + turn.number), make("span", "pill " + turn.outcome, turn.outcome), make("span", "when", when));
     const body = make("div", "body");
-    const whole = (field) => async () => (await ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number))[field];
-    longText(body, "Input", turn.input, turn.input_truncated, whole("input"));
+    const whole = () => ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number);
+    // The input's button is always there: however short the input, hammer gave the tool more than it.
+    foldText(body, key + "/input", "Input", turn.input, "", {
+      more: "Everything hammer sent",
+      less: turn.input_truncated ? "Only the first lines of my input" : "Only my input",
+      whole: async () => { const all = await whole(); return { text: all.input, sent: all.sent, outcome: all.outcome, long: turn.input_truncated || ((all.sent || {}).brief || "").length > LONG_CHARACTERS }; },
+      extra: sentNodes,
+    });
     if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running."));
-    else longText(body, "Reply", turn.reply, turn.reply_truncated, whole("reply"), "reply");
+    else foldText(body, key + "/reply", "Reply", turn.reply, "reply", turn.reply_truncated && {
+      more: "All of it · " + characters(turn.reply_characters),
+      less: "The first lines only",
+      whole: async () => ({ text: (await whole()).reply, long: true }),
+    });
     if (turn.reason) {
       const label = turn.outcome === "unrecorded" || turn.outcome === "unreadable" ? "What is wrong with this turn's record" : turn.outcome === "completed" ? "Note" : "Why the turn ended this way";
       body.append(make("p", "label", label), make("p", "text", turn.reason));
@@ -1155,7 +1245,11 @@
     const summary = make("summary");
     summary.append(make("span", "", "Input " + String(item.number).padStart(3, "0")), make("span", "pill queued", "queued"));
     const body = make("div", "body");
-    longText(body, "Waits for the agent's next turn", item.text, item.truncated, async () => (await ask("/api/queued?name=" + encodeURIComponent(agent) + "&number=" + item.number)).text);
+    foldText(body, agent + "/queued/" + item.number, "Waits for the agent's next turn", item.text, "", item.truncated && {
+      more: "All of it · " + characters(item.characters),
+      less: "The first lines only",
+      whole: async () => ({ text: (await ask("/api/queued?name=" + encodeURIComponent(agent) + "&number=" + item.number)).text, long: true }),
+    });
     const back = make("button", "", "Take this input back");
     back.addEventListener("click", () => withdraw(agent, item.number, back));
     const row = make("div", "row");

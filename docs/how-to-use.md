@@ -423,6 +423,15 @@ The turn's files: D:\hammer-demo\live2-home\campaigns\notes\agents\lead\turns\00
 how it ended and the input that waits, and `--ledger` prints the agent's
 notes.
 
+`--sent` adds everything hammer gave the tool for the turn. hammer gives a
+tool one command line, which tells it to read a brief, and the brief: a
+heading, one sentence saying that the agent runs one turn at a time, and
+your input. The first turn of a fresh session also carries the agent's
+ledger and its earlier turns. hammer passes no skills with a turn. The
+tool adds its own instructions, skills and tools, and hammer cannot see
+them. On the page, the button "Everything hammer sent" beside a turn's
+input shows the same.
+
 ### 6. Watch and steer
 
 The page shows every agent, every turn and the running turn's output, and
@@ -702,8 +711,9 @@ should:
 - read results with `--json`, which prints what the page itself reads:
   `hammer campaign status NAME --json` for the campaign, its agents and
   which of them are blocked and why, `hammer agent show NAME AGENT --json`
-  for one turn in full, with `--list` for the agent's turns, queued input
-  and ledger, and with `--ledger` for the ledger alone. An agent with no
+  for one turn in full, what hammer gave the tool included as `sent`, with
+  `--list` for the agent's turns, queued input and ledger, and with
+  `--ledger` for the ledger alone. An agent with no
   turn yet has no turn to print, and `--json` cannot carry `--output`:
   both are refused rather than answered with something else;
 - go by the exit status: 0 means the command did what it says, 1 means it

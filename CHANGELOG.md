@@ -46,6 +46,8 @@ stays `9000.42.N` for good: each release adds one to the last number.
   directory. They refuse, listing the choices, when there are several.
 - `hammer agent show` prints a turn, with `--output` what the tool did,
   with `--list` every turn and the queued input, with `--ledger` the notes.
+  With `--sent` it prints everything hammer gave the tool for the turn:
+  the command it ran and the brief that command points to.
   `hammer agent withdraw` takes queued input back.
 - `--json` on `status` and `show` prints what the page reads. Every action
   of the page has a command, and `hammer --help` has a section for scripts
@@ -93,6 +95,14 @@ stays `9000.42.N` for good: each release adds one to the last number.
   Release are on the strip at the top, which shows whenever an agent is
   blocked, and no longer also under the text box. A button that is off can
   still be reached with the keyboard, and its hint and a press say why.
+- A long reply opens in full and closes again with one button beside it,
+  where "Show all of it" used to leave no way back. The button beside a
+  turn's input shows everything hammer gave the tool: the command it ran
+  and the whole brief. hammer passes no skills with a turn, and the page
+  says so there.
+- What Grok says keeps the spaces between its words under Tool output,
+  and the separate messages of a Grok reply are set apart by a blank line.
+  They had been run together.
 - A turn offers "Show this turn's output" only while another turn's output
   is shown. The turn whose output is shown says so instead, where the
   button used to do nothing visible.

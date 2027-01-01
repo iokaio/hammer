@@ -158,6 +158,18 @@ class PageTests(ServerCase):
             '"hammer agent renew " + to',
             'add("retry-fresh", "Retry in a fresh session"',
             "/api/queued?name=",
+            # A text shown in full can be brought back to its first lines by the button that showed it,
+            # and a turn's input opens on everything hammer gave the tool.
+            'toggle.setAttribute("aria-expanded", String(open));',
+            'toggle.setAttribute("aria-controls", fold.extra ? text.id + " " + extra.id : text.id);',
+            "text.textContent = first || \"(none)\";",
+            "if (unfolded.has(key)) show(true, null);",
+            'more: "Everything hammer sent",',
+            'less: turn.input_truncated ? "Only the first lines of my input" : "Only my input",',
+            'more: "All of it · " + characters(turn.reply_characters),',
+            '"The command hammer ran"',
+            "hammer passes no skills with a turn",
+            'data-command="agent show NAME AGENT --sent"',
             # What a newcomer is shown, and the changes the page asks for by name.
             'id="choose"',
             'id="start-steps"',
@@ -171,6 +183,10 @@ class PageTests(ServerCase):
             with self.subTest(needed=needed):
                 self.assertIn(needed, page)
         self.assertNotIn('id="engine" role="status">updated', page)
+        # The button that showed a text in full used to remove itself, which left no way back.
+        self.assertNotIn("more.remove()", page)
+        # The page and the command say the same about what was sent.
+        self.assertIn(cli.SENT_NOTE, page)
 
     def test_the_address_carries_the_token_where_a_browser_never_sends_it(self):
         self.assertEqual(self.viewer.url, f"{self.base}/#{self.viewer.token}")
@@ -313,13 +329,53 @@ class StateTests(ServerCase):
         self.assertTrue(second["input"].endswith(" ..."))
         self.assertLess(len(second["input"]), 700)
         self.assertEqual((first["input_truncated"], second["input_truncated"], second["reply_truncated"]), (False, True, True))
-        self.assertEqual(answer["queued"], [{"number": 3, "text": "say: waiting\n", "truncated": False}])
+        self.assertEqual(answer["queued"], [{"number": 3, "text": "say: waiting\n", "truncated": False, "characters": 13}])
         self.assertIn("Chose A because B.", answer["ledger"])
+
+        # The list says how long each text is, so that the page can say what showing all of it will bring.
+        self.assertEqual((first["input_characters"], first["reply_characters"]), (len("say: one"), len("turn 1: say: one")))
+        self.assertEqual(second["input_characters"], len(long.rstrip()))
+        self.assertEqual((first["sent"], second["sent"]), (None, None))
 
         whole = self.get("/api/turn?name=alpha&turn=2")
         self.assertEqual((whole["input"], whole["input_truncated"]), (long.rstrip(), False))
         self.assertEqual(self.request("/api/turn?name=alpha&turn=9")[0], 400)
         self.assertEqual(self.request("/api/agent?name=nobody")[0], 400)
+
+    def test_a_turn_read_in_full_carries_everything_hammer_gave_the_tool(self):
+        self.send_and_run("say: one")
+        directory = store.turn_directory(self.campaign, "alpha", 1)
+        command = store.read_state(directory / "command.json", engine.COMMAND_FORMAT)
+
+        sent = self.get("/api/turn?name=alpha&turn=1")["sent"]
+
+        self.assertEqual(sent["argv"], command["argv"])
+        self.assertEqual(sent["command"], view._command_line(command["argv"]))
+        self.assertIn(f'"Read the file {directory / "brief.md"} and follow the instructions in it."', sent["command"])
+        self.assertEqual((sent["folder"], sent["environment"]), (command["cwd"], command["environment"]))
+        self.assertEqual(sent["brief_file"], str(directory / "brief.md"))
+        self.assertEqual(sent["brief"], (directory / "brief.md").read_text(encoding="utf-8"))
+        self.assertTrue(sent["brief"].startswith("# Turn 1 for agent alpha in campaign "))
+        self.assertTrue(sent["brief"].endswith("## Input 001\n\nsay: one\n"))
+        self.assertEqual(self.request("/api/turn?name=alpha&turn=1", token=False)[0], 403)
+
+    def test_what_was_sent_says_which_part_is_not_on_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            # A refused turn ran no command, and its brief is still there to read.
+            (directory / "brief.md").write_text("# Turn 1\n", encoding="utf-8", newline="\n")
+            self.assertEqual(
+                view._sent(directory, {}),
+                {"command": None, "argv": [], "folder": None, "environment": {}, "brief": "# Turn 1\n", "brief_file": str(directory / "brief.md")},
+            )
+            (directory / "brief.md").unlink()
+            self.assertIsNone(view._sent(directory, {"argv": ["tool"], "cwd": "D:\\work"})["brief"])
+            # A record that is not what it should be is read as having no command, never shown as one.
+            self.assertEqual(view._sent(directory, {"argv": "tool --flag", "cwd": "D:\\work", "environment": ["A=1"]})["command"], None)
+
+    def test_a_command_is_shown_on_one_line_with_its_arguments_told_apart(self):
+        self.assertEqual(view._command_line(["C:\\tools\\grok.exe", "--single", "Read the file D:\\a b\\brief.md and follow it.", "--model", "grok-4.7"]), 'C:\\tools\\grok.exe --single "Read the file D:\\a b\\brief.md and follow it." --model grok-4.7')
+        self.assertEqual(view._command_line(["tool", "", 'say "hi"', 7]), 'tool "" "say \\"hi\\"" 7')
 
     def test_a_text_just_over_the_excerpt_says_it_was_shortened_and_can_be_read_whole(self):
         just_over = "say: " + "x" * (view.EXCERPT_CHARACTERS - 4)
@@ -606,6 +662,25 @@ class RecordTests(unittest.TestCase):
             ],
         )
         self.assertEqual(self.events("grok", '{"type": "tool_call_update", "status": "failed", "content": []}'), [("error", "the tool call failed")])
+
+    def test_grok_pieces_keep_the_spaces_between_their_words_and_each_message_is_its_own_line(self):
+        pieces = lambda *texts: [json.dumps({"type": "text", "data": text}) for text in texts]
+        self.assertEqual(
+            self.events(
+                "grok",
+                *pieces("Aspect", " interception", ":", " pre", ",", " post", ", and", " both", ".\n"),
+                '{"type": "tool_call", "toolName": "read_file", "rawInput": {"path": "D:\\\\hammer-demo\\\\notes.md"}}',
+                *pieces(" ", "\n"),
+                '{"type": "tool_call_update", "status": "completed"}',
+                *pieces("  Two lines:\n", "- one\n", "- two  "),
+            ),
+            [
+                ("says", "Aspect interception: pre, post, and both."),
+                ("tool", "read_file D:\\hammer-demo\\notes.md"),
+                ("ok", "completed"),
+                ("says", "Two lines:\n- one\n- two"),
+            ],
+        )
 
     def test_copilot_tool_calls_and_failures_are_shown_with_their_times(self):
         events = records.read

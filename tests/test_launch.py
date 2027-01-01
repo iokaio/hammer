@@ -374,13 +374,36 @@ class OtherProviderOutputTests(unittest.TestCase):
         # An end that names no stop reason is read as before: only what was observed is judged.
         self.assertEqual(launch.read_turn("grok", '{"type": "end", "sessionId": "abc123"}'), launch.TurnResult("abc123", None, None, None, 0, ()))
 
+    def test_grok_messages_are_set_apart_and_their_pieces_keep_their_spaces(self):
+        # Grok 1.0.122 prints a message in small pieces, a leading space in the piece that
+        # needs one, and prints other records between one message and the next.
+        output = "\n".join(
+            json.dumps(record)
+            for record in (
+                {"type": "text", "data": "I"},
+                {"type": "text", "data": "'ll"},
+                {"type": "text", "data": " read"},
+                {"type": "text", "data": " the brief."},
+                {"type": "usage", "usage": {}},
+                {"type": "tool_call", "toolCallId": "call_1", "toolName": "read_file"},
+                {"type": "tool_call_update", "toolCallId": "call_1", "status": "completed"},
+                {"type": "text", "data": "\n"},
+                {"type": "thought", "data": "Thinking"},
+                {"type": "text", "data": "It asks"},
+                {"type": "text", "data": " for a summary.\n\nHere"},
+                {"type": "text", "data": " it is. "},
+                {"type": "end", "stopReason": "end_turn", "sessionId": "abc123"},
+            )
+        )
+        reply = "I'll read the brief.\n\nIt asks for a summary.\n\nHere it is."
+        self.assertEqual(launch.read_turn("grok", output), launch.TurnResult("abc123", reply, None, None, 0, ()))
+
     def test_grok_output_as_its_headless_guide_documents_it(self):
         # These lines follow the streaming-json examples in Grok's own headless-mode guide.
         output = "\n".join(
             (
                 '{"type": "thought", "data": "Analyzing"}',
                 '{"type": "text", "data": "Here is "}',
-                '{"type": "tool_call", "toolCallId": "call_1", "toolName": "read_file"}',
                 '{"type": "text", "data": "a summary"}',
                 '{"type": "end", "stopReason": "end_turn", "sessionId": "abc123", "modelUsage": {"grok-4.6": {"modelCalls": 2}}}',
             )

@@ -27,8 +27,9 @@ RECORD_LIMIT_BYTES = 32 << 20
 _TELLING = ("command", "cmd", "path", "file_path", "filePath", "target_file", "pattern", "query", "url", "skill", "description", "prompt")
 
 
-def _event(kind, text, time=None):
-    text = str(text).strip()
+def _event(kind, text, time=None, piece=False):
+    # A piece of a message keeps its own spaces: they are the spaces between its words once the pieces are joined.
+    text = str(text) if piece else str(text).strip()
     if len(text) > TEXT_LIMIT:
         text = text[:TEXT_LIMIT] + " ..."
     return {"kind": kind, "text": text, "time": time if isinstance(time, str) else None}
@@ -171,7 +172,7 @@ def _grok(record):
     kind = record.get("type")
     if kind == "text" and isinstance(record.get("data"), str):
         # Grok sends what it says a few characters at a time: read() joins the pieces.
-        return [_event(SAYS, record["data"])] if record["data"] else []
+        return [_event(SAYS, record["data"], piece=True)] if record["data"] else []
     if kind == "tool_call":
         # Grok 1.0.122 carries a call's arguments as rawInput; its guide shows them as arguments.
         return [_event(TOOL, _call(record.get("toolName") or "tool", record.get("rawInput") or record.get("arguments")))]
@@ -270,11 +271,15 @@ def read(provider_key, path, offset=0, final=False):
 
 
 def _joined(events):
-    """Join what a tool said in consecutive pieces into one event, and leave out a joined event that says nothing."""
+    """Join what a tool said in consecutive pieces into one event, and leave out a joined event that says nothing.
+
+    The pieces are joined as they were printed, and the whole is then trimmed.
+    """
     joined = []
     for event in events:
         if event["kind"] == SAYS and joined and joined[-1]["kind"] == SAYS:
             joined[-1] = {**joined[-1], "text": joined[-1]["text"] + event["text"]}
         else:
             joined.append(dict(event))
-    return [event for event in joined if event["kind"] != SAYS or event["text"].strip()]
+    joined = [{**event, "text": event["text"].strip()} if event["kind"] == SAYS else event for event in joined]
+    return [event for event in joined if event["kind"] != SAYS or event["text"]]

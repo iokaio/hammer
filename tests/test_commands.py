@@ -343,6 +343,31 @@ class ReadingTests(CommandCase):
         self.made = self.campaign()
         store.add_agent(self.made, "lead", role="coordinator")
 
+    def test_show_prints_everything_hammer_gave_the_tool_when_asked(self):
+        self.run_cli("ask", "say: one")
+        directory = store.turn_directory(self.made, "lead", 1)
+        sent = view.turn(self.made, "lead", 1)["sent"]
+        brief = (directory / "brief.md").read_text(encoding="utf-8")
+
+        output = self.run_cli("agent", "show", "orders", "lead", "--sent")[1]
+
+        self.assertIn(f"--- input ---\nsay: one\n\n--- what hammer sent ---\nThe command hammer ran, in {sent['folder']}:\n{sent['command']}\n", output)
+        for key, value in sent["environment"].items():
+            self.assertIn(f"with {key}={value} added to its environment\n", output)
+        self.assertIn(f"\nThe brief that command points to, {directory / 'brief.md'} ({len(brief):,} characters):\n{brief.rstrip()}\n\n{cli.SENT_NOTE}\n\n--- reply ---\n", output)
+        self.assertIn("hammer passes no skills with a turn", cli.SENT_NOTE)
+        self.assertEqual(self.run_cli("show", "--sent")[1], output)
+        self.assertEqual(json.loads(self.run_cli("show", "--json", "--sent")[1])["sent"], sent)
+        # A part that is not on record is said to be missing, and a refused turn says why it has no command.
+        (directory / "command.json").unlink()
+        (directory / "brief.md").unlink()
+        output = self.run_cli("show", "--sent")[1]
+        self.assertIn(f"--- what hammer sent ---\nNo command is on record for this turn.\n\nNo brief is on record for this turn; it would be {directory / 'brief.md'}\n", output)
+        refused = {**view.turn(self.made, "lead", 1), "outcome": "refused", "sent": {**sent, "command": None}}
+        with mock.patch.object(view, "turn", return_value=refused):
+            output = self.run_cli("show", "--sent")[1]
+        self.assertIn("No command: hammer refused this turn before it ran a tool.\n\nThe brief hammer wrote for this turn, ", output)
+
     def test_show_lists_turns_and_queued_input_prints_the_ledger_and_gives_json(self):
         self.assertEqual(self.run_cli("show")[1], 'lead has had no turn yet; nothing is queued for it.\nGive it work: hammer agent send orders lead "what to do"\n')
         self.run_cli("ask", "say: one")
@@ -368,6 +393,7 @@ class ReadingTests(CommandCase):
         self.assertIn(" error  the stand-in was told to fail\n", output)
         self.assertIn("--- reply ---\n(no reply on record)\n", output)
         self.assertEqual(json.loads(self.run_cli("show", "--json", "--turn", "1")[1]), view.turn(self.made, "lead", 1))
+        self.assertNotIn("what hammer sent", output)
         self.assertEqual(json.loads(self.run_cli("show", "--json", "--list")[1]), view.agent(self.made, "lead"))
         # Each shape of --json is one thing, and a combination it cannot give is refused and not half given.
         self.assertEqual(json.loads(self.run_cli("show", "--json", "--ledger")[1]), {"name": "lead", "ledger": view.agent(self.made, "lead")["ledger"]})

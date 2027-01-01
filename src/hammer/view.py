@@ -244,6 +244,38 @@ def _ending(campaign, record, number):
     return None, "unrecorded", f"this turn has no result on record in {path.parent}, and it is not running"
 
 
+def _command_line(argv):
+    """Return a command's arguments on one line, with quotes round one that is empty or holds a space or a quote."""
+    parts = []
+    for argument in argv:
+        argument = str(argument)
+        plain = argument and not any(character.isspace() or character == '"' for character in argument)
+        parts.append(argument if plain else '"' + argument.replace('"', '\\"') + '"')
+    return " ".join(parts)
+
+
+def _sent(directory, command):
+    """Return everything hammer gave a turn's tool: the command, where it ran, what was added to its environment and the brief.
+
+    A part that is not on record is None: a refused turn ran no command.
+    """
+    brief = directory / "brief.md"
+    try:
+        text = brief.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = None
+    argv = command.get("argv") if isinstance(command.get("argv"), list) else []
+    added = command.get("environment") if isinstance(command.get("environment"), dict) else {}
+    return {
+        "command": _command_line(argv) if argv else None,
+        "argv": [str(argument) for argument in argv],
+        "folder": command.get("cwd") if argv else None,
+        "environment": {str(key): str(value) for key, value in added.items()} if argv else {},
+        "brief": text,
+        "brief_file": str(brief),
+    }
+
+
 def _turn(campaign, record, number, whole):
     """Return one turn as the page shows it: excerpts for the list, everything when opened."""
     name = record["name"]
@@ -279,6 +311,10 @@ def _turn(campaign, record, number, whole):
         "reply": reply if whole else _excerpt(reply),
         "input_truncated": not whole and len(given) > EXCERPT_CHARACTERS,
         "reply_truncated": not whole and len(reply) > EXCERPT_CHARACTERS,
+        "input_characters": len(given),
+        "reply_characters": len(reply),
+        # What hammer gave the tool is read only when one turn is asked for in full.
+        "sent": _sent(directory, command) if whole else None,
     }
 
 
@@ -296,7 +332,7 @@ def agent(campaign, name):
             text = (box / f"{store.ordinal(number)}.md").read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue  # The engine took it into a turn between the listing and this read.
-        queued.append({"number": number, "text": _excerpt(text), "truncated": len(text) > EXCERPT_CHARACTERS})
+        queued.append({"number": number, "text": _excerpt(text), "truncated": len(text) > EXCERPT_CHARACTERS, "characters": len(text)})
     return {
         "name": name,
         "turns": turns,
@@ -306,7 +342,7 @@ def agent(campaign, name):
 
 
 def turn(campaign, name, number):
-    """Return one turn with its whole input and reply."""
+    """Return one turn with its whole input and reply, and what hammer gave the tool for it."""
     record = store.read_agent(campaign, name)
     if number not in store.turn_numbers(campaign, name):
         raise store.StoreError(f"agent {name} has no turn {number}")
