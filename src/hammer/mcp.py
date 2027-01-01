@@ -66,6 +66,15 @@ TOOLS = [
         task=_string("The task name."),
         outcome={"type": "string", "enum": list(dict.fromkeys(requests.OUTCOMES + requests.VERDICTS))},
         text=_string("What you did or found and how you checked it."),
+        open_limits={
+            "type": "array", "items": {"type": "string", "maxLength": requests.LIMIT_CHARACTERS},
+            "maxItems": requests.LIMITS_PER_REPORT,
+            "description": "Known gaps, risks, missing checks or deferred work. Each entry is recorded as a separate open limit.",
+        },
+        closed_limits={
+            "type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": requests.LIMITS_PER_REPORT,
+            "description": "Numbers of earlier open limits this report closes. Only a done report on a task without a pair, or an agree from a pair's reviewer, may close limits. A limit reported by the same or a later task stays open.",
+        },
     ),
     _tool(
         "ask_question",
@@ -82,6 +91,13 @@ TOOLS = [
         text=_string("Your answer."),
     ),
     _tool("add_note", "Save a note in your own ledger when the turn completes.", ("text",), text=_string("The decision and its reason.")),
+    _tool(
+        "record_limit",
+        "Coordinator only. Record one open limit: something known to be missing, unsafe, untested or deferred. It stays open until a later task closes it or the operator accepts it.",
+        ("text",),
+        task=_string("A task you gave, when the limit belongs to it. Omit for a limit of the whole campaign."),
+        text=_string("The limit, in one or two sentences."),
+    ),
 ]
 
 
@@ -101,6 +117,10 @@ def _validate(name, arguments):
         if fields[key]["type"] == "integer":
             if type(value) is not int or value < 1:
                 raise store.StoreError(f"{key} must be a positive request number")
+        elif fields[key]["type"] == "array":
+            kind = fields[key]["items"]["type"]
+            if not isinstance(value, list) or not all(type(item) is (int if kind == "integer" else str) for item in value):
+                raise store.StoreError(f"{key} must be an array of {'numbers' if kind == 'integer' else 'strings'}")
         elif not isinstance(value, str) or (key != "text" and len(value.splitlines()) > 1):
             raise store.StoreError(f"{key} must be text" + (" on one line" if key != "text" else ""))
 
@@ -179,7 +199,10 @@ class Server:
                     entry["repeat"] = number
                     return previous["answer"]
                 earlier.append(previous["block"])
-        headers = {key: str(value).strip() for key, value in arguments.items() if key != "text"}
+        headers = {
+            key.replace("_", "-"): json.dumps(value) if isinstance(value, list) else str(value).strip()
+            for key, value in arguments.items() if key != "text"
+        }
         block = {"tool": name, "headers": {"kind": requests.TOOL_KINDS[name], **headers}, "text": arguments.get("text", "").strip(), "problem": None}
         answer = requests.stage(campaign, agent, block, earlier)
         entry.update(block=block, index=len(earlier))

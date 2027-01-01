@@ -357,11 +357,24 @@ operator, wait for the operator. A named task, a report, a question to another
 agent and an answer are carried out by queueing input for the agent named,
 exactly as ``hammer agent send`` would, and a note is added to the sender's
 own ledger. No request changes what tools may do, another agent's tool or
-model, or a limit, and none stops, retries or releases a turn. Every input
+model, or the message limit, and none stops, retries or releases a turn. Every input
 queued because an agent asked counts against the campaign's limit, 30 by
 default; at the limit such inputs wait until the operator lets the agents
 carry on. Reading a turn's requests twice changes nothing, so an engine
 stopped between recording a turn and reading its reply loses none.
+
+Open limits are kept in one campaign file, ``limits.json``, each keyed by a
+stable number. A report publishes its closures and its new limits together in
+one write under the requests lock, and the operator's acceptance is one write
+under the same lock, so an interruption leaves the old list or the new one,
+never a mix. The request and its index identify each new record on replay, and
+the closing request identifies a closure already made.
+Closing a limit links the later assignment and the report that completed it.
+Only operator actions can accept a limit, through the command or the page.
+The coordinator's brief reads the current open records on every turn, with an
+excerpt and a pointer to the full snapshot when there are more than ten. The
+snapshot, ``open-limits.md``, is replaced atomically and refreshed at every
+brief once it exists.
 
 An assignment with ``role: peer-writer`` creates a waiting task in request
 order. After scheduling queued input, a campaign engine uses free slots

@@ -55,6 +55,8 @@ For a machine without a browser, follow the
 - Agents can use [hammer's tools](docs/mcp.md) during a turn or put
   requests in their final reply. hammer acts after a successful turn.
   Its own agent, SysQ, can help [interpret unclear requests](docs/how-it-works.md#when-hammer-cannot-read-a-request).
+- Writers, reviewers and coordinators can record [open limits](docs/how-to-use.md#open-limits).
+  They stay visible until a later task closes them or you accept them.
 - hammer records turns, blocks an agent after a failed turn and can start
   a fresh session from the records.
   [Recovery instructions](docs/how-to-use.md#carry-on-after-an-interruption)
@@ -209,6 +211,8 @@ hammer request keep CAMPAIGN N                 # set SysQ's reading aside; the r
 hammer request carry-on CAMPAIGN               # deliver the messages held at the limit
 hammer task list CAMPAIGN [--json]             # the tasks agents gave each other
 hammer task withdraw CAMPAIGN N                # shared work still waiting or with an idle writer, by request number
+hammer limit list CAMPAIGN [--all] [--json]    # open limits, with history if requested
+hammer limit accept CAMPAIGN N                 # record that you accept an open limit
 hammer mcp CAMPAIGN AGENT --turn N --home DIR  # serve agent tools over standard input and output
 hammer status examples/plan.json               # show a plan status file
 hammer --version                               # prints HAL 9000.42.2

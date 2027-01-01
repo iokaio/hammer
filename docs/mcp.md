@@ -40,23 +40,24 @@ Turning the tools on leaves agent access unchanged.
 
 ## What an agent can call
 
-Every agent that gets the tools sees the same eight names. hammer checks
+Every agent that gets the tools sees the same names. hammer checks
 the caller's role on each call. In the table, italics mark optional
-arguments. Use text for every argument except `question`, which takes a
-positive integer. Only `text` may run to several lines.
+arguments. Use text for arguments unless the table specifies an array
+or a positive integer. Only `text` may run to several lines.
 
 | Tool | Arguments (*optional*) | What it does |
 | --- | --- | --- |
 | `list_models` | *tool* | Names the AI tools hammer accepts and the campaign's default tool and model. With `tool`, returns suggested models and their source, or says the tool is missing. An unknown tool gets the accepted names. |
-| `show_campaign` | none | Shows the agents and pairs, the caller's tasks, the questions it must answer and its requests that wait for you. |
+| `show_campaign` | none | Shows the agents and pairs, the caller's tasks, every open limit, the questions it must answer and its requests that wait for you. |
 | `add_agent` | name, role, *set*, *tool*, *model*, *text* | A coordinator asks you to add an agent. The tool and model are suggestions you can change. Use `text` to explain the job. An existing name or an unknown role is refused. |
 | `assign_task` | task, text, one of to, pair or role, *parallel* | A coordinator gives the full brief in `text`. Use `to` for an agent, `pair` for a named pair set or `role` for the next free peer writer. Only `role` accepts `parallel`. |
-| `report_task` | task, outcome, text | Reports on a task the caller holds. The outcome is `done`, `failed` or `blocked`. The reviewer of a pair uses `agree` or `changes` in place of `done`. |
+| `report_task` | task, outcome, text, *open_limits*, *closed_limits* | Reports on a task the caller holds. The outcome is `done`, `failed` or `blocked`. The reviewer of a pair uses `agree` or `changes` in place of `done`. Use `open_limits` as an array of descriptions. Use `closed_limits` as an array of positive limit numbers on the report that completes a later task. |
 | `ask_question` | text, *to* | Set `to` to another agent's name or `operator` for you. If omitted, the question goes to you unless a non-coordinator is asking and the campaign has exactly one coordinator. Then it goes to that coordinator. |
-| `answer_question` | question, text | Gives the answer to the agent that asked. The number must identify an unanswered question put to the caller. |
+| `answer_question` | question, text | Gives the answer to the agent that asked. The positive integer identifies an unanswered question put to the caller. |
 | `add_note` | text | Saves a nonempty note in the caller's ledger for fresh sessions. |
+| `record_limit` | text, *task* | A coordinator records one open limit, tied to an existing task when given. |
 
-The first two only look something up. The other six make requests, each the
+The first two only look something up. The other tools make requests, each the
 same as the [kind of request block](how-it-works.md#what-an-agent-may-ask-for)
 with that purpose.
 

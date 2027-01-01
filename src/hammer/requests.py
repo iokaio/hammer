@@ -27,6 +27,7 @@ in the agent's reply. Anything else ends as it would without ``sys-q``.
 """
 
 import contextlib
+import json
 import re
 
 from . import providers, store
@@ -35,16 +36,17 @@ REQUEST_FORMAT = "hammer request"
 TASK_FORMAT = "hammer task"
 STATE_FORMAT = "hammer requests state"
 TURN_FORMAT = "hammer turn requests"
+LIMIT_FORMAT = "hammer open limit"
 CALLS_FORMAT = "hammer tool calls"
 # The record of a turn's result, which the engine writes. It is named here because the engine uses this module.
 RESULT_FORMAT = "hammer turn result"
 TAG = "hammer-request"
 DECISION_TAG = "hammer-decision"
 OPERATOR = "operator"
-KINDS = ("add-agent", "assign", "report", "ask", "answer", "note")
+KINDS = ("add-agent", "assign", "report", "ask", "answer", "note", "limit")
 TOOL_KINDS = {
     "add_agent": "add-agent", "assign_task": "assign", "report_task": "report",
-    "ask_question": "ask", "answer_question": "answer", "add_note": "note",
+    "ask_question": "ask", "answer_question": "answer", "add_note": "note", "record_limit": "limit",
 }
 # What any agent may ask; a coordinator may ask everything.
 ANYONE = ("report", "ask", "answer", "note")
@@ -52,13 +54,14 @@ ANYONE = ("report", "ask", "answer", "note")
 HEADERS = {
     "add-agent": (("name", "role"), ("set", "tool", "model")),
     "assign": (("task",), ("to", "pair", "role", "parallel")),
-    "report": (("task", "outcome"), ()),
+    "report": (("task", "outcome"), ("open-limits", "closed-limits")),
     "ask": ((), ("to",)),
     "answer": (("question",), ()),
     "note": ((), ()),
+    "limit": ((), ("task",)),
 }
 # The kinds that say nothing without text under their headers.
-NEEDS_TEXT = ("assign", "report", "ask", "answer", "note")
+NEEDS_TEXT = ("assign", "report", "ask", "answer", "note", "limit")
 TITLES = {
     "add-agent": "add an agent",
     "assign": "work for an agent",
@@ -66,6 +69,7 @@ TITLES = {
     "ask": "a question",
     "answer": "an answer",
     "note": "a note for its ledger",
+    "limit": "an open limit",
 }
 WAITING, DONE, DECLINED, REFUSED = "waiting", "done", "declined", "refused"
 # A request sys-q is asked about, one whose reading by sys-q waits for the operator, and a
@@ -83,6 +87,10 @@ REQUESTS_PER_REPLY = 20
 # The bundled skill that says how an agent of a role works under hammer. Other roles need only the guide.
 METHODS = {"coordinator": "hammer-coordinator", "peer-writer": "hammer-pair", "peer-reviewer": "hammer-pair"}
 EXCERPT_CHARACTERS = 600
+# What one report may state as open limits: how many, and how long each may be.
+LIMITS_PER_REPORT = 20
+LIMIT_CHARACTERS = 500
+LIMITS_IN_BRIEF = 10
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _HEADER = re.compile(r"([a-z][a-z-]*)[ \t]*:[ \t]*(.*)")
@@ -245,6 +253,111 @@ def shown(reply, numbers):
 
 def _directory(campaign, part):
     return campaign.directory / part
+
+
+def _limit_texts(value):
+    """Return the texts of an open-limits header, a JSON array of strings, or raise why it is not one."""
+    try:
+        found = json.loads(value)
+    except (ValueError, RecursionError):
+        found = None
+    if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
+        raise store.StoreError('open-limits must be a JSON array of strings on one line, such as ["No test for an empty file."]')
+    found = [" ".join(item.splitlines()).strip() for item in found]
+    if not all(found):
+        raise store.StoreError("open-limits must not hold an empty limit")
+    if len(found) > LIMITS_PER_REPORT:
+        raise store.StoreError(f"open-limits may hold {LIMITS_PER_REPORT} entries, and this has {len(found)}")
+    if any(len(item) > LIMIT_CHARACTERS for item in found):
+        raise store.StoreError(f"each entry in open-limits may hold {LIMIT_CHARACTERS} characters; put the detail in the report text")
+    try:
+        for item in found:
+            item.encode("utf-8")
+    except UnicodeEncodeError:
+        raise store.StoreError("open-limits must contain valid UTF-8 text") from None
+    return found
+
+
+def limits(campaign):
+    """Return every limit ever recorded for the campaign, by number. A campaign from before limits has none."""
+    path = campaign.directory / "limits.json"
+    if not path.is_file():
+        return []
+    return sorted(store.read_state(path, LIMIT_FORMAT)["limits"], key=lambda limit: limit["number"])
+
+
+def _publish_limits(campaign, records):
+    """Replace the campaign's limits in one write, so that an interruption leaves the old list or the new, never a mix."""
+    store.write_state(campaign.directory / "limits.json", LIMIT_FORMAT, {"limits": sorted(records, key=lambda limit: limit["number"])})
+
+
+def accept_limit(campaign, number):
+    """Record that the operator accepted an open limit, keeping its original report."""
+    with store.requests_lock(campaign):
+        limit = next((item for item in limits(campaign) if item["number"] == number), None)
+        if limit is None:
+            raise store.StoreError(f"campaign {campaign.name} has no limit {number}")
+        if limit["state"] != OPEN:
+            raise store.StoreError(f"limit {number} is already {limit['state']}")
+        limit.update(state="accepted", accepted={"by": OPERATOR, "at": store.now()})
+        _publish_limits(campaign, [limit if item["number"] == number else item for item in limits(campaign)])
+    return f"Accepted limit {number}."
+
+
+def _closed_numbers(value):
+    """Return the numbers in a closed-limits header, a JSON array of limit numbers, or raise why it is not one."""
+    try:
+        found = json.loads(value)
+    except (ValueError, RecursionError):
+        found = None
+    if not isinstance(found, list) or not found or not all(type(item) is int and item > 0 for item in found):
+        raise Unclear("closed-limits must be a JSON array of limit numbers on one line, such as [1, 3]")
+    if len(set(found)) != len(found) or len(found) > LIMITS_PER_REPORT:
+        raise Unclear(f"closed-limits must name each of at most {LIMITS_PER_REPORT} limits once")
+    return found
+
+
+def _closable(campaign, task, sender, outcome, numbers):
+    """Raise unless this report may close every one of these limits, so that a close is made whole or not at all."""
+    pair = task.get("pair")
+    if not (outcome == "agree" if pair else outcome == "done"):
+        raise store.StoreError(
+            "closed-limits goes only with outcome done on a task without a pair, or outcome agree from a pair's reviewer. "
+            "A pair's writer names the limits and the evidence in the report text, for the reviewer to confirm and close"
+        )
+    known = {limit["number"]: limit for limit in limits(campaign)}
+    for number in numbers:
+        limit = known.get(number)
+        if limit is None:
+            raise store.StoreError(f"there is no limit {number}; the limits are numbered 1 to {max(known, default=0)}")
+        if limit["state"] != OPEN:
+            raise store.StoreError(f"limit {number} is already {limit['state']}")
+        origin = limit["assignment"] or limit["request"]
+        if origin >= task["request"]:
+            raise store.StoreError(f"limit {number} was reported in {'task ' + limit['task'] if limit['task'] else 'request ' + str(limit['request'])}, which is not earlier than task {task['name']}. Only a later task closes it")
+
+
+def _change_limits(campaign, request, task, closed=(), texts=()):
+    """Close and record the limits of one request in a single publication. Carried out again after an interruption, this changes nothing more."""
+    if not closed and not texts:
+        return
+    with_request = [limit["number"] for limit in limits(campaign) if (limit.get("closed") or {}).get("request") == request["number"]]
+    by_number = {limit["number"]: limit for limit in limits(campaign)}
+    pending = [number for number in closed if number not in with_request]
+    if closed:
+        _closable(campaign, task, request["from"], request["fields"]["outcome"], pending)
+    for number in pending:
+        by_number[number].update(state="closed", closed={"request": request["number"], "task": task["name"], "by": request["from"], "at": store.now()})
+    number = max(by_number, default=0)
+    for index, text in enumerate(texts):
+        if any(limit["request"] == request["number"] and limit["index"] == index for limit in by_number.values()):
+            continue
+        number += 1
+        by_number[number] = {
+            "number": number, "text": text, "task": task and task["name"], "assignment": task and task["request"], "by": request["from"],
+            "request": request["number"], "index": index, "at": store.now(), "state": "open",
+        }
+    _publish_limits(campaign, list(by_number.values()))
 
 
 def numbers(campaign):
@@ -552,6 +665,18 @@ def _check(campaign, sender, block):
         allowed = VERDICTS if task.get("pair") and task["pair"]["reviewer"] == name else OUTCOMES
         if fields["outcome"] not in allowed:
             raise Unclear(f"the outcome is {fields['outcome']!r}; for this task yours must be one of: {', '.join(allowed)}")
+        if "open-limits" in headers:
+            fields["open-limits"] = json.dumps(_limit_texts(headers["open-limits"]), ensure_ascii=False)
+        if "closed-limits" in headers:
+            numbers = _closed_numbers(headers["closed-limits"])
+            _closable(campaign, task, name, fields["outcome"], numbers)
+            fields["closed-limits"] = json.dumps(numbers)
+    elif kind == "limit":
+        if fields.get("task"):
+            store.check_name("task", fields["task"])
+            if not _task(campaign, fields["task"]):
+                raise Unclear(f"there is no task named {fields['task']!r}; omit the header task for a limit of the whole campaign")
+        _limit_texts(json.dumps([text]))
     elif kind == "ask":
         to = fields.get("to")
         if not to:
@@ -758,6 +883,10 @@ def _carry_out(campaign, request):
         if not ledger.exists() or marked not in ledger.read_text(encoding="utf-8", errors="replace"):
             store.note(campaign, sender, f"{text}\n\n{marked}")
         return f"added to the ledger of {sender}"
+    if kind == "limit":
+        task = _task(campaign, fields["task"]) if fields.get("task") else None
+        _change_limits(campaign, request, task, texts=_limit_texts(json.dumps([text])))
+        return "recorded as an open limit" + (f" of the task {task['name']}" if task else " of the campaign")
     if kind == "assign":
         previous = _task(campaign, fields["task"])
         if previous and previous.get("request") == number:
@@ -791,6 +920,7 @@ def _carry_out(campaign, request):
         first = number not in task["reports"]
         if first:
             task["reports"].append(number)
+        _change_limits(campaign, request, task, json.loads(fields.get("closed-limits") or "[]"), json.loads(fields.get("open-limits") or "[]"))
         task["positions"][sender] = text
         if pair and sender == pair["writer"] and outcome == "done":
             task["rounds"] += 1 if first else 0
@@ -1454,6 +1584,8 @@ def _reading(campaign, sender, request, decision, reply):
     headers = {key: value for key, value in decision["headers"].items() if key not in _DECISION_HEADERS}
     if headers.get("kind") == "assign" and any(key in headers or key in request["fields"] for key in ("role", "parallel")):
         raise store.StoreError(f"{store.SYSQ} cannot supply or redirect shared work or decide which tasks may run in parallel")
+    if headers.get("kind") == "limit" or any(key in headers or key in request["fields"] for key in ("open-limits", "closed-limits")):
+        raise store.StoreError(f"the agent must report or close its own limits; {store.SYSQ} cannot make that decision")
     verdict, why = decision["headers"].get("verdict"), decision["headers"].get("why") or ""
     if verdict == "none":
         raise store.StoreError(f"{store.SYSQ} found nothing it could be sure of" + (f": {why}" if why else ""))
@@ -1866,10 +1998,13 @@ Free text.
 GUIDE = {
     "add-agent": "kind: add-agent. Headers: name and role, and set for a peer role; tool and model may be added as suggestions, which the operator may change. Text: what the agent is for. It waits for the operator's approval.",
     "assign": "kind: assign. Headers: task, a short name of lower-case words joined by hyphens, and exactly one of to (agent), pair (pair set) or role: peer-writer (next free writer). Only with role, add parallel: yes for independent tasks safe to run together in one directory. Otherwise each runs alone among shared tasks. Text: the whole brief.",
-    "report": "kind: report. Headers: task and outcome (done, failed or blocked; a pair's reviewer uses agree or changes). Text: what you did and how you checked it.",
+    "report": "kind: report. Headers: task and outcome (done, failed or blocked; a pair's reviewer uses agree or changes). "
+    "Optional open-limits holds a single-line JSON array of descriptions. Optional closed-limits holds a single-line JSON array of limit numbers to close "
+    "when this report completes a later task (done for a solo task, agree for a pair). Text: what you did and how you checked it.",
     "ask": "kind: ask. Headers: none, or to, naming an agent or operator; without it the question goes to {asked}. Text: the question. You are given the answer in a later turn.",
     "answer": "kind: answer. Headers: question, the number of the request that asked you. Text: the answer.",
     "note": "kind: note. Headers: none. Text: a decision and its reason. It is kept in your ledger, which every fresh session of yours is given.",
+    "limit": "kind: limit. Headers: none, or task, naming a task you gave. Text: one thing known to be missing, unsafe, untested or deferred. It stays open until a later task closes it or the operator accepts it.",
 }
 
 
@@ -1980,6 +2115,18 @@ def guide(campaign, agent, offers=None):
     return "\n".join(lines)
 
 
+def _write_open_limits(campaign, name, open_limits, only_if_kept=False):
+    """Write the complete list of open limits, as it stands now, where this agent may read it; return its path."""
+    path = store.agent_directory(campaign, name) / "open-limits.md"
+    if only_if_kept and not path.exists():
+        return path
+    lines = ["# Open limits", "", f"{len(open_limits)} open now. Limits that were closed or accepted are not listed.", ""]
+    lines += [f"- Limit #{limit['number']}, {'task ' + limit['task'] if limit['task'] else 'the campaign'}, reported by {limit['by']}: {json.dumps(limit['text'], ensure_ascii=False)}" for limit in open_limits]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    store.publish(path, ("\n".join(lines) + "\n").encode("utf-8"))
+    return path
+
+
 def standing(campaign, agent, lookup=False):
     """Return what this agent should know of the campaign now: for a coordinator the agents and the work, for another its own tasks."""
     name, lines = agent["name"], []
@@ -2006,6 +2153,17 @@ def standing(campaign, agent, lookup=False):
                     if task["state"] == WAITING:
                         detail += f", {reasons[task['request']]}"
                 lines.append(f"- {task['name']}: {task['state']}{detail}")
+        open_limits = [limit for limit in limits(campaign) if limit["state"] == "open"]
+        listed = open_limits if lookup else open_limits[:LIMITS_IN_BRIEF]
+        if open_limits:
+            lines += ["", "Open limits, reported by agents and still open:"]
+            lines += [f"- Limit #{limit['number']}, {'task ' + limit['task'] if limit['task'] else 'the campaign'}, reported by {limit['by']}: {json.dumps(limit['text'], ensure_ascii=False)}" for limit in listed]
+            if len(open_limits) > len(listed):
+                complete = _write_open_limits(campaign, name, open_limits)
+                lines.append(f"- {len(open_limits) - len(listed)} more are open. The complete list is in {complete}, which you may read, or call show_campaign.")
+        if not lookup:
+            # A snapshot the coordinator was pointed to stays current as limits close, for any count.
+            _write_open_limits(campaign, name, open_limits, only_if_kept=True)
         waiting = [request for request in records if request["state"] in (WAITING, SUGGESTED) and request["from"] == name]
         if waiting:
             lines += ["", "Waiting for the operator: " + ", ".join(f"request {request['number']} ({TITLES[request['kind']]})" for request in waiting) + ". You are told when they are decided."]

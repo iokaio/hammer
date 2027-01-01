@@ -12,7 +12,7 @@ import stand_in
 from hammer import engine, launch, mcp, providers, requests, store, view
 
 SOURCE = str(Path(__file__).resolve().parent.parent / "src")
-TOOLS = ["list_models", "show_campaign", "add_agent", "assign_task", "report_task", "ask_question", "answer_question", "add_note"]
+TOOLS = ["list_models", "show_campaign", "add_agent", "assign_task", "report_task", "ask_question", "answer_question", "add_note", "record_limit"]
 
 
 def exchange(home, data, arguments=("demo", "writer", "--turn", "1")):
@@ -288,6 +288,26 @@ class CallTests(unittest.TestCase):
         self.assertEqual(requests.summary(self.campaign)["held"], 2)
         self.assertEqual(requests.looked_for(self.campaign, "writer", 1), [])
         self.assertFalse(store.inbox(self.campaign, "writer"))
+
+    def test_a_reviewer_states_open_limits_with_a_native_array(self):
+        store.add_agent(self.campaign, "reader", role="peer-reviewer")
+        self.lead.call("assign_task", {"pair": "default", "task": "check", "text": "Review this."})
+        self.finish("lead")
+        store.take_inbox(self.campaign, "writer", store.turn_directory(self.campaign, "writer", 1) / "input")
+        self.writer.call("report_task", {"task": "check", "outcome": "done", "text": "Tested."})
+        self.finish("writer")
+        self.start("reader", 1)
+        reader = mcp.Server(self.home, "demo", "reader", 1)
+        store.take_inbox(self.campaign, "reader", store.turn_directory(self.campaign, "reader", 1) / "input")
+        with self.subTest("a value that is no array of strings is refused"):
+            with self.assertRaisesRegex(store.StoreError, "open_limits"):
+                reader.call("report_task", {"task": "check", "outcome": "agree", "text": "Fine.", "open_limits": "One limit."})
+        reader.call("report_task", {"task": "check", "outcome": "agree", "text": "Fine.", "open_limits": ["No test for a missing file.", "Unicode paths were not run."]})
+        self.finish("reader")
+        self.assertEqual(
+            [(limit["number"], limit["by"], limit["task"], limit["text"]) for limit in requests.limits(self.campaign)],
+            [(1, "reader", "check", "No test for a missing file."), (2, "reader", "check", "Unicode paths were not run.")],
+        )
 
     def test_twenty_requests_across_both_forms_and_one_hundred_calls(self):
         for i in range(20):

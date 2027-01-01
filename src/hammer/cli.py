@@ -114,6 +114,8 @@ when agents work together:
   hammer request carry-on NAME                   deliver the messages hammer held at the limit
   hammer task list NAME                          the work agents gave each other, and what was reported
   hammer task withdraw NAME N                    withdraw shared work that waits or has an idle writer
+  hammer limit list NAME                         show open limits; add --all to include their history
+  hammer limit accept NAME N                     record that you accept an open limit
   hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
@@ -142,6 +144,7 @@ the words used here:
   ledger    an agent's notes of decisions and reasons, given to each fresh session
   request   what an agent asks hammer for through a tool or in its final reply
   task      work one agent gave another. A missing report prompts a reminder unless the agent asks a question
+  limit     limits the agents reported, and who closed or accepted them
   pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
 for scripts and for agents that drive hammer:
@@ -430,6 +433,16 @@ def _parser():
     withdraw = _add(actions, "withdraw", "Withdraw a waiting shared task, or an open or silent one once its writer is idle, the inbox is empty and hammer has read the last reply. Its coordinator is told.")
     withdraw.add_argument("campaign", help="Campaign name.")
     withdraw.add_argument("number", type=_positive_count, metavar="N", help="Assignment request number from task list.")
+
+    limit = parser.groups["limit"] = _add(commands, "limit", "Read open limits and their history, or record that you accept one.")
+    actions = limit.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List reported limits still open.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--all", action="store_true", help="Include limits closed by later work or accepted by the operator.")
+    listed.add_argument("--json", action="store_true", help="Print the records as JSON.")
+    accept = _add(actions, "accept", "Record that you accept an open limit and remove it from the open list.")
+    accept.add_argument("campaign", help="Campaign name.")
+    accept.add_argument("number", type=_positive_count, metavar="N", help="Limit number from limit list.")
 
     server = _add(commands, "mcp", "Serve hammer's tools for one agent turn over standard input and output. The AI tool starts this command.")
     server.add_argument("campaign", help="Campaign name.")
@@ -905,6 +918,26 @@ def _task(args):
             if task["agent"] and not holder:
                 who += f", given to {task['agent']}"
         print(f"  {task['name']}: {task['state']}{holder}; {who}; given by {task['by']} in request {task['request']}")
+    return 0
+
+
+def _limit(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "accept":
+        print(requests.accept_limit(campaign, args.number))
+        return 0
+    found = [item for item in requests.limits(campaign) if args.all or item["state"] == requests.OPEN]
+    if args.json:
+        print(json.dumps({"limits": found}, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {len(found)} {'reported' if args.all else 'open'} limits.")
+    for item in found:
+        subject = f"task {item['task']}" if item["task"] else "the campaign"
+        print(f"  {item['number']} ({item['state']}), {subject}, reported by {item['by']} at {item['at']}: {item['text']}")
+        if accepted := item.get("accepted"):
+            print(f"    Accepted by {accepted['by']} at {accepted['at']}.")
+    if not args.all:
+        print(f"Include the history: hammer limit list {campaign.name} --all")
     return 0
 
 
@@ -1558,7 +1591,7 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "run": _run, "view": _view, "start": _start, "ask": _ask}
     commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
     if args.command is None:
         args = parser.parse_args(["start"])

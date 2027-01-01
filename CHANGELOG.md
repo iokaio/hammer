@@ -7,6 +7,10 @@ good: each release adds one to the last number.
 
 What the first pair run on a real project showed was missing.
 
+- Reports can carry numbered open limits. A coordinator can record a limit
+  directly. Limits stay open until a later task closes them or the operator
+  accepts them. The page and `hammer limit list` keep their history available.
+
 ## 9000.42.1, 2027-01-01
 
 The first release.

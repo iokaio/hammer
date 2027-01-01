@@ -25,6 +25,11 @@ used another one. Run no command to contact hammer or your peer.
 - After reporting or asking, end your turn. Do not wait or look for your
   peer's answer in files: hammer starts your next turn when it is there.
 - Make a request of kind report with the exact task name.
+- Record known gaps, risks, unchecked cases and deferred work as open limits
+  on the report. Follow the turn's guide for the field names and form.
+- When later work resolves a limit, name its number and the evidence in the
+  writer's report. The reviewer closes it by number when agreeing. For a
+  task without peer review, close it in the report that completes the task.
 
 A task owes a report. If you complete a turn without reporting or asking
 a question, hammer reminds you once. Another such turn makes the task silent

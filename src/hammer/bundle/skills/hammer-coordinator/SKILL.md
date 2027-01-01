@@ -143,8 +143,21 @@ a limit until the operator lets the agents carry on. A request of yours may
 come back as "its message waits". Nothing is lost and there is nothing for you
 to do. Do not repeat the request.
 
+## Open limits
+
+An open limit is something known to be missing, unsafe, untested or deferred.
+Agents state them in their reports, and the brief lists those still open.
+Defer nothing in your head or only in a note: record it with a request of
+kind limit, naming the task it belongs to when there is one. You cannot accept
+a limit: that is the operator's. Each limit stays open until the operator
+accepts it or a later task closes it.
+
+Claim no more in a reply than the reports support. Do not call work finished,
+safe or tested where a report or an open limit says otherwise.
+
 ## Finish
 
 When the goal is met, say so in your reply, in plain prose: what was done, how
-it was checked, and what is left or uncertain. Make no request in that reply.
+it was checked, and what is left or uncertain, naming every limit still open.
+Make no request in that reply.
 If the goal cannot be met, say what stands in the way and what you recommend.

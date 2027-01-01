@@ -574,10 +574,11 @@ request work either way.
 | --- | --- | --- | --- |
 | `add-agent` | A new agent with a name and a role | A coordinator | Waits for you to approve or decline |
 | `assign` | Work for an agent, a pair or the next free peer writer | A coordinator | Queues named work or adds a shared task to the list. Each task owes a report. |
-| `report` | The outcome of a task | Any agent | Queues it for whoever gave the task |
+| `report` | The outcome of a task, with any new or resolved limits | The agent holding the task | Relays the report and records the limits |
 | `ask` | A question for an agent or for you | Any agent | Queues it for the agent, or waits for your answer |
 | `answer` | The answer to another agent's question | Any agent | Queues it for the agent that asked |
 | `note` | A decision and its reason | Any agent | Adds it to the agent's own ledger |
+| `limit` | A gap, risk, missing check or deferral | A coordinator | Records an open limit |
 
 When asking for a pair, you can name the tools and models in ordinary
 words. The coordinator can look up model names or read them in the guide
@@ -723,6 +724,20 @@ hammer agent add notes reviewer --role peer-reviewer --set default
 
 All agents work in the one workspace, so a coordinator is told to give
 writers work on different files.
+
+#### Open limits
+
+Writers and reviewers can list what is missing, unsafe, untested or deferred
+in a report. A coordinator can file a limit directly for a task or for the
+campaign. hammer assigns each limit a number and records who reported it,
+when and on which task.
+
+Open **Open limits** under Agents on the page, or run `hammer limit list notes`.
+A later task closes a limit by number in the completed report. For a pair, the
+reviewer includes the number when agreeing. If you accept the gap, press
+**Accept limit** or run `hammer limit accept notes N` with its number. **Limit
+history** and `hammer limit list notes --all` include closed and accepted
+limits and their dispositions.
 
 #### Shared tasks
 

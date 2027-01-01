@@ -510,6 +510,10 @@ class ReadingTests(CommandCase):
                     parsed = parser.parse_args(["task", "withdraw", "work", "7"])
                     self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("withdraw", "work", 7))
                     continue
+                if action == "accept-limit":
+                    parsed = parser.parse_args(["limit", "accept", "work", "3"])
+                    self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("accept", "work", 3))
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)
@@ -525,6 +529,38 @@ class ReadingTests(CommandCase):
 
 
 class RequestCommandTests(CommandCase):
+    def test_the_operator_lists_and_accepts_open_limits_and_keeps_their_history(self):
+        status, _, errors = self.started(
+            "Two things are deferred.",
+            block("limit", "The export format is deferred."),
+            block("limit", "Large files are not tested."),
+        )
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("limit", "list", "orders")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("The export format is deferred.", said)
+        self.assertIn("Large files are not tested.", said)
+        status, said, errors = self.run_cli("limit", "accept", "orders", "1")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("1", said)
+
+        with self.subTest("an accepted limit leaves the default list"):
+            said = self.run_cli("limit", "list", "orders")[1]
+            self.assertNotIn("The export format is deferred.", said)
+            self.assertIn("Large files are not tested.", said)
+            self.assertIn("limit list orders --all", said)
+        with self.subTest("its history stays under its number"):
+            everything = json.loads(self.run_cli("limit", "list", "orders", "--all", "--json")[1])
+            self.assertEqual(
+                [(item["number"], item["state"], item["text"]) for item in everything["limits"]],
+                [(1, "accepted", "The export format is deferred."), (2, "open", "Large files are not tested.")],
+            )
+            self.assertEqual(everything["limits"][0]["accepted"]["by"], "operator")
+        with self.subTest("a limit that does not exist or is already accepted is refused"):
+            self.assertEqual(self.run_cli("limit", "accept", "orders", "1")[0], 1)
+            self.assertEqual(self.run_cli("limit", "accept", "orders", "9")[0], 1)
+
     def started(self, *parts, limit=None):
         """Make a campaign whose coordinator's first reply holds these parts, and run it."""
         self.run_cli("campaign", "new", "orders", *(("--message-limit", str(limit)) if limit is not None else ()))
