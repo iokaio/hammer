@@ -7,7 +7,7 @@ command-line tool. Every rule below protects that.
 
 - **Standard library only.** Add no third-party runtime or test dependency.
   Tests use `unittest`.
-- **Python 3.12 is the floor; 3.14 is current.** Use no syntax or library
+- **Python 3.12 is the minimum.** Use no syntax or library
   feature newer than 3.12. `compat.py`, `entry.py`, `__main__.py` and
   `__init__.py` run before the interpreter check, so they must also parse on
   much older interpreters.
@@ -26,12 +26,13 @@ command-line tool. Every rule below protects that.
   `providers.models`, otherwise a short list in `providers.py` that names
   the version it was read from. Any name the operator gives is accepted, and
   no suggestion is used unless the operator chooses it.
-- **The data stays beside the program.** hammer's home defaults to `.hammer`
-  next to `hammer.pyz` or the source folder, so that copying or removing
-  one folder moves or removes everything. Write nothing to the user profile
-  or into a workspace.
-- **Every action of the page is a command.** Whatever the browser page can
-  do, a documented command can do, so a script or an agent can drive hammer.
+- **Keep configuration and records in the hammer home.** By default
+  use `.hammer` beside `hammer.pyz` or at the root of the source tree.
+  An installation in Python's package directory uses `~/.hammer`.
+  Respect `HAMMER_HOME` in either case. Write nothing else to the user
+  profile or workspace unless the operator explicitly installs skills there.
+- **Provide a command for every campaign action on the page.** Keep
+  scripts and agents able to drive hammer from the command line.
 - **The version is `9000.42.N` for good.** Only the last number rises.
   `hammer --version` and the pages print `HAL 9000.42.N`.
 
@@ -40,8 +41,10 @@ command-line tool. Every rule below protects that.
 - `src/hammer/` is the program. `src/hammer/bundle/` holds the skills it
   carries and `provenance.json`, which records where each came from.
 - `tools/` holds development tools that never run on the target machine.
-- `docs/plans/` holds plans; `docs/architecture.rst` and
-  `docs/compatibility.rst` describe the design and what is verified.
+- `docs/architecture.rst` and `docs/compatibility.rst` describe the design
+  and what is verified. `docs/archive/` holds documents that are no longer
+  current; each says so at its top. `docs/roadmap/` holds plans that are not
+  built.
 
 ## Checks
 
@@ -56,7 +59,7 @@ Run it on Python 3.12 and on the newest interpreter available. A test that
 needs a live AI tool does not belong in the suite; record such a check in
 `docs/compatibility.rst` with the tool version it ran on.
 `python tools/live_check.py --model TOOL=MODEL` makes such checks on each
-tool named, alone and together.
+tool named, alone and together. It runs real turns using those accounts.
 
 ## Bundled skills
 
@@ -64,11 +67,14 @@ A skill marked `copied unchanged` in `provenance.json` is never edited here.
 Refresh it with `python tools/sync_skills.py --source <checkout>`; the suite
 compares each file with its recorded digest. A skill written or adapted for
 hammer names only hammer commands, and its `SKILL.md` stays under 15,000
-characters, moving detail into reference files.
+characters, moving detail into reference files. When you change a
+hammer skill, update the SHA-256 digest of each changed file in
+`src/hammer/bundle/provenance.json`. Hash the UTF-8 bytes with LF endings.
 
 ## Documents
 
 Keep `README.md`, `docs/how-to-use.md`, `docs/how-it-works.md`,
-`docs/mcp.md`, `docs/architecture.rst` and `docs/compatibility.rst` true to the code in the
-same change. Claim support only where it was observed, and say
+`docs/mcp.md`, `docs/architecture.rst` and `docs/compatibility.rst` true to the
+code in the same change. Check the command help, page help and tutorial
+when behavior changes. Claim support only where it was observed, and say
 on which version.

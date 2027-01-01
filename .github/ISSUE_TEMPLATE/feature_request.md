@@ -14,4 +14,4 @@ labels: enhancement
 
 ## What it must keep true
 
-<!-- hammer runs on a machine with only Python and an AI command-line tool: standard library only, Python 3.12 or later, Windows first. Say if your request touches any of that. CONTRIBUTING.md has the full list. -->
+<!-- hammer runs on a machine with only Python and an AI command-line tool: standard library only, Python 3.12 or later, Windows first. Say if your request touches any of that. AGENTS.md has the full list. -->

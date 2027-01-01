@@ -33,8 +33,9 @@ and with restricted access.
 | See the choice | `hammer campaign show NAME` | the same place |
 
 A change applies from each agent's next turn, even in a continued session.
-With `off`, agents can still make all six kinds of request in their final
-replies. Their briefs and guides supply names and model suggestions.
+With `off`, agents still make requests in their final replies: a
+coordinator all six kinds, other agents the four they may use. Their
+briefs and guides supply names and model suggestions.
 Turning the tools on leaves agent access unchanged.
 
 ## What an agent can call

@@ -4,7 +4,7 @@ flowchart TD
     lim -- "yes" --> take["Move the input into the turn's directory<br/>and write the brief"]
     take --> build{{"Can launch build the command for<br/>the profile's tool, model and effort?"}}
     build -- "no" --> refused["refused"]
-    build -- "yes" --> run["Run the tool in the workspace<br/>its output and errors go to files"]
+    build -- "yes" --> run["Run the tool in the workspace,<br/>or SysQ in a folder of its own;<br/>its output and errors go to files"]
     run --> how{{"How did the tool stop?"}}
     how -- "it ran past the time limit" --> timed["timed-out"]
     how -- "the engine was stopped" --> inter["interrupted"]

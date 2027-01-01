@@ -85,26 +85,29 @@ the short way, from the directory the agents should work in:
   hammer status                  what each agent is doing, and whether an engine is running
   hammer retry, release, stop    steer an agent whose turn did not complete, or end one that is running
 
-These use the campaign of the directory you are in and its only agent. With several, add --campaign NAME and name the agent.
+With several campaigns here, use hammer status NAME or hammer run NAME. For a specific agent,
+use hammer ask --campaign NAME --to AGENT "what to do" or hammer show AGENT --campaign NAME.
+A first ask in a terminal can create a campaign with full access. Agents may run commands and
+change files anywhere you can. For restricted access, run hammer campaign new NAME --restricted first.
 
 the same, command by command:
   hammer doctor                                  check Python, the AI tools and the skills
   hammer config set defaults.provider TOOL       choose the AI tool, by the short name doctor shows for it
   hammer models TOOL                             list model names the tool offers; any other it accepts works too
   hammer config set models.TOOL MODEL            choose the model that tool is asked for
-  hammer campaign new NAME --workspace DIR       create a campaign for a directory
+  hammer campaign new NAME --workspace DIR       create a campaign with full access for a directory
   hammer campaign new NAME --restricted          use the tools' own permissions instead of full access
   hammer agent add NAME AGENT --role coordinator add an agent with a role
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
   hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
-  hammer agent show NAME AGENT --sent            also read everything hammer gave the tool for that turn
+  hammer agent show NAME AGENT --sent            read the recorded command and brief and the current guides
 
 when agents work together:
   With agent tools, an agent can look up models and correct a refused request during its turn.
   If the tools are off or unavailable, it asks in its final reply. hammer acts after the turn completes.
   hammer campaign agent-tools NAME on|off        offer hammer's tools or use request blocks from the next turn
-  hammer request list NAME                       what waits for you: agents to add and questions to answer
+  hammer request list NAME                       list pending approvals, questions and readings
   hammer request approve NAME N                  add the agent request N asks for; --tool and --model choose
   hammer request decline NAME N "why"            turn a request down; the agent is told why
   hammer request answer NAME N "the answer"      answer a question an agent put to you
@@ -115,17 +118,17 @@ when agents work together:
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
 when hammer cannot read a request by its rules:
-  hammer asks its own agent, SysQ, what the agent meant, and takes the answer only if it passes the same
-  checks as the agent's own request. SysQ is an agent like the others, and its name in commands is sys-q:
+  Unless decisions are off, hammer can ask its own agent, SysQ, to interpret a block or a missing report.
+  hammer checks the answer. A reading that assigns work always waits for you. Once SysQ has run,
   hammer agent show NAME sys-q prints what hammer sent it and what it answered. No agent of yours can
   have that name.
-  hammer campaign decisions NAME apply           take a reading of SysQ that passes the checks (the default)
+  hammer campaign decisions NAME apply           apply checked readings except assignments (the default)
   hammer campaign decisions NAME suggest         hold every reading of SysQ for you to apply or keep
   hammer campaign decisions NAME off             never ask SysQ: what does not fit the rules is refused
   hammer request apply NAME N                    take a reading of SysQ that waits for you
   hammer request keep NAME N                     set it aside: the request ends as it would have without SysQ
   hammer config set roles.sys-q.model MODEL      the model SysQ asks for; roles.sys-q.provider chooses its tool
-  hammer agent note NAME sys-q "how to read ..." tell SysQ how you want unclear requests read
+  hammer agent note NAME sys-q "how to read ..." give SysQ a note once hammer has added it
 
 the words used here:
   campaign  a project: one directory, its workspace, with the agents that work on it
@@ -134,38 +137,39 @@ the words used here:
   turn      one run of the AI tool: the agent is given its queued input, works, replies, and hammer records it
   session   the tool's own memory of the conversation; an agent's turns continue one session until hammer
             starts a fresh one from the agent's records
-  engine    the running "hammer run"; turns start only while one is running
+  engine    starts turns during run, start or ask
   blocked   an agent whose last turn did not complete; it waits for you to retry or release it
   ledger    an agent's notes of decisions and reasons, given to each fresh session
   request   what an agent asks hammer for through a tool or in its final reply
-  task      work one agent gave another; it owes a report, and hammer says so when none comes
+  task      work one agent gave another. A missing report prompts a reminder unless the agent asks a question
   pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
 for scripts and for agents that drive hammer:
-  Every command works without a terminal and asks nothing there. Name the campaign and the agent in full:
+  Without a terminal, hammer alone prints help. Supply all settings and name the campaign and agent:
   hammer agent send NAME AGENT --file PATH, hammer run NAME, hammer agent show NAME AGENT --json.
   --json on status and show prints what the page itself reads, blocked agents and their reasons included.
   Exit status 0 means the command did what it says; 1 means it was refused, with the reason on standard
-  error; 2 means the command line was not understood. hammer run and hammer ask also end with 1 when a turn
-  did not complete and its agent is blocked. status and show end with 0 whatever they show.
-  hammer ask prints only the reply on standard output, and its progress and questions' answers on standard error.
-  Several inputs queued for one agent are given to it together, in one turn.
+  error. A command line the parser rejects gives 2. run and ask can return 1 for a blocked agent.
+  A blocked agent alone does not make status or show fail. Before the first turn, show --json fails
+  with 1. Use show --list --json to read queued input. --json cannot be combined with --output.
+  hammer ask sends the reply to standard output and progress to standard error.
+  Queued inputs usually arrive together. A shared task gets its own turn.
   HAMMER_HOME names the folder for configuration and records when it should not be beside the program.
 
-Everything hammer keeps is plain text in one folder beside the program; hammer doctor says where.
+hammer doctor shows the folder for settings and turn records. Installed skills may live elsewhere.
 Every command explains itself: hammer COMMAND --help, and hammer COMMAND ACTION --help.
 """
 
 
-SENT_HELP = "Also print everything hammer gave the tool for the turn: the command it ran and the brief that command points to. --json always carries it, as sent."
+SENT_HELP = "Show the recorded command and brief and the current contents of any guide files they reference. A single turn in --json includes these under sent."
 # hammer installs skills where a tool looks for them, and the tool loads them itself. What hammer gives a
 # turn is the brief and the files the brief points to, which --sent prints.
-SENT_NOTE = "That is all hammer gave the tool for this turn. The tool adds its own instructions, skills and tools, and hammer cannot see them."
+SENT_NOTE = "Guide files show their current contents and can change between turns. The tool adds its own instructions, skills and tools, and hammer cannot see them."
 
 
 MESSAGE_LIMIT_HELP = "How many messages agents may pass each other, as tasks, reports, questions and answers, before hammer holds the next ones until you let them carry on; 0 holds every one"
 DECISIONS_HELP = (
-    f"What hammer does with a request it cannot read by its rules. apply: ask its own agent, {store.SYSQ}, what was meant and take a reading that passes the checks. "
+    f"What hammer does with a request it cannot read by its rules. apply: ask its own agent, {store.SYSQ}, what was meant. Apply checked readings except assignments, which wait for you. "
     f"suggest: ask {store.SYSQ} and hold every reading for you. off: refuse the request and tell its agent why"
 )
 DECISIONS_SAID = {
@@ -251,7 +255,7 @@ def _parser():
     _add_agent_argument(retry)
     retry.add_argument("--new-session", action="store_true", help="Start a fresh session instead of continuing the recorded one.")
     retry.add_argument("--turn", type=_positive_count, metavar="N", help="Retry only if this is the turn the agent is blocked on.")
-    release = _add(commands, "release", "Clear a blocked agent without giving it its unfinished input again. Short for agent release.")
+    release = _add(commands, "release", "Unblock the agent, drop its input and end its shared task. Short for agent release.")
     _add_agent_argument(release)
     release.add_argument("--turn", type=_positive_count, metavar="N", help="Release only if this is the turn the agent is blocked on.")
     _add_agent_argument(_add(commands, "renew", "Start the agent's next turn in a fresh session built from its records. Short for agent renew."))
@@ -306,7 +310,7 @@ def _parser():
     access.add_argument("--restricted", dest="allow_all_tools", action="store_false", help="Keep each tool's own permission rules.")
     new.set_defaults(allow_all_tools=store.DEFAULT_ALLOW_ALL_TOOLS)
     new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
-    new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
+    new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after the tool reported this many compactions (default: 3).")
     new.add_argument("--message-limit", type=_count, default=store.DEFAULT_AGENT_MESSAGE_LIMIT, metavar="N", help=f"{MESSAGE_LIMIT_HELP} (default: {store.DEFAULT_AGENT_MESSAGE_LIMIT}).")
     new.add_argument("--decisions", choices=store.DECISIONS, default=store.DEFAULT_DECISIONS, help=f"{DECISIONS_HELP} (default: {store.DEFAULT_DECISIONS}).")
     new.add_argument("--agent-tools", choices=("on", "off"), default="on", help="Give agents hammer's tools for requests during a turn, where their AI tool supports them (default: on).")
@@ -363,7 +367,7 @@ def _parser():
     retry.add_argument("name", help="Agent name.")
     retry.add_argument("--new-session", action="store_true", help="Start a fresh session instead of continuing the recorded one.")
     retry.add_argument("--turn", type=_positive_count, metavar="N", help="Retry only if this is the turn the agent is blocked on.")
-    release = _add(actions, "release", "Clear a blocked agent without delivering its unfinished input again.")
+    release = _add(actions, "release", "Unblock the agent, drop its unfinished input and end any shared task it holds.")
     release.add_argument("campaign", help="Campaign name.")
     release.add_argument("name", help="Agent name.")
     release.add_argument("--turn", type=_positive_count, metavar="N", help="Release only if this is the turn the agent is blocked on.")

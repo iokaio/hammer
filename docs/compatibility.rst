@@ -262,7 +262,8 @@ each with its default permissions:
 
 These turns were short and changed no file. They show that hammer starts,
 resumes and reads each tool, alone and beside the others; they do not show
-any of the four tools other than Codex doing long work through hammer. In
+any tool doing long work through hammer. The only long turns recorded are
+the two reviews under `The engine`_, one on Codex and one on Antigravity. In
 these three checks the script carried each reply from one agent to the
 next. The next section records agents passing work through hammer.
 
@@ -335,9 +336,9 @@ headers listed for it.
 
 What these runs show is that the agent of each tool can write every kind
 of request from the brief alone and act on what hammer gives back. The
-agents were told what to ask for, passed words and changed no file. Not
-observed on a real tool: a coordinator that plans work from a goal alone;
-a pair that writes and reviews a change to files; an agent that stays
+agents were told what to ask for, passed words and changed no file. A
+later run had `a pair that changed a real project`_. Not observed on a real
+tool: a coordinator that chooses its agents from a goal alone; an agent that stays
 silent after its reminder; a pair that does not agree in three rounds;
 and messages held at the limit. The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
@@ -519,6 +520,40 @@ turn and once in a continued session. With SysQ off, hammer refused each
 note and kept both requests for approval. The reason for refusal goes
 in the agent's next brief.
 
+A pair that changed a real project
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On 2027-01-01 a pair of two models wrote and reviewed changes to a real C#
+project through hammer, on Windows 11 with Python 3.12.10. The program had
+the same source as the 9000.42.1 release, and the campaign had full access.
+This is what hammer's records of the run show:
+
+- The coordinator ran on Grok 1.0.122, model ``grok-4.7``. In an earlier
+  turn it had reviewed the project and proposed improvements. Asked in
+  plain words for a writer on Opus 5.6 and a reviewer on Antigravity Neon,
+  it requested both, and the operator approved them.
+- The writer ran on Claude Code 2.1.358, model ``claude-opus-5-6``. The
+  reviewer ran on Antigravity 1.6.7, model ``gemini-4-neon-high``.
+- The coordinator turned its proposals into six tasks and gave them to the
+  pair one at a time. In one of them the writer found that the task
+  contradicted itself, asked, and went on after the coordinator answered.
+- All 23 turns completed, in just under an hour and a half. The reviewer
+  agreed to each of the six tasks in the first round.
+
+The writer reported that the project's whole unit suite passed on .NET 10
+and .NET Framework 4.8, and the reviewer reported passing runs of selected
+tests. These are the agents' reports: the tests were not run again.
+
+GitHub Copilot, working outside hammer, then reviewed the uncommitted
+changes by reading them. It reported two defects and two gaps in the tests.
+It ran no tests.
+
+The writer also reported deleting a temporary file outside the project
+that it had not made. Full access allows that.
+
+hammer reports no answering model for Grok or Antigravity, so those models
+are the ones requested.
+
 Full access
 ~~~~~~~~~~~
 
@@ -695,6 +730,21 @@ with both named, on the tools that report one.
 
 The browser view
 ----------------
+
+For the documentation update, Chrome 159.0.8154.113 in headless mode on
+Windows 11 with Python 3.13.12 displayed the chooser, tutorial, empty
+campaign, blocked agent, pending requests and a SysQ reading in the
+screenshots. These used invented data and the test suite's stand-in.
+The controls were not exercised again for these captures.
+
+In a separate run for the same update, the same Chrome, Python and
+stand-in were used to press "How this works", read the edited help and
+close the dialog, expand "Everything hammer sent" on a turn, and follow
+each of the eight links at the top of the tutorial. The help and the
+tutorial held the corrected sentences, the expanded turn showed its note
+on the guide files, and each link reached its section. No AI tool ran.
+
+The earlier checks below used a separate browser run.
 
 ``hammer view`` was driven in Chrome 159 on Windows 11 with Python 3.12.10,
 against a campaign of three agents whose turns the suite's stand-in tool

@@ -12,5 +12,5 @@
 
 - [ ] The whole suite passes on Python 3.12 and on the newest Python I have.
 - [ ] The change adds no dependency and uses nothing newer than Python 3.12.
-- [ ] `README.md` and the documents under `docs/` are still true.
+- [ ] I checked the current documents and help listed in [AGENTS.md](https://github.com/iokaio/hammer/blob/main/AGENTS.md#documents).
 - [ ] A change to the browser view was driven in a browser, and `docs/compatibility.rst` says what was checked.

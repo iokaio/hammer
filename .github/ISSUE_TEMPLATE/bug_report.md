@@ -14,7 +14,7 @@ labels: bug
 
 ## The machine
 
-<!-- Paste the output of `hammer doctor`. Remove anything you would rather not publish, such as your user name in a path. -->
+<!-- Include the relevant lines from hammer doctor. Remove private paths, project details and credentials. -->
 
 ```text
 
@@ -22,6 +22,6 @@ labels: bug
 
 ## The turn, if one went wrong
 
-<!-- The reason `hammer campaign status NAME` shows for the agent. The turn's command.json and result.json help too, but read them first: they hold your prompt and the agent's reply. -->
+<!-- Give the reason from hammer campaign status NAME. See CONTRIBUTING.md for the turn records. Share only redacted excerpts. Keep the browser address private. -->
 
 <!-- Report a security problem privately instead: see SECURITY.md. -->

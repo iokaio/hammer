@@ -9,7 +9,7 @@ The first release.
 
 ### Starting out
 
-- `hammer` with no command opens a page in the browser. There you open a
+- In a terminal, `hammer` with no command opens a page in the browser. There you open a
   campaign or start one in any directory, chosen by folder or typed, and
   the same command then runs that campaign's turns. It asks nothing in the
   terminal: the first time an agent is added, the page asks which installed
@@ -27,8 +27,8 @@ The first release.
 - The page adds agents, takes queued input back with its text returned,
   says at the top when no engine is running and gives the command, and
   explains what Retry and Release do beside a blocked agent.
-- hammer keeps its data in `.hammer` beside the program, so one folder is
-  copied to move it and removed to remove it. `HAMMER_HOME` names another
+- By default hammer keeps settings and records in `.hammer` beside the
+  program. AI tools store sessions separately. `HAMMER_HOME` names another
   place, and a hammer installed with `pip` still uses `~/.hammer`. **An
   earlier copy kept its data in `~/.hammer`:** move that folder beside the
   program, or set `HAMMER_HOME` to it.
@@ -49,17 +49,17 @@ The first release.
   `hammer agent show` to see the calls, answers and resulting requests.
   `hammer doctor` reports support for new and resumed turns.
 - A coordinator may ask for a new agent and give work to an agent or to a
-  pair as a named task. Any agent may report on a task, ask an agent or the
-  operator a question, answer one, and record a decision in its own ledger.
-  hammer queues each as input for the agent it names and tells an agent
-  what it refused, and why.
+  pair as a named task. Campaign agents can report on their tasks, ask and answer
+  questions and record decisions in their own ledgers. hammer delivers
+  messages to the named agents and explains refusals.
 - A coordinator can give a list of tasks to the next free peer writers
   with `role: peer-writer` in `assign_task` or an `assign` block. Each
   handoff counts as one message and gets a separate turn. Only shared
   tasks marked `parallel: yes` may run together. **Work** and
   `hammer task list` show why tasks wait and who owes each answer.
-  Withdraw waiting work or a task with an idle writer there or with
-  `hammer task withdraw NAME N`.
+  Use `hammer task withdraw NAME N` for waiting work. For an open or
+  silent shared task, the writer must be idle with an empty inbox and
+  hammer must have read its last reply.
 - An engine that cannot start a turn because another hammer process holds
   a campaign's or an agent's records says so and tries again. Running
   turns go on.
@@ -74,17 +74,17 @@ The first release.
   and the page shows each as a card under the turn's reply and in
   the strip at the top. `approve` takes another tool or model than the
   request names.
-- A task owes a report. An agent that ends a turn without one is reminded
-  once; after that the task is marked silent and whoever gave it is told,
-  as it is when the agent's turn fails. `hammer task list` and "Work" on
-  the page show every task.
+- A completed turn without a report or question can trigger a reminder.
+  A question resets it. After a second omission hammer marks the task
+  silent. It tells the assigning agent about silence and failed turns.
+  `hammer task list` and "Work" on the page show every task.
 - A peer writer and a peer reviewer of one pair set are a pair. hammer
   passes the writer's report to the reviewer and the reviewer's changes
   back, for up to three rounds, and then gives both positions to whoever
   gave the task.
-- After 30 messages between agents, hammer holds the next ones until
+- By default, after 30 messages between agents, hammer holds the next ones until
   `hammer request carry-on` or the button on the page. `hammer campaign
-  new --message-limit N` and `hammer campaign limit NAME N` set the number.
+  new NAME --message-limit N` and `hammer campaign limit NAME N` set the number.
 - **New campaigns start with full access.** Agents can run commands and
   change files as you outside the project without confirmation. Codex runs
   without its sandbox. Choose Restricted or use `hammer campaign new NAME
@@ -96,8 +96,6 @@ The first release.
   `hammer-pair`, and gives an agent the one for its role with each turn, as
   a file its brief points to. A coordinator's brief lists the campaign's
   agents, its tasks and the requests that wait.
-- `hammer agent show --sent` and "Everything hammer sent" on the page also
-  show the files a brief points to.
 
 ### When an agent promises a request
 
@@ -114,7 +112,7 @@ The first release.
 ### When hammer cannot read a request
 
 - hammer has an agent of its own, SysQ. When a request block's form is
-  wrong, or a completed turn owed a report and made none, hammer asks SysQ
+  wrong, or a completed turn owed a report and made none, hammer can ask SysQ
   what the agent meant before it refuses or reminds. SysQ answers with
   the request as it should have been written, and hammer takes the answer
   only if it passes every check the agent's own request would pass, keeps
@@ -125,9 +123,9 @@ The first release.
 - A campaign's `decisions` setting is `apply` by default: a reading that
   passes is carried out, except that new work waits for you, as a new
   agent and a question put to you always do. `suggest` makes every
-  reading wait, and `off` asks SysQ nothing. `hammer campaign new
-  --decisions` and `hammer campaign decisions NAME off|suggest|apply` set
-  it. The page shows the setting and cannot change it.
+  reading wait, and `off` asks SysQ nothing. Set the policy with
+  `hammer campaign new NAME --decisions off|suggest|apply` or
+  `hammer campaign decisions NAME off|suggest|apply`. The page shows the setting and cannot change it.
 - `hammer request apply NAME N` acts on a request as SysQ read it, and
   `hammer request keep NAME N` ends it as it was written. The page has
   both on the request's card, which shows the reading, SysQ's reason, the
@@ -138,11 +136,11 @@ The first release.
   `sys-q` or have that role.** A campaign that already has such an agent
   keeps it, and hammer then asks nothing there.
 - SysQ runs in a folder of its own, in a fresh session at every turn, and
-  its tools never act without asking. You cannot send it input; `hammer
-  agent note NAME sys-q "..."` tells it how you want unclear requests
-  read.
+  with restricted access. Its tool keeps its own permission rules.
+  You cannot send SysQ input. Once hammer has added it, use
+  `hammer agent note NAME sys-q "..."` to guide its readings.
 - New states of a request: `deciding`, `suggested` and `nothing`. `hammer
-  request list --json` and the page's data have `suggested`, `deciding`
+  request list NAME --json` and the page's data have `suggested`, `deciding`
   and `decisions`, and a request's record keeps the block as written and
   how it was read.
 - A turn read again after its reminder is no longer taken for a second
@@ -192,15 +190,14 @@ The first release.
   directory. They refuse, listing the choices, when there are several.
 - `hammer agent show` prints a turn, with `--output` what the tool did,
   with `--list` every turn and the queued input, with `--ledger` the notes.
-  With `--sent` it prints everything hammer gave the tool for the turn:
-  the command it ran and the brief that command points to.
+  With `--sent` it shows the recorded command and brief, plus the current
+  contents of the guides the brief names, as does **Everything hammer sent**.
   `hammer agent withdraw` takes queued input back.
 - `--json` on `status` and `show` prints what the page reads. Every action
   of the page has a command, and `hammer --help` has a section for scripts
   with the exit statuses.
-- A command that succeeds names the next one. A command refused for want of
-  a setting names the command that sets it. `hammer run` prints the first
-  lines of each reply.
+- Setup commands suggest what to run next and how to set missing values.
+  `hammer run` prints the first lines of each reply.
 
 ### The AI tools
 
@@ -266,15 +263,16 @@ The first release.
 
 ### Running agents
 
-- `hammer run` runs each agent's queued input as one turn of its AI tool,
-  continues the agent's session from turn to turn, and blocks an agent with
+- `hammer run` normally groups an agent's queued input into one turn. A shared
+  task gets its own turn. hammer resumes sessions and blocks an agent with
   the reason when a turn fails, runs too long, is interrupted or is refused.
 - A turn left running by an engine that stopped is recorded as interrupted
   by the next engine. `hammer campaign status` says whether an engine is
   running and what a cut-off turn needs.
 - An agent's session is replaced by a fresh one, built from its records and
-  the decisions noted for it, after 40 turns or 3 compactions, when the
-  agent's tool is changed, or when asked for.
+  the decisions noted for it. By default renewal follows 40 turns or 3
+  reported compactions. A change of tool or an explicit request can
+  also start a fresh session.
 - The tool and model of each role come from `config.toml`, which
   `hammer config set` and the browser view change without losing its
   comments.

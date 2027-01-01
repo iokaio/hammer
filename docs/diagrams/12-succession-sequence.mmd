@@ -5,8 +5,8 @@ sequenceDiagram
     participant S as Fresh session
     Note over E: The session has run 40 turns,<br/>or was compacted 3 times,<br/>or the operator asked
     O->>R: hammer agent note: a decision<br/>and its reason, at any time
-    E->>R: read the first turn's input, the ledger,<br/>and every turn's input, reply and outcome
-    R-->>E: the exact text, not a summary
+    E->>R: read the first turn's input, the ledger,<br/>the latest five turns and the opening<br/>words of every earlier turn
+    R-->>E: text from the records,<br/>none of it summarized by a model
     E->>S: a new session whose brief holds that context,<br/>the paths of the full turn records,<br/>and this turn's input
     S-->>E: its session identity and its reply
     E->>R: the fresh session is now the agent's session,<br/>and the counts start again
