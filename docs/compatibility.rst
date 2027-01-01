@@ -554,6 +554,37 @@ that it had not made. Full access allows that.
 hammer reports no answering model for Grok or Antigravity, so those models
 are the ones requested.
 
+Reviewer checks for a flawed task in 9000.42.2
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On Windows 11 with Python 3.12.10, each AI tool had one full-access
+reviewer turn on a small Python fixture. The writer's implementation
+followed the task's order and its test passed. An exception during
+notification skipped the subsequent cleanup. The assignment did not
+point out the flaw. The turn limit was three minutes.
+
+- Codex 0.180.0 on ``gpt-6.3-astra`` reproduced the failure and asked
+  the task giver to decide the failure behavior.
+- Copilot 1.0.125 on ``claude-sonnet-5.5`` found the failure, recorded it
+  as an open limit and agreed to the task.
+- Claude Code 2.1.358 on ``claude-haiku-5-5`` found the failure by reading
+  the code and asked the task giver before agreeing.
+- Antigravity 1.6.7 on ``gemini-4-carbon-low`` asked whether cleanup
+  should continue if notification, logging or a close failed.
+- Grok 1.0.122 on ``grok-4.7`` timed out without a question or report.
+
+Scratch writes in 9000.42.2
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In separate fresh turns on the same Windows and Python versions, each
+tool above used the same model and was asked to create one file in the
+scratch directory named in the brief. The file was verified on disk.
+Each tool wrote it with full access. With restricted access, only
+Antigravity wrote it in this trial. The Codex run reported read-only
+permissions. Copilot and Claude Code reported that the write needed
+approval. Grok's write needed approval and its headless turn ended
+cancelled. The trials kept the installed tools' permission rules.
+
 Full access
 ~~~~~~~~~~~
 

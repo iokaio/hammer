@@ -41,7 +41,7 @@ EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
 # Actions that address an assignment or another request by number, or reset the campaign count.
-REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on", "withdraw-task")
+REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on", "withdraw-task", "accept-limit", "notice-seen")
 ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", *REQUEST_ACTIONS, "allow-tools", "agent-tools")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
@@ -159,6 +159,8 @@ def state(campaign):
         "agents": agents,
         # What agents asked for that waits for the operator, the messages held at the limit, and the work they gave each other.
         "requests": requests.summary(campaign),
+        "task_limits": requests.limits(campaign),
+        "outside_notices": [notice for notice in requests.outside_notices(campaign) if not notice["seen"]],
         # A command or another page may have changed access since this viewer opened.
         "allow_all_tools": current.allow_all_tools,
         "agent_tools": current.agent_tools,
@@ -352,7 +354,7 @@ def _correction(log, number, entry):
         return None
     tool = entry["tool"]
     key = {"add_agent": "name", "assign_task": "task", "report_task": "task", "answer_question": "question",
-           "ask_question": "text", "add_note": "text"}.get(tool)
+           "ask_question": "text", "add_note": "text", "record_limit": "text"}.get(tool)
     asked = entry["arguments"]
     subject = _plain(asked.get(key))
     for index, later in enumerate(log[number:], number + 1):
@@ -622,6 +624,14 @@ def decide(campaign, action, number=None, text="", tool="", model=""):
     """Decide what an agent asked for, as the hammer request command of the same name does; return what to tell the operator."""
     if action == "carry-on":
         return requests.carry_on(campaign)
+    if action == "accept-limit":
+        if number is None:
+            raise store.StoreError("name the limit to accept, by its number")
+        return requests.accept_limit(campaign, number)
+    if action == "notice-seen":
+        if number is None:
+            raise store.StoreError("name the notice to mark seen, by its number")
+        return requests.mark_notice_seen(campaign, number)
     if number is None:
         raise store.StoreError(f"name the request to {action}, by its number")
     if action == "withdraw-task":

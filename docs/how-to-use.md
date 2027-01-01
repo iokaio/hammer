@@ -597,10 +597,11 @@ request work either way.
 | --- | --- | --- | --- |
 | `add-agent` | A new agent with a name and a role | A coordinator | Waits for you to approve or decline |
 | `assign` | Work for an agent, a pair or the next free peer writer | A coordinator | Queues named work or adds a shared task to the list. Each task owes a report. |
-| `report` | The outcome of a task | Any agent | Queues it for whoever gave the task |
+| `report` | The outcome of a task, with any new or resolved limits | The agent holding the task | Relays the report and records the limits |
 | `ask` | A question for an agent or for you | Any agent | Queues it for the agent, or waits for your answer |
 | `answer` | The answer to another agent's question | Any agent | Queues it for the agent that asked |
 | `note` | A decision and its reason | Any agent | Adds it to the agent's own ledger |
+| `limit` | A gap, risk, missing check or deferral | A coordinator | Records an open limit |
 
 When asking for a pair, you can name the tools and models in ordinary
 words. The coordinator can look up model names or read them in the guide
@@ -739,6 +740,10 @@ and passes the reviewer's changes back, for up to three rounds. When the
 reviewer agrees the task is done; after three rounds without agreement
 both positions go to whoever gave the task.
 
+The reviewer questions the task as well as the implementation. When a
+problem needs a change to the task, the reviewer asks the agent who gave it.
+A blocked report can stop the task in the first round and explain why.
+
 ```sh
 hammer agent add notes writer --role peer-writer --set default
 hammer agent add notes reviewer --role peer-reviewer --set default
@@ -746,6 +751,40 @@ hammer agent add notes reviewer --role peer-reviewer --set default
 
 All agents work in the one workspace, so a coordinator is told to give
 writers work on different files.
+
+#### Open limits
+
+Writers and reviewers can list what is missing, unsafe, untested or deferred
+in a report. A coordinator can file a limit directly for a task or for the
+campaign. hammer assigns each limit a number and records who reported it,
+when and on which task.
+
+Open **Open limits** under Agents on the page, or run `hammer limit list notes`.
+A later task closes a limit by number in the completed report. For a pair, the
+reviewer includes the number when agreeing. If you accept the gap, press
+**Accept limit** or run `hammer limit accept notes N` with its number. **Limit
+history** and `hammer limit list notes --all` include closed and accepted
+limits and their dispositions.
+
+#### Outside-change notices
+
+If an agent reports a change outside the project in a report, question or
+standalone disclosure, the notice appears at the top of the campaign page.
+Read it there or run `hammer notice list notes`. Press **Mark seen** or run
+`hammer notice seen notes N` to remove it from the unread list. Use
+`hammer notice list notes --all` to see it again. Answering a question
+leaves its notice unread until you mark it seen.
+
+Every turn's brief gives a scratch folder within the hammer home for
+temporary files. Agents are told to use it and to leave existing files
+outside the project alone. hammer keeps each scratch folder with its turn
+and never deletes it. Run `hammer scratch list notes` to see the bytes each
+folder holds and the total, or add `--json`. The command changes nothing. It
+does not follow links out of a scratch folder and says so when something could
+not be measured. Turns from before scratch folders have none and are not
+listed. You may delete a folder's files yourself when you no longer need
+them. With full access, hammer cannot prevent an
+outside change or know about one the agent does not report.
 
 #### Shared tasks
 

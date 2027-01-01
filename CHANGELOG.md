@@ -10,6 +10,15 @@ What the first pair run on a real project showed was missing.
 - On Windows, the page and `hammer status` show the load of running turns
   by agent and for the campaign. The page and `hammer agent show` show the
   peak recorded with a finished turn.
+- Reports can carry numbered open limits. A coordinator can record a limit
+  directly. Limits stay open until a later task closes them or the operator
+  accepts them. The page and `hammer limit list` keep their history available.
+- Reviewers check the task itself and raise flaws with whoever gave it.
+  Coordinator assignments name the failure cases that matter.
+- Turns have a scratch folder. Agents can disclose changes outside the
+  project in reports, questions or standalone notices that stay visible
+  until the operator marks them seen. `hammer scratch list` shows what the
+  scratch folders keep; hammer never deletes them.
 
 ## 9000.42.1, 2027-01-01
 

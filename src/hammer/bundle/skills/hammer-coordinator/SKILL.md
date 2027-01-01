@@ -91,6 +91,8 @@ The text is the agent's whole brief: it sees nothing else of yours. Include:
 - the result wanted, and how the agent can tell that it is reached;
 - the files or folders it may change, and what it must leave alone;
 - the checks to run, and the ones it must not skip;
+- the failure cases that matter, such as a failed dependency, a callback that
+  throws, incomplete cleanup or untrusted input;
 - what to put in the report.
 
 All agents work in the same directory. Never let two tasks that are open at
@@ -143,8 +145,28 @@ a limit until the operator lets the agents carry on. A request of yours may
 come back as "its message waits". Nothing is lost and there is nothing for you
 to do. Do not repeat the request.
 
+## Open limits
+
+An open limit is something known to be missing, unsafe, untested or deferred.
+Agents state them in their reports, and the brief lists those still open.
+Defer nothing in your head or only in a note: record it with a request of
+kind limit, naming the task it belongs to when there is one. You cannot accept
+a limit: that is the operator's. Each limit stays open until the operator
+accepts it or a later task closes it.
+
+Claim no more in a reply than the reports support. Do not call work finished,
+safe or tested where a report or an open limit says otherwise.
+
+## Temporary files and outside changes
+
+Keep temporary files in the scratch folder named in your brief. Never delete
+or overwrite anything outside the project that you did not create. Disclose a
+change outside the project and your scratch folder on a report or question, or
+make a request of kind outside-change by itself. The operator sees a notice.
+
 ## Finish
 
 When the goal is met, say so in your reply, in plain prose: what was done, how
-it was checked, and what is left or uncertain. Make no request in that reply.
+it was checked, and what is left or uncertain, naming every limit still open.
+Make no request in that reply.
 If the goal cannot be met, say what stands in the way and what you recommend.

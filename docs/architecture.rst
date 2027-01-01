@@ -370,11 +370,37 @@ operator, wait for the operator. A named task, a report, a question to another
 agent and an answer are carried out by queueing input for the agent named,
 exactly as ``hammer agent send`` would, and a note is added to the sender's
 own ledger. No request changes what tools may do, another agent's tool or
-model, or a limit, and none stops, retries or releases a turn. Every input
+model, or the message limit, and none stops, retries or releases a turn. Every input
 queued because an agent asked counts against the campaign's limit, 30 by
 default; at the limit such inputs wait until the operator lets the agents
 carry on. Reading a turn's requests twice changes nothing, so an engine
 stopped between recording a turn and reading its reply loses none.
+
+Open limits are kept in one campaign file, ``limits.json``, each keyed by a
+stable number. A report publishes its closures and its new limits together in
+one write under the requests lock, and the operator's acceptance is one write
+under the same lock, so an interruption leaves the old list or the new one,
+never a mix. The request and its index identify each new record on replay, and
+the closing request identifies a closure already made.
+Closing a limit links the later assignment and the report that completed it.
+Only operator actions can accept a limit, through the command or the page.
+The coordinator's brief reads the current open records on every turn, with an
+excerpt and a pointer to the full snapshot when there are more than ten. The
+snapshot, ``open-limits.md``, is replaced atomically and refreshed at every
+brief once it exists.
+
+An outside-change disclosure on a report, question or standalone request
+becomes a notice under that request's number. The page and command read it
+without opening a turn. Marking it seen updates the original request under
+the requests lock and keeps its delivery and answer state.
+
+Each turn's records hold a ``scratch`` folder, made before the turn takes its
+input and named in the brief. hammer keeps it with the turn and never deletes
+it. ``hammer scratch list`` measures the ordinary files in every such folder
+and reports agent, turn, path and bytes with a campaign total. It reads only,
+follows no link or junction out of a folder and names anything it could not
+measure. Turns made before scratch folders have none and are left out. The
+size of a turn still running can change between two reads.
 
 An assignment with ``role: peer-writer`` creates a waiting task in request
 order. After scheduling queued input, a campaign engine uses free slots
@@ -542,7 +568,11 @@ A pair is a peer writer and a peer reviewer in one pair set. Given a task,
 the writer does it and reports; the engine sends the task and the report to
 the reviewer, who agrees, which ends the task, or asks for changes, which
 returns it to the writer. After three rounds without agreement both of
-their last statements go to whoever gave the task. The skill
+their last statements go to whoever gave the task. Every reviewer's brief
+asks them to question the task itself, including its failure paths and
+missing tests. A question about a flawed brief goes to the task giver
+through the existing question route. A blocked report ends the task and
+goes directly to the giver. The skill
 ``hammer-pair`` carries the judgment: what a report must say, that the
 reviewer judges the files and changes nothing, and that neither agrees to
 end the rounds. The engine carries the mechanics: whose turn it is and how
