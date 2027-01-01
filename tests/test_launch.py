@@ -339,6 +339,16 @@ class OtherProviderOutputTests(unittest.TestCase):
         self.assertEqual((result.session, result.reply, result.exit_code), (None, None, 1))
         self.assertIn("usage balance exhausted", result.errors[0])
 
+    def test_a_session_that_is_not_text_is_no_session(self):
+        # A record may hold anything. A number where the session's name belongs must not reach the agent's record.
+        lines = ['{"type": "thread.started", "thread_id": 12345}', '{"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}', '{"type": "turn.completed"}']
+        found = launch.read_turn("codex", "\n".join(lines))
+        self.assertEqual((found.session, found.reply, found.exit_code), (None, "ok", 0))
+        lines[0] = '{"type": "thread.started", "thread_id": ["a", "b"]}'
+        self.assertIsNone(launch.read_turn("codex", "\n".join(lines)).session)
+        lines[0] = '{"type": "thread.started", "thread_id": "0198-abc"}'
+        self.assertEqual(launch.read_turn("codex", "\n".join(lines)).session, "0198-abc")
+
     def test_a_grok_turn_reports_its_session_and_reply_and_no_model(self):
         # Recorded on 1.0.122, with paths, identifiers and signatures replaced. The turn asked for the model
         # grok-4.7; the usage record names what it was billed under, which is not a name to compare with it.

@@ -388,7 +388,7 @@
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
         <dt>Agent</dt><dd>A named worker in the campaign. Everything it does is done in turns.</dd>
-        <dt>Role</dt><dd>What an agent is for. Today a role decides only which tool and model the agent's turns ask for; Roles and models sets them.</dd>
+        <dt>Role</dt><dd>What an agent is for. A role decides which tool and model the agent's turns ask for, which Roles and models sets, and what the agent may ask hammer for: only a coordinator may ask for agents and give tasks, and a peer writer and a peer reviewer of one set work as a pair.</dd>
         <dt>Turn</dt><dd>One run of the AI tool: the agent is given its queued input, works, and replies. hammer records the input, everything the tool printed, and the reply.</dd>
         <dt>Queued</dt><dd>Input that waits for the agent's next turn. Several waiting inputs are given together in one turn.</dd>
         <dt>Engine</dt><dd>The running <code data-command="run NAME"></code> command, which starts the turns. This page can be open without one.</dd>
@@ -2072,8 +2072,9 @@
       const answer = await ask("/api/settings", { scope: settings.scope, changes: changes, seen: seen });
       // What was sent is what the file holds now. Anything typed since then is a new change.
       settings.fields.forEach((item) => { if (item.key in changes) item.was = changes[item.key]; });
-      // The form that adds an agent reads again what its role still needs.
+      // The form that adds an agent reads again what its role still needs, and so does the card of an agent that was asked for.
       adding.key = null;
+      listed = "";
       const failed = await loadSettings();
       settingsSaid(failed ? answer.message + " The panel could not be read again (" + failed + "), so it shows what you saved; close and open it to read the files." : answer.message, !!failed);
       refresh();

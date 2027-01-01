@@ -127,7 +127,7 @@ when hammer cannot read a request by its rules:
 the words used here:
   campaign  a project: one directory, its workspace, with the agents that work on it
   agent     a named worker in a campaign; everything it does is done in turns
-  role      what an agent is for; today a role decides only which tool and model its turns ask for
+  role      what an agent is for; it decides which tool and model its turns ask for, and what the agent may ask hammer for
   turn      one run of the AI tool: the agent is given its queued input, works, replies, and hammer records it
   session   the tool's own memory of the conversation; an agent's turns continue one session until hammer
             starts a fresh one from the agent's records
@@ -321,7 +321,7 @@ def _parser():
     chosen.add_argument(
         "--role",
         choices=store.AGENT_ROLES,
-        help="What the agent is for. Today a role decides only which tool and model its turns ask for, as config.toml sets them; what the agent does comes from the input you send it.",
+        help="What the agent is for. A role decides which tool and model its turns ask for, as config.toml sets them, and what the agent may ask hammer for: only a coordinator may ask for agents and give tasks. What the agent does comes from the input you send it.",
     )
     chosen.add_argument("--profile", help="Or a profile from config.toml that names a tool and model.")
     add.add_argument("--set", dest="pair_set", metavar="NAME", help=f"Pair set of a peer-writer or peer-reviewer (default: {store.DEFAULT_SET}).")
@@ -641,7 +641,12 @@ def _config(args):
         target = Path(files[-1])
         if value is not None and not campaign and not target.exists():
             # The first value goes into a file that explains every setting.
-            store.create_configuration(home)
+            try:
+                store.create_configuration(home)
+            except store.StoreError:
+                if not target.exists():
+                    raise
+                # Another hammer wrote the file between the look and the write: the value goes into that one.
         before = target.read_bytes() if target.exists() else None
         path = store.set_values(target, {args.key: value})
         if (target.read_bytes() if target.exists() else None) == before:
@@ -1007,7 +1012,8 @@ def _only_agent(campaign, name=None):
     """Return the agent named, or the campaign's only agent."""
     if name:
         return store.read_agent(campaign, name)["name"]
-    names = [agent["name"] for agent in store.agents(campaign)]
+    # hammer's own agent is never the one meant: it takes no input and is named when it is wanted.
+    names = [agent["name"] for agent in store.agents(campaign) if not store.is_system(agent)]
     if len(names) == 1:
         return names[0]
     if not names:
@@ -1098,7 +1104,8 @@ def _run(args):
     if not agents:
         print(f"This campaign has no agents. Add one: hammer agent add {campaign.name} AGENT --role {store.ROLES[0]}")
     elif not blocked and all(before.get(agent["name"]) == agent["turns"] for agent in agents):
-        print(f'No turn ran: no agent had queued input. Give one work: hammer agent send {campaign.name} {agents[0]["name"]} "what to do"')
+        mine = [agent["name"] for agent in agents if not store.is_system(agent)]
+        print(f'No turn ran: no agent had queued input. Give one work: hammer agent send {campaign.name} {mine[0] if mine else "AGENT"} "what to do"')
     return 1 if blocked else 0
 
 
@@ -1230,7 +1237,13 @@ def _start(args):
             while True:
                 time.sleep(1)
         print(f"Running its turns as input is queued, until you press Ctrl+C. The command for this campaign alone: hammer run {campaign.name} --view", flush=True)
-        engine.Engine(campaign).run(watch=True)
+        try:
+            engine.Engine(campaign).run(watch=True)
+        except engine.EngineError as exc:
+            # Another engine took the campaign first, or its record is another machine's: the page is still of use.
+            print(f"hammer: {exc}. This serves the page alone, until you press Ctrl+C.", file=sys.stderr, flush=True)
+            while True:
+                time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
@@ -1491,6 +1504,10 @@ def main(argv=None):
             return 1
         except EOFError:
             print("\nhammer: the question could not be answered here; nothing more was changed", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            # Ctrl+C at a question, or in a command that waits: a sentence, not a traceback.
+            print("\nhammer: stopped; nothing more was changed", file=sys.stderr)
             return 1
 
     try:

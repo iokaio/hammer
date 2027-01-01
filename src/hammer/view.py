@@ -193,7 +193,8 @@ def whole_path(path):
     started. On Windows that takes a drive: ``\\work`` is not whole, though
     Python 3.12 calls it absolute and Python 3.13 does not.
     """
-    given = Path(os.path.expanduser(path)) if isinstance(path, str) and path else None
+    # A character below a space is in no path a person chooses, and a NUL makes the system's calls raise.
+    given = Path(os.path.expanduser(path)) if isinstance(path, str) and path and not any(ord(character) < 32 for character in path) else None
     if given is None or not given.is_absolute():
         raise store.StoreError("give the whole path of a directory, for example the one shown when this page opened")
     return Path(os.path.abspath(given))
@@ -461,7 +462,7 @@ def add(campaign, name, role, pair_set=None, tool=None, model=None):
     if tool or model:
         stale = "nothing was saved. Look at the form again and add the agent"
         store.check_agent_name(name)
-        if store.agent_directory(campaign, name).exists():
+        if store.has_agent(campaign, name):
             raise store.StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
         now = needs(campaign, role, pair_set or None)
         if tool and now["tool"] and tool != now["tool"]:

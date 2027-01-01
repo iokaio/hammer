@@ -188,8 +188,10 @@ On each of the five tools a new turn and a resumed turn have run through
 `hammer ask`: Copilot CLI 1.0.125, Claude Code 2.1.358, Codex 0.180.0,
 Antigravity 1.6.7 and Grok 1.0.122. The five have also run in one campaign,
 each agent on a different tool under one engine, and each tool's reply has
-been handed to the next tool as its input. Those turns were short; only
-Codex has done long work through hammer.
+been handed to the next tool as its input. Those turns were short. Long
+work through hammer has been done by Codex, which reviewed this
+repository several times, and by Antigravity, which reviewed it once in a
+turn of nearly ten minutes; both only read.
 [Compatibility](docs/compatibility.rst) lists what is verified on which
 versions, and `python tools/live_check.py --model TOOL=MODEL` repeats the
 checks on the tools you have.

@@ -90,6 +90,44 @@ class CampaignTests(StoreCase):
         with self.assertRaisesRegex(store.StoreError, "is not a directory"):
             store.create_campaign(self.home, "other", self.workspace / "missing")
 
+    def test_a_directory_left_by_a_creation_that_was_stopped_does_not_keep_the_name(self):
+        # Stopped after making the directories and before writing the record: nothing lists it, and it must not refuse its name for good.
+        (self.home / "campaigns" / "work" / "agents").mkdir(parents=True)
+        self.assertEqual(store.campaigns(self.home), [])
+        campaign = self.campaign()
+        self.assertEqual(store.campaigns(self.home), ["work"])
+        # A directory that holds a file is somebody's, whatever it lacks.
+        (self.home / "campaigns" / "other").mkdir()
+        (self.home / "campaigns" / "other" / "notes.txt").write_text("kept", encoding="utf-8")
+        with self.assertRaisesRegex(store.StoreError, "already exists"):
+            store.create_campaign(self.home, "other", self.workspace)
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+        (store.agent_directory(campaign, "alpha") / "inbox").mkdir(parents=True)
+        self.assertFalse(store.has_agent(campaign, "alpha"))
+        store.add_agent(campaign, "alpha", "main")
+        self.assertEqual([agent["name"] for agent in store.agents(campaign)], ["alpha"])
+
+    def test_of_several_who_add_an_agent_of_one_name_at_once_one_succeeds_and_the_others_are_refused(self):
+        self.profiles('[profiles.main]\nprovider = "copilot"\nmodel = "model-a"\n')
+        campaign = self.campaign()
+        outcomes, start = [], threading.Barrier(6)
+
+        def add():
+            start.wait()
+            try:
+                store.add_agent(campaign, "alpha", "main")
+                outcomes.append("added")
+            except store.StoreError as exc:
+                outcomes.append(str(exc))
+
+        threads = [threading.Thread(target=add) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(outcomes), ["added"] + ["an agent named alpha already exists in campaign work"] * 5)
+        self.assertEqual(store.read_agent(campaign, "alpha")["status"], "idle")
+
     def test_an_unknown_campaign_names_the_ones_that_exist(self):
         self.campaign()
         with self.assertRaisesRegex(store.StoreError, "no campaign named other .*campaigns there: work"):

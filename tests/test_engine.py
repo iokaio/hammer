@@ -493,6 +493,22 @@ class RecoveryTests(EngineCase):
         agent.update(before, status="running", blocked=None, running={"turn": agent["turns"], "started": store.now()})
         store.write_agent(campaign, agent)
 
+    def test_an_engine_for_one_agent_leaves_the_unread_reply_of_another_for_an_engine_for_all(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.add_agent(campaign, "beta", "main")
+        self.send_and_run(campaign, "say: one")
+        read = store.turn_directory(campaign, "alpha", 1) / "requests.json"
+        self.assertTrue(read.exists())
+        read.unlink()  # The engine stopped after it recorded the result and before it read the reply.
+        store.queue(campaign, "beta", "say: two")
+
+        stand_in.make_engine(campaign, self.state, only=("beta",)).run()
+        self.assertEqual((self.agent(campaign, "beta")["turns"], read.exists()), (1, False))
+
+        self.run_engine(campaign)
+        self.assertTrue(read.exists())
+
     def test_a_recorded_failure_still_blocks_the_agent_and_keeps_its_session(self):
         campaign = self.campaign()
         store.add_agent(campaign, "alpha", "main")
@@ -772,6 +788,22 @@ class LockTests(EngineCase):
         with engine.Lock(campaign):
             holder = json.loads((campaign.directory / "engine.lock").read_text(encoding="utf-8"))
             self.assertEqual(holder["pid"], os.getpid())
+
+    def test_a_record_whose_process_number_now_belongs_to_another_program_is_not_a_running_engine(self):
+        campaign = self.campaign()
+        with engine.Lock(campaign):
+            self.assertTrue(engine.holder(campaign)["running"])
+            # Looking does not disturb the engine: it still holds the campaign.
+            with self.assertRaises(engine.EngineError):
+                engine.Lock(campaign).__enter__()
+        # An engine that was killed leaves its record and its guard file. The record names a process that is
+        # alive, this one, as it would after the number was given to another program; nothing holds the guard.
+        self.record(campaign, os.getpid())
+        (campaign.directory / "engine.guard").touch()
+        self.assertEqual((engine.holder(campaign)["here"], engine.holder(campaign)["running"]), (True, False))
+        with engine.Lock(campaign):
+            self.assertTrue(engine.holder(campaign)["running"])
+        self.assertEqual((process.alive(0), process.alive(-1), process.alive(os.getpid())), (False, False, True))
 
     def test_of_two_engines_that_find_a_dead_holder_only_one_takes_the_campaign(self):
         campaign = self.campaign()

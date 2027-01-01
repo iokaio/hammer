@@ -13,6 +13,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -164,9 +165,14 @@ def read_state(path, kind):
 def write_state(path, kind, data):
     """Replace a state file whole, so a reader never sees half of it."""
     path = Path(path)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary = _temporary(path)
     temporary.write_text(json.dumps({"format": kind, "version": VERSION, **data}, indent=2) + "\n", encoding="utf-8")
     _retrying(lambda: os.replace(temporary, path))
+
+
+def _temporary(path):
+    """Return where a file is written before it takes its name: a name no other process or thread of hammer uses."""
+    return path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
 def take_guard(path):
@@ -223,9 +229,23 @@ def agent_lock(campaign, name):
 
 def _publish(path, data):
     """Put a finished file in place under its final name; a reader never sees part of it."""
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary = _temporary(path)
     temporary.write_bytes(data)
     _retrying(lambda: os.replace(temporary, path))
+
+
+publish = _publish
+
+
+def _claim(directory, state, taken):
+    """Refuse to make something whose directory is in use. Call it while holding the guard of everything of its kind.
+
+    A directory with no state file and no file of any kind inside it was
+    left by a creation that was stopped before it wrote one. It is used, so
+    that its name is not lost for good.
+    """
+    if (directory / state).exists() or (directory.exists() and any(entry.is_file() for entry in directory.rglob("*"))):
+        raise StoreError(taken)
 
 
 def ordinal(number):
@@ -327,9 +347,15 @@ def create_campaign(
         agent_message_limit,
         decisions,
     )
-    if campaign.directory.exists():
-        raise StoreError(f"a campaign named {name} already exists in {campaign.home}")
-    (campaign.directory / "agents").mkdir(parents=True)
+    campaign.home.mkdir(parents=True, exist_ok=True)
+    with _held(campaign.home / "campaigns.guard", f"the campaigns of {campaign.home}"):
+        _claim(campaign.directory, "campaign.json", f"a campaign named {name} already exists in {campaign.home}")
+        (campaign.directory / "agents").mkdir(parents=True, exist_ok=True)
+        _write_campaign(campaign, name, concurrency, allow_all_tools, renew_after_turns, renew_after_compactions, agent_message_limit, decisions)
+    return campaign
+
+
+def _write_campaign(campaign, name, concurrency, allow_all_tools, renew_after_turns, renew_after_compactions, agent_message_limit, decisions):
     write_state(
         campaign.directory / "campaign.json",
         CAMPAIGN_FORMAT,
@@ -348,7 +374,6 @@ def create_campaign(
             },
         },
     )
-    return campaign
 
 
 _ABSENT = object()
@@ -981,10 +1006,6 @@ def add_agent(campaign, name, profile_name=None, role=None, set_name=None, syste
             raise StoreError("a pair set goes with a peer role, not with a profile")
         profile(campaign, profile_name)
     directory = agent_directory(campaign, name)
-    if directory.exists():
-        raise StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
-    (directory / "inbox").mkdir(parents=True)
-    (directory / "turns").mkdir()
     agent = {
         "name": name,
         # Exactly one of these two says where the agent's tool and model come from.
@@ -1007,7 +1028,12 @@ def add_agent(campaign, name, profile_name=None, role=None, set_name=None, syste
         "session_compactions": 0,
         "renew": False,
     }
-    write_agent(campaign, agent)
+    # Two commands, or two requests of the page, may add an agent of one name at once: one of them is refused.
+    with _held(campaign.directory / "agents.guard", f"the agents of campaign {campaign.name}"):
+        _claim(directory, "agent.json", f"an agent named {name} already exists in campaign {campaign.name}")
+        (directory / "inbox").mkdir(parents=True, exist_ok=True)
+        (directory / "turns").mkdir(exist_ok=True)
+        write_agent(campaign, agent)
     return agent
 
 
@@ -1045,6 +1071,11 @@ def read_agent(campaign, name):
         known = ", ".join(sorted(entry.name for entry in root.iterdir() if (entry / "agent.json").exists())) if root.is_dir() else ""
         raise StoreError(f"no agent named {name} in campaign {campaign.name}; agents there: {known or 'none'}")
     return _read_agent_file(path, name)
+
+
+def has_agent(campaign, name):
+    """True when the campaign has an agent of this name: a directory with no record in it is not one."""
+    return (agent_directory(campaign, name) / "agent.json").exists()
 
 
 def write_agent(campaign, agent):

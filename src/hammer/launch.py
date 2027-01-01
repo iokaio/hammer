@@ -10,7 +10,7 @@ length-limited and a ``.cmd`` shim re-parses it.
 """
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 PROMPT_LIMIT = 2000
 _SHIM_SUFFIXES = (".cmd", ".bat")
@@ -423,4 +423,7 @@ def read_turn(provider_key, output):
     reader = _READERS.get(provider_key)
     if reader is None:
         raise LaunchError(f"turn output reading is not implemented for {provider_key} yet")
-    return reader(output)
+    found = reader(output)
+    # A tool's record may hold anything. A session, model or version that is not text is not one:
+    # the turn then reports none, which the engine names, and no number or list reaches an agent's record.
+    return replace(found, session=_text(found.session), model=_text(found.model), provider_version=_text(found.provider_version))

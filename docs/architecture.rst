@@ -4,8 +4,8 @@ Architecture
 hammer runs coordinated AI work with nothing but Python and an AI
 command-line tool. It is meant to be its own runtime: to start the agents,
 carry their messages, keep their records and replace them when their context
-ages. Today it starts agents, keeps their records and replaces an agent's
-session when it has aged. It does not use, call or require Orca, Node.js or
+ages. Today it starts agents, carries what they ask of each other, keeps
+their records and replaces an agent's session when it has aged. It does not use, call or require Orca, Node.js or
 any package outside the Python standard library.
 
 This page describes the parts that exist and the design of the parts still to
@@ -51,8 +51,10 @@ What exists
       ``coordinator-reviewer``, ``troubleshooter``, ``peer-writer`` or
       ``peer-reviewer``. ``config.toml`` sets the tool, model and effort of
       each. A peer writer and a peer reviewer are set together as a named
-      **pair set**, so that different pairs can use different models. Today a
-      role decides only what an agent's turns ask for. One more role,
+      **pair set**, so that different pairs can use different models. A
+      role decides what an agent's turns ask for and what the agent may ask
+      hammer for: only a coordinator may ask for agents and give tasks, and
+      it and a pair's members are given the skill of their role. One more role,
       ``sys-q``, belongs to hammer's own agent of the same name, which the
       page and the documents call SysQ; no agent of the operator's can have
       the name or the role.
@@ -107,7 +109,8 @@ What exists
     state is derived from it by one step that can be repeated, so an engine
     stopped at any point loses neither a block nor a session. An
     operating-system lock held for the engine's lifetime allows one engine
-    per campaign. The engine asks a tool about itself again whenever the
+    per campaign, and whether an engine is running is read from that lock
+    and not from the record an engine that was killed leaves behind. The engine asks a tool about itself again whenever the
     tool did not answer or its executable file has changed.
 
     An engine can be limited to some of the campaign's agents and told when
@@ -284,6 +287,8 @@ stopped between recording a turn and reading its reply loses none.
 A task owes a report. The engine checks this when the holder's turn ends:
 a turn that ends with neither a report nor a question is reminded once,
 and after another the task is marked silent and whoever gave it is told.
+An agent with several such tasks gets one reminder that names them all,
+and whoever gave several gets one notice.
 A turn that did not complete while its agent held a task is reported to
 whoever gave the task.
 
@@ -323,7 +328,8 @@ reading only if all of this holds:
   report on that task or a question;
 - every name in its headers is written in the sender's reply, except one
   hammer itself named;
-- every line of its text is a line of the sender's reply.
+- every line of its text is a whole line of the sender's reply. Part of a
+  line does not pass: "done." is part of "It is not done."
 
 A reading that fails any of these, a verdict ``none``, and a turn of
 SysQ that did not complete all end the same way: the request is refused

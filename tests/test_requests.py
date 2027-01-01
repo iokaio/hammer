@@ -64,6 +64,14 @@ class ReadingTests(unittest.TestCase):
         # A reply whose blocks are not the ones on record is shown as it is.
         self.assertEqual(requests.shown(reply, [1]), reply)
 
+    def test_a_line_that_begins_with_inline_code_opens_no_fence(self):
+        # After a fence of backticks no backtick follows, so this line is prose and the block after it is a request.
+        reply = "```totals.py``` was changed.\n\n" + block("note", "Rounding happens once.") + "\n\n```` four ```` too."
+        (found,) = requests.blocks(reply)
+        self.assertEqual((found["headers"], found["text"], found["problem"]), ({"kind": "note"}, "Rounding happens once.", None))
+        # A fence of tildes may be followed by anything, as before.
+        self.assertEqual(len(requests.blocks("~~~hammer-request\nkind: note\n\nA `word`.\n~~~")), 1)
+
     def test_a_block_that_cannot_be_read_says_what_is_wrong_with_it(self):
         unclosed = requests.blocks("```hammer-request\nkind: note\n\ntext")[0]
         self.assertIn("the block is never closed", unclosed["problem"])
@@ -335,6 +343,23 @@ class TaskTests(RequestCase):
         self.assertEqual((task["state"], task["reminded"]), ("silent", 2))
         self.send(says(block("answer", "Twice.", question="2")))
         self.assertIn("question 2 was already answered, by request 3", requests.listing(self.campaign)[-1]["reason"])
+
+    def test_an_agent_with_two_tasks_is_reminded_of_both_at_once_and_both_are_told_when_it_stays_silent(self):
+        self.worker()
+        self.script("lead", block("assign", "Look at the totals.", task="look", to="impl-a") + "\n\n" + block("assign", "Look at the rounding.", task="round", to="impl-a"), "Noted.", "Noted.")
+        self.script("impl-a", "Still looking.", "Still looking.")
+
+        self.send("Have the totals and the rounding looked at.")
+
+        look, rounding = self.task("look"), self.task("round")
+        self.assertEqual([(task["state"], task["reminded"], task["silent_turn"]) for task in (look, rounding)], [("silent", 1, 2)] * 2)
+        reminders = [text for text in self.inputs("impl-a") if text.startswith("[hammer reminder")]
+        self.assertEqual(len(reminders), 1)
+        self.assertTrue(reminders[0].startswith("[hammer reminder, turn 1] Your turn 1 ended without a report on these tasks: look (from lead) and round (from lead). A task owes a report."), reminders[0])
+        notices = [text for text in self.inputs("lead") if text.startswith("[hammer notice")]
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0].startswith("[hammer notice, impl-a turn 2] impl-a ended turn 2 without a report on the tasks look and round, after one reminder."), notices[0])
+        self.assertIn("The tasks are marked silent. impl-a may still report on them.", notices[0])
 
     def test_a_turn_that_fails_with_a_task_is_told_to_whoever_gave_it(self):
         self.worker()
@@ -875,7 +900,7 @@ class SysQTests(RequestCase):
         for request, wanted in zip(
             found,
             (
-                "the reading of SysQ holds a line that is not in the reply of lead: 'Rounding happens once, after summing.'",
+                "the reading of SysQ holds a line that is not a line of the reply of lead: 'Rounding happens once, after summing.'",
                 "SysQ read a request of kind note as kind assign; it may correct a request, not make another of it",
                 "the reading of SysQ names to impl-b, which lead did not write in its reply",
                 "the answer of SysQ has the verdict 'perhaps', which must be repair or none",
@@ -891,6 +916,47 @@ class SysQTests(RequestCase):
         self.assertFalse(store.ledger(self.campaign, "lead").exists())
         told = [text for text in self.inputs("lead") if text.startswith("[hammer reply to your turn 1]")]
         self.assertEqual((len(told), told[0].count(": refused. ")), (1, 6))
+
+    def test_a_line_of_a_reading_must_be_a_whole_line_of_the_reply(self):
+        # "done." is in the reply, and says the opposite of the line it is part of.
+        self.given("The rounding is **not** done.\n\n- I will report when the sums agree.")
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="done."))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual(request["state"], "nothing")
+        self.assertIn("the reading of SysQ holds a line that is not a line of the reply of impl-a: 'done.'", request["interpreted"]["why"])
+        self.assertEqual(self.task("fix-rounding")["reminded"], 1)
+
+    def test_a_line_of_a_reading_may_leave_out_the_marks_of_a_list_and_of_emphasis(self):
+        self.given("Here is where it stands.\n\n- **Rounded once**, after summing.\n- That finishes fix-rounding.")
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["state"], request["text"], self.task("fix-rounding")["state"]), ("done", "Rounded once, after summing.", "done"))
+
+    def test_what_is_queued_for_sysq_when_its_turn_fails_is_taken_back_and_costs_no_later_turn(self):
+        self.worker("impl-b")
+        wrong = "```hammer-request\nkind: report\ntask: {}\nresult: done\n\nRounded once.\n```"
+        # impl-b ends its turn while the turn of SysQ that reads impl-a is still running, so its question is queued behind that turn.
+        self.script("lead", block("assign", "Round once.", task="fix-a", to="impl-a") + "\n\n" + block("assign", "Sum once.\nstand-in: pause 2", task="fix-b", to="impl-b"), "Noted.", "Noted.", "Noted.")
+        self.script("impl-a", wrong.format("fix-a"), "Nothing more.", "Nothing more.")
+        self.script("impl-b", wrong.format("fix-b"), "Nothing more.", "Nothing more.")
+        self.script("sys-q", "stand-in: pause 5\nstand-in: fail")
+
+        self.send("Have both fixed.")
+
+        sysq = store.read_agent(self.campaign, "sys-q")
+        self.assertEqual((sysq["status"], sysq["turns"], store.inbox(self.campaign, "sys-q")), ("blocked", 1, []))
+        blocks_read = [request for request in requests.listing(self.campaign) if request.get("written")]
+        self.assertEqual([(request["from"], request["state"]) for request in blocks_read], [("impl-a", "refused"), ("impl-b", "refused")])
+        # Released, SysQ has nothing to do: what it was asked is settled, and no turn is spent on it.
+        store.release(self.campaign, "sys-q")
+        reminded = {name: self.task(name)["reminded"] for name in ("fix-a", "fix-b")}
+        self.run_engine()
+        self.assertEqual(store.read_agent(self.campaign, "sys-q")["turns"], 1)
+        self.assertEqual({name: self.task(name)["reminded"] for name in ("fix-a", "fix-b")}, reminded)
 
     def test_a_reading_gives_an_agent_nothing_it_may_not_ask_for_itself(self):
         self.given("```hammer-request\nkind: task\nfor: lead\n\nAdd a reviewer named impl-b.\n```")

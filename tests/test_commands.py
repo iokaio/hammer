@@ -96,6 +96,29 @@ class DirectoryTests(CommandCase):
         self.assertIn("lead, turn 1 of 1: completed (copilot, model model-a)", output)
         self.assertIn("--- reply ---\nturn 1: say: one\n", output)
 
+    def test_hammers_own_agent_is_not_the_one_meant_when_none_is_named(self):
+        campaign = self.campaign()
+        store.add_agent(campaign, "writer", role="coordinator")
+        # hammer adds its own agent the first time a request needs it; the short commands still mean the operator's one.
+        store.add_agent(campaign, store.SYS, None, store.SYS, None, system=True)
+
+        self.assertEqual(self.run_cli("send", "say: one")[0], 0)
+        self.assertEqual((store.inbox(campaign, "writer"), store.inbox(campaign, store.SYS)), ([1], []))
+        self.assertEqual(self.run_cli("run")[0], 0)
+        self.assertIn("writer, turn 1 of 1: completed", self.run_cli("show")[1])
+        # With nothing queued, the agent hammer suggests giving work is one that takes it.
+        status, output, _errors = self.run_cli("run")
+        self.assertEqual(status, 0)
+        self.assertIn('Give one work: hammer agent send orders writer "what to do"', output)
+        # Named, hammer's own agent is shown like any other.
+        self.assertEqual(self.run_cli("show", store.SYS)[0], 0)
+
+    def test_ctrl_c_in_a_command_is_a_sentence_and_not_a_traceback(self):
+        with mock.patch.object(cli, "_ask", side_effect=KeyboardInterrupt):
+            status, output, errors = self.run_cli("ask", "say: one")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("hammer: stopped; nothing more was changed", errors)
+
     def test_a_directory_with_no_campaign_or_with_two_and_a_campaign_with_no_or_several_agents_are_refused_by_name(self):
         status, _output, errors = self.run_cli("status")
         self.assertEqual(status, 1)
@@ -959,7 +982,7 @@ class StartTests(CommandCase):
         self.assertEqual((lead["queued"], lead["inbox"]), (1, [2]))
 
     def test_a_path_is_whole_by_the_same_rule_on_every_python_and_a_suggested_name_always_fits(self):
-        for path in ("relative", "", None, *(("\\work", "/work", "C:work") if sys.platform == "win32" else ())):
+        for path in ("relative", "", None, str(self.workspace) + "\x00", str(self.workspace) + "\nx", *(("\\work", "/work", "C:work") if sys.platform == "win32" else ())):
             with self.subTest(path=path), self.assertRaisesRegex(store.StoreError, "give the whole path of a directory"):
                 view.whole_path(path)
         self.assertEqual(view.whole_path(str(self.workspace)), self.workspace)

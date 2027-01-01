@@ -111,6 +111,35 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - `tools/live_check.py --only decisions` checks SysQ on the tools you
   name.
 
+### Found by a review of the whole code
+
+- An agent with several tasks that reports on none of them gets one
+  reminder that names them all, and whoever gave them one notice. Before,
+  only the first task was reminded and the others went silent unannounced.
+- A line of a reply that begins with inline code in three backticks no
+  longer hides the request block after it.
+- `hammer ask`, `send`, `show` and the other short commands no longer
+  count SysQ among a campaign's agents, so a campaign with one agent of
+  yours needs no names after SysQ has been added.
+- A line of SysQ's text must be a whole line of the agent's reply; part of
+  one no longer passes. What was still queued for SysQ when its turn
+  fails is taken back.
+- Whether an engine is running is read from the lock it holds, so the
+  record an engine that was killed leaves behind no longer keeps `hammer`
+  and `hammer ask` waiting for an engine that is gone.
+- `hammer ask` for one agent leaves the unread replies of the others for
+  an engine that runs them all.
+- Two commands that create a campaign or add an agent of one name at the
+  same moment: one succeeds and the other is refused in words. A creation
+  that was stopped half way no longer keeps its name.
+- Ctrl+C at a question of a first `hammer ask` ends with a sentence.
+  `hammer` keeps its page open when another engine takes the campaign
+  first. A path that holds a control character is refused by the page.
+- A session a tool reports as anything but text is no session, and never
+  reaches an agent's record.
+- While a Grok turn runs, a message is shown when it is complete, where it
+  used to be cut into a line at each refresh of the page.
+
 ### The terminal and scripts
 
 - `hammer ask "..."` gives an agent input, runs the turn and prints the

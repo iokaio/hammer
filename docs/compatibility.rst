@@ -194,6 +194,15 @@ and completed it in one turn of four minutes, reading the code and running
 tests in a snapshot of the checkout under Codex's default permissions. Codex
 does not report the model that answered, so the model is the one requested.
 
+The same was done once on another tool. An Antigravity 1.6.7 agent on
+``gemini-4-neon-high``, the only agent of a campaign whose workspace was
+this repository, was given a brief asking for a review of the whole code
+base and completed it in one turn of nearly ten minutes under
+Antigravity's default permissions. It read files and changed none.
+Antigravity does not report the model that answered, so the model is the
+one requested. Of its 25 findings, 21 were acted on; ``how hammer works``
+lists them.
+
 A fourth run interrupted a campaign on purpose. A Codex 0.180.0 agent on
 ``gpt-6.3-astra`` completed one turn; during its second, the engine's
 process was killed.
@@ -358,11 +367,11 @@ agent is reminded as usual and then reports
 New work that SysQ reads waits for the operator, and is    passed   passed   passed       passed       passed
 given when the operator applies it
 Every turn completed                                       passed   passed   passed       passed       passed
-Turns of SysQ                                              2        3        3            3            3
-Requests recorded                                          11       9        14           13           10
+Turns of SysQ                                              3        3        3            3            3
+Requests recorded                                          10       9        12           11           11
 Requests taken as SysQ read them                           3        3        3            3            3
 Requests refused                                           0        0        0            0            0
-Seconds for the whole check                                148      162      61           129          181
+Seconds for the whole check                                150      150      64           112          198
 =========================================================  =======  =======  ===========  ===========  =======
 
 On every tool SysQ read the task name as ``say-the-word``. The same check
@@ -375,7 +384,10 @@ The first run of the check, on Claude Code 2.1.358 alone, passed four of
 five. SysQ answered ``none`` for the badly named task, because its brief
 then said that every name must be one the agent wrote. The third rule of
 the brief now says how the name of a new task is read, and the results
-above were recorded after that change.
+above were recorded after that change. They are from the second whole
+run, made after hammer began to take a line of SysQ's text only where it
+is a whole line of the agent's reply; the run before that change passed
+the same 30 checks.
 
 These runs show what hammer and SysQ do with each of four mistakes on
 each tool. The agents were told which mistake to make. Not observed on a
@@ -385,7 +397,7 @@ failed, and a blocked SysQ; a reply written to mislead SysQ; the setting
 ``suggest`` on a real tool, which the page check below and the suite
 cover with scripted agents; and SysQ in a campaign whose other agents
 change files. The suite drives each of these but the first and the last
-in ``tests/test_requests.py``, 25 tests.
+in ``tests/test_requests.py``, 28 tests.
 
 Whether an agent reads the skill of its role is known for one tool. The
 brief of a coordinator or of a pair's member names a file, ``method.md``,
@@ -414,7 +426,10 @@ with Ctrl+C during a live turn, which the suite checks against the stand-in
 tool; the engine on Linux or macOS, where ending a
 tool's process tree and the file locks are written and have never run; and
 starting a tool suspended on a machine whose security software watches for
-it.
+it. A review of the code raised one point about that untried part: on
+Linux and macOS hammer signals a tool's process group once more after the
+tool itself has been waited for, and whether the group's number could by
+then belong to another group has not been examined on either system.
 
 Model names
 ~~~~~~~~~~~

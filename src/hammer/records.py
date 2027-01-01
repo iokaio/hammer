@@ -252,9 +252,10 @@ def read(provider_key, path, offset=0, final=False):
         if len(data) >= RECORD_LIMIT_BYTES:
             return [_event(OTHER, "a record too long to show; it is in the output file")], offset + len(data), not reached
         return [], offset, False
-    events = []
-    for line in data[:end].decode("utf-8", errors="replace").split("\n"):
-        line = line.strip()
+    made, position = [], 0  # For each record: where its line starts, and the events it became.
+    for raw in data[:end].split(b"\n"):
+        start, position = position, position + len(raw) + 1
+        line = raw.decode("utf-8", errors="replace").strip()
         if not line:
             continue
         try:
@@ -262,12 +263,22 @@ def read(provider_key, path, offset=0, final=False):
         except ValueError:
             record = None
         if isinstance(record, dict):
-            events += render(provider_key, record)
+            made.append((start, render(provider_key, record)))
         else:
-            events.append(_event(OTHER, "a line that is not a record: " + _one_line(line, 120)))
+            made.append((start, [_event(OTHER, "a line that is not a record: " + _one_line(line, 120))]))
+    waits = False
+    if provider_key == "grok" and not final and reached:
+        # Grok prints a message a few letters at a record. One it is still printing is left for the next call,
+        # which reads it from its first piece, so that it is one line however many calls it took to arrive.
+        kept = len(made)
+        while kept and all(event["kind"] == SAYS for event in made[kept - 1][1]):
+            kept -= 1
+        if kept < len(made):
+            end, made, waits = made[kept][0], made[:kept], True
+    events = [event for _, found in made for event in found]
     if provider_key == "grok":
         events = _joined(events)
-    return events, offset + end, offset + end < size
+    return events, offset + end, offset + end < size and not waits
 
 
 def _joined(events):

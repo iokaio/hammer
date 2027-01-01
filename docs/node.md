@@ -129,7 +129,7 @@ Keep the provenance, refresh and skill size rules.
 
 ## What there is to port
 
-There are **15,332 physical lines of Python** at HAL 9000.42.1 with the
+There are **15,646 physical lines of Python** at HAL 9000.42.1 with the
 request channel and SysQ included. Counts include comments, docstrings, blank lines
 and a final line without a line feed. Pages, skill files and recorded tool
 output are separate. The program runs one tool invocation per turn. The
@@ -138,7 +138,7 @@ the work from disk.
 
 ### Program
 
-These 15 files in [src/hammer](../src/hammer) total **7,691 lines**.
+These 15 files in [src/hammer](../src/hammer) total **7,818 lines**.
 
 | File | Lines | Responsibility | Python facilities |
 | --- | ---: | --- | --- |
@@ -146,15 +146,15 @@ These 15 files in [src/hammer](../src/hammer) total **7,691 lines**.
 | `__main__.py` | 3 | Calls the package entry point. | Relative import only. |
 | `compat.py` | 21 | Checks the interpreter and explains a refusal. | `sys.version_info` |
 | `entry.py` | 26 | Checks before importing the CLI, protects legacy consoles and exits with the command status. | `sys` streams, `reconfigure`, `SystemExit` |
-| `cli.py` | 1,508 | Implements commands, help, first use, diagnostics, plan monitoring, engine and view lifetime, follows the turn that took an input, and prints and decides SysQ's readings. | `argparse`, `concurrent.futures`, `threading`, `time`, `platform`, `sys`, `pathlib`, `json`, terminal I/O. It also imports `re`. |
+| `cli.py` | 1,525 | Implements commands, help, first use, diagnostics, plan monitoring, engine and view lifetime, follows the turn that took an input, and prints and decides SysQ's readings. | `argparse`, `concurrent.futures`, `threading`, `time`, `platform`, `sys`, `pathlib`, `json`, terminal I/O. It also imports `re`. |
 | `providers.py` | 483 | Finds five tools, probes help, reads four model lists and caches suggestions. | `shutil.which`, `subprocess`, `os`, `threading`, `dataclasses`, `re`, `json` |
-| `launch.py` | 426 | Builds and checks each new or resumed command and reads a finished turn. | `dataclasses`, `json`, Unicode string methods |
-| `process.py` | 246 | Tests liveness, starts the tool, redirects streams and ends its tree. | `subprocess`, `os`, `sys`, `signal`, `time`, `ctypes.wintypes` and Win32 calls |
-| `store.py` | 1,278 | Locates home, edits settings, resolves roles, guards files, keeps the name and role `sys-q` for hammer's own agent and manages campaigns, agents, input, stops, retries and notes. | `pathlib`, `os`, `sys`, `contextlib`, `msvcrt` or `fcntl`, `time`, `datetime`, `tomllib`, `json`, `copy`, `math`, `re`, `dataclasses` |
-| `engine.py` | 672 | Holds the campaign, schedules turns, writes briefs and results, recovers work, renews sessions and runs SysQ apart from the workspace in a fresh session each turn. | `queue`, `threading`, `socket`, `uuid`, `os`, `pathlib`, `dataclasses` |
-| `requests.py` | 1,383 | Reads reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, writes guidance, and asks SysQ what an unreadable request meant and checks its answer. | `re`, built-in collections and the store |
-| `records.py` | 285 | Renders five event streams and tails complete records by byte offset. | `json`, `os.fstat`, `pathlib`, binary seek and read |
-| `view.py` | 924 | Builds page and CLI data, checks changes, serves the chooser and campaign, and opens the browser. | `http.server`, `socket`, `threading`, `urllib.parse`, `secrets`, `hmac`, `html`, `webbrowser`, `importlib.resources`, `datetime`, `json`, `os`, `sys`, `string`, `pathlib` |
+| `launch.py` | 429 | Builds and checks each new or resumed command and reads a finished turn. | `dataclasses`, `json`, Unicode string methods |
+| `process.py` | 248 | Tests liveness, starts the tool, redirects streams and ends its tree. | `subprocess`, `os`, `sys`, `signal`, `time`, `ctypes.wintypes` and Win32 calls |
+| `store.py` | 1,309 | Locates home, edits settings, resolves roles, guards files, keeps the name and role `sys-q` for hammer's own agent and manages campaigns, agents, input, stops, retries and notes. | `pathlib`, `os`, `sys`, `contextlib`, `msvcrt` or `fcntl`, `time`, `datetime`, `tomllib`, `json`, `copy`, `math`, `re`, `dataclasses` |
+| `engine.py` | 691 | Holds the campaign, schedules turns, writes briefs and results, recovers work, renews sessions and runs SysQ apart from the workspace in a fresh session each turn. | `queue`, `threading`, `socket`, `uuid`, `os`, `pathlib`, `dataclasses` |
+| `requests.py` | 1,426 | Reads reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, writes guidance, and asks SysQ what an unreadable request meant and checks its answer. | `re`, built-in collections and the store |
+| `records.py` | 296 | Renders five event streams and tails complete records by byte offset. | `json`, `os.fstat`, `pathlib`, binary seek and read |
+| `view.py` | 925 | Builds page and CLI data, checks changes, serves the chooser and campaign, and opens the browser. | `http.server`, `socket`, `threading`, `urllib.parse`, `secrets`, `hmac`, `html`, `webbrowser`, `importlib.resources`, `datetime`, `json`, `os`, `sys`, `string`, `pathlib` |
 | `skills.py` | 382 | Validates the bundle, supplies role text and installs, verifies or removes copies by digest. | `importlib.resources`, `hashlib`, `json`, `pathlib`, `os`, `shutil`, `re`, `dataclasses` |
 | `plans.py` | 49 | Validates printable fields in a separate plan snapshot and formats its status. | `json`, `pathlib`, Unicode string methods |
 
@@ -176,8 +176,8 @@ Give the live scenarios a choice of command to run.
 | `sync_skills.py` | 73 | Uses `argparse`, `sys`, `pathlib`, `subprocess`, `shutil`, `json` and `hashlib` to read committed Git blobs, licence and source revision, then record digests. | Keep the Python refresher. An independent refresher would use `child_process.execFile` with Git, raw buffers, `fs`, JSON and `crypto`. Neither build needs a refresh. |
 | `live_check.py` | 609 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run six scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
 
-The [tests](../tests) total **6,921 lines** including two helpers.
-The 12 test modules define **389 tests**. All use `unittest` and
+The [tests](../tests) total **7,108 lines** including two helpers.
+The 12 test modules define **402 tests**. All use `unittest` and
 `pathlib`. The table lists their other main dependencies. The helpers run
 a real child without an AI account.
 
@@ -185,18 +185,18 @@ a real child without an AI account.
 | --- | ---: | --- | --- |
 | `stand_in.py` | 45 | Injects a probe and command and runs an engine that a test can kill. | `sys`, `pathlib` |
 | `stand_in_tool.py` | 174 | Reads the brief, scripts replies per agent and turn, lets only its script speak for `sys-q`, records sessions and timing, emits Copilot or Codex records and can hang with a child. | `pathlib`, `argparse`, `json`, `os`, `re`, `subprocess`, `sys`, `time`, `uuid` |
-| `test_commands.py` | 974 | Exercises short commands, first use, waiting for an engine, page actions, requests and the chooser. | `mock`, `contextlib`, `io`, `types`, `json`, `re`, `os`, `sys`, `shutil`, `tempfile`, `threading`, `time`, `urllib.request/error` |
-| `test_engine.py` | 859 | Checks concurrency, failure, child cleanup, recovery, locks, probes, grants and renewal. | `mock`, `json`, `os`, `sys`, `socket`, `subprocess`, `tempfile`, `time` |
+| `test_commands.py` | 997 | Exercises short commands, first use, waiting for an engine, page actions, requests and the chooser. | `mock`, `contextlib`, `io`, `types`, `json`, `re`, `os`, `sys`, `shutil`, `tempfile`, `threading`, `time`, `urllib.request/error` |
+| `test_engine.py` | 891 | Checks concurrency, failure, child cleanup, recovery, locks, probes, grants and renewal. | `mock`, `json`, `os`, `sys`, `socket`, `subprocess`, `tempfile`, `time` |
 | `test_entry.py` | 236 | Checks old syntax, streams, doctor, help, version and an isolated archive. | `ast`, `mock`, `dataclasses`, `contextlib`, `io`, `os`, `sys`, `subprocess`, `tempfile` |
 | `test_independence.py` | 31 | Scans everything shipped in the Python package except bytecode caches for banned references. | `re` |
-| `test_launch.py` | 417 | Compares arguments, refusals and five readers against examples and fixtures. | `json` |
+| `test_launch.py` | 427 | Compares arguments, refusals and five readers against examples and fixtures. | `json` |
 | `test_providers.py` | 352 | Checks discovery, help boundaries, version reports, suggestions and simultaneous callers. | `mock`, `contextlib`, `io`, `dataclasses`, `json`, `threading`, `time` |
-| `test_requests.py` | 1,289 | Exercises fences, authority, approvals, questions, pair rounds, limits, replay, briefs and page decisions, and SysQ: its input, each check on its answer, both settings, the fall-backs, stops and the kept name. | `mock`, `json`, `tempfile`, `urllib.request/error` |
+| `test_requests.py` | 1,355 | Exercises fences, authority, approvals, questions, pair rounds, limits, replay, briefs and page decisions, and SysQ: its input, each check on its answer, both settings, the fall-backs, stops and the kept name. | `mock`, `json`, `tempfile`, `urllib.request/error` |
 | `test_roles.py` | 569 | Checks inheritance, old agents, safe edits, races and changing a running agent's tool or model. | `mock`, `contextlib`, `io`, `json`, `os`, `tempfile`, `tomllib` |
 | `test_skills.py` | 335 | Checks provenance, role instructions, destinations, rollback, links and ownership. | `mock`, `contextlib`, `io`, `hashlib`, `json`, `os`, `tempfile`, Windows `_winapi` |
 | `test_status.py` | 82 | Checks provider hints, plan errors, printing and repeated reads. | `mock`, `contextlib`, `io`, `json`, `tempfile` |
-| `test_store.py` | 491 | Checks home, settings, migration defaults, guards and concurrent inbox use. | `mock`, `contextlib`, `io`, `json`, `os`, `shutil`, `tempfile`, `threading` |
-| `test_view.py` | 1,067 | Checks real HTTP responses, policies, settings, stale actions, record offsets, the picture and command lifetime. | `mock`, `contextlib`, `io`, `dataclasses`, `json`, `os`, `re`, `sys`, `subprocess`, `tempfile`, `threading`, `time`, `urllib.request/error` |
+| `test_store.py` | 529 | Checks home, settings, migration defaults, guards and concurrent inbox use. | `mock`, `contextlib`, `io`, `json`, `os`, `shutil`, `tempfile`, `threading` |
+| `test_view.py` | 1,085 | Checks real HTTP responses, policies, settings, stale actions, record offsets, the picture and command lifetime. | `mock`, `contextlib`, `io`, `dataclasses`, `json`, `os`, `re`, `sys`, `subprocess`, `tempfile`, `threading`, `time`, `urllib.request/error` |
 
 Use `node:test`, subtests, cleanup hooks and `node:assert/strict`. Replace
 patching, `SimpleNamespace`, dataclass replacement and redirected
@@ -225,7 +225,9 @@ viewer and an engine can all be running at once in a single implementation.
   zero. On POSIX `fcntl.flock` takes an exclusive nonblocking lock on the
   file. Closing the handle or losing the process releases the lock.
   Ordinary writers retry every 20 ms for up to 30 seconds. The engine
-  attempts its lifetime guard once.
+  tries its lifetime guard up to 11 times, 50 ms apart, because a
+  command that asks whether an engine is running takes the same guard
+  for an instant to find out.
 - [Node's file API](https://nodejs.org/download/release/v24.15.0/docs/api/fs.html)
   has exclusive creation (`wx`). A file created that way survives a crash.
   A directory lock has the same problem. Removing either after a timeout
@@ -245,13 +247,18 @@ Keep `engine.guard` separate from the descriptive `engine.lock`. Only
 after acquiring the guard may an engine replace a readable same-host
 record. It refuses unreadable and foreign-host records. PID checks inform
 the display and waiters. They cannot establish ownership because PIDs are
-reused. Preserve `campaign.guard`, `config.toml.guard`, `requests.guard`
-and each `agent.guard`. Requests may take an agent lock while holding the
+reused, so a command that finds the record's PID alive also tries the
+guard for an instant, and reports no engine when it gets it. Preserve `campaign.guard`, `config.toml.guard`, `requests.guard`
+and each `agent.guard`, and the two that make creation safe:
+`campaigns.guard` in the home, held while a campaign is created, and
+`agents.guard` in a campaign, held while an agent is added. Requests may take an agent lock while holding the
 requests lock. Never take those two in reverse order.
 
 Write complete files beside their destinations, close them and use
-`fs.rename` for the `os.replace` operations. Use distinct temporary names
-when several asynchronous operations share a PID. Keep bounded retries
+`fs.rename` for the `os.replace` operations. Python names each temporary
+file with its process and thread numbers. Node has one thread, so use a
+counter or a random part to keep temporary names distinct when several
+asynchronous operations share a PID. Keep bounded retries
 for Windows sharing failures (Python tries up to 40 times, 50 ms apart).
 Test readers with files open, a denied rename and a crash during an inbox
 move. Whole-file replacement does not make a sequence of writes atomic
@@ -500,7 +507,7 @@ should need the other's executable, source or package manager once built.
   and `node/tests`, its builder under `tools/`, shared cases under
   `tests/cases/` and both outputs under `dist/`. Putting Node under
   `src/` would put it in the current zipapp even outside `src/hammer`.
-- Reuse `view.html` (2,171 lines of markup, styles and script),
+- Reuse `view.html` (2,172 lines of markup, styles and script),
   `tutorial.html` (201 lines) and `hal.png` (104,857 bytes). Keep the
   nonce and version placeholders, draft behavior, request cards, 1.5-second
   polls and 3,000-line output window. Share one set of guides with separate
@@ -636,7 +643,7 @@ counts above were added for it. **It adds no new demand on the operating
 system.** SysQ's turns are ordinary turns, so the locks, the process tree
 and the server need nothing more. The cost is in the request channel,
 where it roughly doubles the rules a port must reproduce exactly:
-`requests.py` grew from 879 to 1,383 lines and its tests from 35 to 60.
+`requests.py` grew from 879 to 1,426 lines and its tests from 35 to 65.
 
 What it does: when a request block's form is wrong, or a completed turn
 owed a report and made none, hammer asks an agent of its own what the
@@ -721,7 +728,9 @@ checks; for an owed report it is a report on that task or a question;
 otherwise it keeps the written kind where that was a known kind; each
 name in `to`, `pair`, `task`, `name`, `set`, `tool`, `model` and
 `question` is written in the sender's reply; and each non-empty line of
-its text is in the reply.
+its text is a whole line of the reply, compared without the marks that
+set a line in a list, in bold, in code, under a heading or in a
+quotation. A part of a line does not pass.
 
 The last two checks compare normalized text, and JavaScript's defaults
 differ from Python's in every function they use. Write each by hand and
@@ -731,7 +740,8 @@ pin it with shared cases:
 | --- | --- | --- |
 | `str.lower()` then `re.sub(r"[^a-z0-9]+", " ", ...)` | Reduces a name and the reply to lower-case ASCII words | `toLowerCase()` agrees on ASCII; test letters whose lower case is or contains an ASCII letter, such as the Kelvin sign and dotted capital I |
 | `str.split()` with no argument | Collapses whitespace | Python also splits on U+001C to U+001F and not on U+FEFF; `\s` is the reverse |
-| `str.splitlines()` | Splits SysQ's text into lines | It also splits on vertical tab, form feed, U+001C to U+001E, U+0085, U+2028 and U+2029; `split(/\r?\n/)` does not |
+| `re.sub(r"^\s*(?:[-+*]\|\d+[.)])\s+", "", line)` then removal of `*`, `_`, a backtick, `#` and `>` | Takes the list marker and the marks of emphasis from a line of the reply and of SysQ's text before the two are compared | Python's `\s` and `\d` match every Unicode space and decimal digit in text; JavaScript's `\d` matches `0` to `9` only, and its `\s` differs as in the row above |
+| `str.splitlines()` | Splits the reply and SysQ's text into lines | It also splits on vertical tab, form feed, U+001C to U+001E, U+0085, U+2028 and U+2029; `split(/\r?\n/)` does not |
 | `str.isascii()` and `str.isdigit()` on the number of a request or a question | Accepts plain digits only | Use `/^[0-9]+$/`. `isdigit` alone accepts a superscript two, which then fails to convert; that stopped the Python engine until this section was written, and `NumberTests` now holds it |
 
 **Order of writes.** These steps extend
@@ -764,7 +774,7 @@ groups, and `--decisions` on `campaign new`. The page gains the actions
 block as written. The shared page already holds SysQ's label, cards and
 steering, and needs only the state fields above.
 
-**Tests and live checks.** Turn the 25 tests of `SysQTests`,
+**Tests and live checks.** Turn the 28 tests of `SysQTests`,
 `KeptNameTests`, `SysQCommandTests`, `OwedTwiceTests` and `NumberTests`
 into shared cases first: they script the agents' replies and SysQ's answers, so the
 same JSON can drive both programs. The Node stand-in tool needs the same
@@ -841,7 +851,7 @@ A decisions campaign takes five coordinator turns, five turns of the
 three agents and two or three turns of SysQ, which reads two agents'
 replies in one turn when they end together. The six campaigns of the
 Python run recorded in the [compatibility record](compatibility.rst)
-took 61 to 181 seconds each.
+took 64 to 198 seconds each.
 
 Unready tools and failures can shorten the run. Extra requests, reminders,
 model coverage and retries can increase it. The script defaults to ten
@@ -870,7 +880,7 @@ Decide whether to proceed after the first stage. The estimates count new
 handwritten program, tool and test lines together, excluding copied assets,
 generated JavaScript and documentation. They assume five current adapters,
 one shared page and bundle, a reader covering hammer's accepted TOML, one
-local home and no new features. The 15,332 existing Python lines are the
+local home and no new features. The 15,646 existing Python lines are the
 baseline. The extra work is chiefly the OS bindings, parser, packaging
 and comparisons between runtimes.
 
@@ -903,8 +913,8 @@ a helper running and its output file open. The cause was not isolated.
 One repeat also stalled waiting for another engine in an `ask` test before
 a complete rerun passed. Include both cases in the target trial.
 
-The tree has since grown to 389 tests with SysQ. They pass on Windows
-with 3.12.10 and 3.13.12.
+The tree has since grown to 402 tests with SysQ and the corrections a
+later review led to. They pass on Windows with 3.12.10 and 3.13.12.
 
 Python 3.14, Node 26 execution, managed-machine policy, POSIX behavior,
 cross-runtime recovery, browser behavior and real AI turns through Node

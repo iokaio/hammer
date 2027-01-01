@@ -13,6 +13,7 @@ import os
 import queue
 import socket
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +55,12 @@ class Lock:
 
     def __enter__(self):
         handle = store.take_guard(self.guard)
+        for _ in range(10):
+            if handle is not None:
+                break
+            # holder() tries the guard for an instant to learn whether an engine lives; that is not an engine.
+            time.sleep(0.05)
+            handle = store.take_guard(self.guard)
         if handle is None:
             try:
                 holder = store.read_state(self.path, LOCK_FORMAT)
@@ -361,7 +368,10 @@ class Engine:
                 # when it was already applied.
                 result = read_result(self.campaign, name, number)
                 self._settle(name, number, result)
-                self._requests(name, number, result)
+                if self._only is None or name in self._only:
+                    # An engine for some agents leaves the replies of the others unread, for an engine that can
+                    # ask hammer's own agent about them.
+                    self._requests(name, number, result)
             elif (directory / "command.json").exists():
                 asked = store.read_state(directory / "command.json", COMMAND_FORMAT).get("requested")
                 if not isinstance(asked, dict) or not launch.implemented(asked.get("provider")):
@@ -422,12 +432,12 @@ class Engine:
             guide_file = store.agent_directory(self.campaign, name) / "guide.md"
             guide = requests.guide(self.campaign, agent)
             if not own:
-                guide_file.write_text(guide + "\n", encoding="utf-8", newline="\n")
+                store.publish(guide_file, (guide + "\n").encode("utf-8"))
             # How an agent of this role works is a bundled skill. It is written beside the guide, so that
             # the agent has it whether or not the skill is installed where its tool looks for skills.
             method, method_file = requests.METHODS.get(agent.get("role")), store.agent_directory(self.campaign, name) / "method.md"
             if method:
-                method_file.write_text(skills.text(method), encoding="utf-8", newline="\n")
+                store.publish(method_file, skills.text(method).encode("utf-8"))
             if resume:
                 guide = f"How to ask hammer for something, with a request block in your final reply, is in {guide_file}" + (
                     f", and how you work in your role in {method_file}. Read them again if you are not sure." if method else ". Read it again if you are not sure of the form."
@@ -664,7 +674,16 @@ def holder(campaign):
     except (store.StoreError, KeyError, TypeError, ValueError):
         return None
     here = host == socket.gethostname()
-    return {"pid": pid, "host": host, "started": record.get("started"), "here": here, "running": here and process.alive(pid)}
+    running = here and process.alive(pid)
+    guard = campaign.directory / "engine.guard"
+    if running and guard.exists():
+        # The record outlives an engine that was killed, and its number may since belong to another program.
+        # The guard does not: it is held exactly as long as the engine lives.
+        handle = store.take_guard(guard)
+        if handle is not None:
+            store.drop_guard(handle)
+            running = False
+    return {"pid": pid, "host": host, "started": record.get("started"), "here": here, "running": running}
 
 
 def read_result(campaign, name, number):

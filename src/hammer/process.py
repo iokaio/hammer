@@ -140,6 +140,8 @@ if WINDOWS:
 
 def alive(pid):
     """True when a process with this identity is running on this machine."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False  # No process has such an identity; to a signal, 0 and -1 mean groups of processes.
     if WINDOWS:
         handle = _KERNEL.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:

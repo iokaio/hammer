@@ -104,7 +104,8 @@ def blocks(reply, tag=TAG):
     found, index = [], 0
     while index < len(lines):
         opened = _FENCE.fullmatch(lines[index])
-        if not opened:
+        # A line that begins with inline code, as in ```name``` was changed, opens nothing: after a fence of backticks no backtick follows.
+        if not opened or (opened.group(1)[0] == "`" and "`" in opened.group(2)):
             index += 1
             continue
         fence, info = opened.group(1), opened.group(2).strip()
@@ -376,7 +377,7 @@ def _check(campaign, sender, block):
     name = sender["name"]
     if kind == "add-agent":
         store.check_agent_name(fields["name"])
-        if store.agent_directory(campaign, fields["name"]).exists():
+        if store.has_agent(campaign, fields["name"]):
             raise store.StoreError(f"an agent named {fields['name']} already exists in this campaign")
         if fields["role"] not in store.ALL_ROLES:
             raise Unclear(f"unknown role {fields['role']!r}; the roles are: {', '.join(store.AGENT_ROLES)}")
@@ -578,7 +579,7 @@ def _add_agent(campaign, fields, tool, model):
     name, role = fields["name"], fields["role"]
     set_name = (fields.get("set") or store.DEFAULT_SET) if role in store.PAIR_ROLES else None
     store.check_agent_name(name)
-    if store.agent_directory(campaign, name).exists():
+    if store.has_agent(campaign, name):
         raise store.StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
     files = store.configuration_files(campaign.home, campaign)
     found = store.configuration(files)
@@ -735,16 +736,16 @@ def _owed(campaign, name, number, completed, result, kinds):
     said = []
     # While it is not settled how an earlier reply of the agent is read, a missing report is not yet silence.
     reading = any(request["from"] == name and request["state"] in UNREAD for request in listing(campaign))
+    # An input is queued once for its tag, so an agent with several tasks gets one reminder that names them all,
+    # and whoever gave several gets one notice.
+    reminded, unfinished, silent, changed = [], {}, {}, []
     for task in _owing(campaign, name, number):
         by = task["by"]
+        told = by != OPERATOR and by != name
         if not completed:
             # A turn that did not complete leaves its agent blocked: whoever gave the task should know.
-            if by != OPERATOR and by != name:
-                _deliver(
-                    campaign, by, f"hammer notice, {name} turn {number}",
-                    f"Turn {number} of {name} ended as {result.get('outcome')} while it had the task {task['name']}: {result.get('reason') or 'no reason was recorded'}. "
-                    f"{name} is blocked until the operator retries or releases it. You need not act, unless you want to give the task to another agent under a new task name.",
-                )
+            if told:
+                unfinished.setdefault(by, []).append(task["name"])
             said.append(f"{name}: its turn did not complete while it had the task {task['name']}; {by} was told")
         elif "ask" in kinds:
             task["reminded"] = None  # It waits for an answer, which is not silence.
@@ -752,24 +753,56 @@ def _owed(campaign, name, number, completed, result, kinds):
             continue  # Still being read, or this turn was already reminded before a stop.
         elif task["reminded"] is None:
             task["reminded"] = number
-            _deliver(
-                campaign, name, f"hammer reminder, turn {number}",
-                f"Your turn {number} ended without a report on the task {task['name']}, which {by} gave you. A task owes a report. "
-                f"If it is finished, or cannot be, end your reply with a request of kind report for the task {task['name']}; if you need an answer first, use kind ask. "
-                "hammer reminds you once: after another turn without either, whoever gave you the task is told that you went silent.",
-            )
+            reminded.append(task)
             said.append(f"{name}: turn {number} ended without a report on the task {task['name']}; it was reminded")
         else:
             task.update({"state": SILENT, "silent_turn": number})
-            if by != OPERATOR and by != name:
-                _deliver(
-                    campaign, by, f"hammer notice, {name} turn {number}",
-                    f"{name} ended turn {number} without a report on the task {task['name']}, after one reminder. Its last reply began:\n\n{_said(result.get('reply')) or '(no reply)'}\n\n"
-                    f"The task is marked silent. {name} may still report on it. You can give the work again under a new task name, or ask the operator.",
-                )
+            if told:
+                silent.setdefault(by, []).append(task["name"])
             said.append(f"{name}: silent on the task {task['name']} after a reminder; {by} was told")
+        changed.append(task)
+    if len(reminded) == 1:
+        task = reminded[0]
+        _deliver(
+            campaign, name, f"hammer reminder, turn {number}",
+            f"Your turn {number} ended without a report on the task {task['name']}, which {task['by']} gave you. A task owes a report. "
+            f"If it is finished, or cannot be, end your reply with a request of kind report for the task {task['name']}; if you need an answer first, use kind ask. "
+            "hammer reminds you once: after another turn without either, whoever gave you the task is told that you went silent.",
+        )
+    elif reminded:
+        _deliver(
+            campaign, name, f"hammer reminder, turn {number}",
+            f"Your turn {number} ended without a report on these tasks: {_listed(f'{task['name']} (from {task['by']})' for task in reminded)}. A task owes a report. "
+            "For each one that is finished, or cannot be, end your reply with a request of kind report that names it; if you need an answer first, use kind ask. "
+            "hammer reminds you once: after another turn without either, whoever gave you a task is told that you went silent on it.",
+        )
+    for by, names in unfinished.items():
+        one = len(names) == 1
+        _deliver(
+            campaign, by, f"hammer notice, {name} turn {number}",
+            f"Turn {number} of {name} ended as {result.get('outcome')} while it had the {'task' if one else 'tasks'} {_listed(names)}: {result.get('reason') or 'no reason was recorded'}. "
+            f"{name} is blocked until the operator retries or releases it. You need not act, unless you want to give {'the task' if one else 'a task'} to another agent under a new task name.",
+        )
+    for by, names in silent.items():
+        one = len(names) == 1
+        _deliver(
+            campaign, by, f"hammer notice, {name} turn {number}",
+            f"{name} ended turn {number} without a report on the {'task' if one else 'tasks'} {_listed(names)}, after one reminder. Its last reply began:\n\n{_said(result.get('reply')) or '(no reply)'}\n\n"
+            + (
+                f"The task is marked silent. {name} may still report on it. You can give the work again under a new task name, or ask the operator."
+                if one
+                else f"The tasks are marked silent. {name} may still report on them. You can give the work again under new task names, or ask the operator."
+            ),
+        )
+    for task in changed:
         _write_task(campaign, task)
     return said
+
+
+def _listed(names):
+    """Return names as words: a, b and c."""
+    names = list(names)
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _tell(campaign, name, turn, by_operator=False):
@@ -823,7 +856,7 @@ class _Asks:
         if not self._decide or store.open_campaign(campaign.home, campaign.name).decisions == "off":
             return False
         try:
-            if not store.agent_directory(campaign, store.SYS).exists():
+            if not store.has_agent(campaign, store.SYS):
                 store.add_agent(campaign, store.SYS, None, store.SYS, None, system=True)
             agent = store.read_agent(campaign, store.SYS)
         except store.StoreError as exc:
@@ -992,8 +1025,8 @@ def _words(text):
 
 
 def _plain(text):
-    """Return text without the marks that set it in bold, in a list or in a quotation, and with single spaces."""
-    return " ".join(re.sub(r"[*_`#>]", "", text).split())
+    """Return one line without the marks that set it in bold, in a list or in a quotation, and with single spaces."""
+    return " ".join(re.sub(r"[*_`#>]", "", re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", text)).split())
 
 
 def _reading(campaign, sender, request, decision, reply):
@@ -1027,10 +1060,12 @@ def _reading(campaign, sender, request, decision, reply):
             continue  # hammer named the task, or it is the only one the agent has.
         if fields[key] != OPERATOR and _words(fields[key]) not in written:
             raise store.StoreError(f"the reading of {store.SYSQ} names {key} {fields[key]}, which {name} did not write in its reply")
-    plain = _plain(reply)
+    # A line passes when it is a whole line of the reply. Part of one does not: "done." is in "It is not done."
+    whole = {_plain(line) for line in reply.splitlines()}
+    marks = {line.strip() for line in reply.splitlines()}
     for part in decision["text"].splitlines():
-        if _plain(part) and _plain(part) not in plain:
-            raise store.StoreError(f"the reading of {store.SYSQ} holds a line that is not in the reply of {name}: {part.strip()[:80]!r}")
+        if part.strip() and ((_plain(part) not in whole) if _plain(part) else (part.strip() not in marks)):
+            raise store.StoreError(f"the reading of {store.SYSQ} holds a line that is not a line of the reply of {name}: {part.strip()[:80]!r}")
     return kind, fields, decision["text"], why
 
 
@@ -1070,6 +1105,11 @@ def _decisions(campaign, number, result):
     if not completed:
         # sys-q is blocked now, so nothing that waits for it would be answered: all of it ends as it would without sys-q.
         asked += [(request["from"], request["turn"]) for request in every if request["state"] == DECIDING and (request["from"], request["turn"]) not in asked]
+        # What is still queued for it asks about requests that end here, so it would cost a turn and settle nothing.
+        box = store.agent_directory(campaign, store.SYS) / "inbox"
+        for queued in store.inbox(campaign, store.SYS):
+            if _CONSULTED.match((box / f"{store.ordinal(queued)}.md").read_text(encoding="utf-8", errors="replace")):
+                store.withdraw(campaign, store.SYS, queued)
     for name, turn in asked:
         sender = store.read_agent(campaign, name)
         for request in (item for item in every if item["from"] == name and item["turn"] == turn):
@@ -1101,7 +1141,10 @@ def _decisions(campaign, number, result):
             else:
                 _act(campaign, request)
             said.append(f"{what}, {TITLES[kind]}, as {store.SYSQ} read it ({line(request)}): {_outcome(request)}")
-        said += _resolved(campaign, name, turn)
+        # What the turn owed is checked by the turn of sys-q that settled how it is read, and by no later one:
+        # an input of sys-q that is given again, after a failure, finds everything settled and must change nothing.
+        if any((request.get("interpreted") or {}).get("turn") == number for request in listing(campaign) if request["from"] == name and request["turn"] == turn):
+            said += _resolved(campaign, name, turn)
     if any(request["state"] in (WAITING, SUGGESTED) for request in listing(campaign) if (request["from"], request["turn"]) in asked):
         said.append(f"A reading of {store.SYSQ} waits for you: hammer request list {campaign.name}")
     return said

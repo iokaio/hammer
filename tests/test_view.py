@@ -682,6 +682,24 @@ class RecordTests(unittest.TestCase):
             ],
         )
 
+    def test_a_message_grok_is_still_printing_is_read_whole_once_it_is_over(self):
+        piece = lambda text: json.dumps({"type": "text", "data": text}) + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "output.jsonl"
+            call = '{"type": "tool_call", "toolName": "read_file", "rawInput": {"path": "notes.md"}}\n'
+            path.write_bytes((call + piece("Two") + piece(" lines")).encode())
+            # The turn runs: what Grok has said so far may go on, so it is not shown yet, and the page is not told to ask again at once.
+            events, offset, more = records.read("grok", path)
+            self.assertEqual(([(event["kind"], event["text"]) for event in events], offset, more), ([("tool", "read_file notes.md")], len(call.encode()), False))
+            self.assertEqual(records.read("grok", path, offset), ([], offset, False))
+            with path.open("ab") as file:
+                file.write((piece(" of it.") + '{"type": "tool_call_update", "status": "completed"}\n' + piece("And")).encode())
+            events, after, more = records.read("grok", path, offset)
+            self.assertEqual([(event["kind"], event["text"]) for event in events], [("says", "Two lines of it."), ("ok", "completed")])
+            # The turn ends: nothing more will come, and the last words are shown.
+            events, end, more = records.read("grok", path, after, final=True)
+            self.assertEqual(([(event["kind"], event["text"]) for event in events], end, more), ([("says", "And")], path.stat().st_size, False))
+
     def test_copilot_tool_calls_and_failures_are_shown_with_their_times(self):
         events = records.read
         with tempfile.TemporaryDirectory() as directory:

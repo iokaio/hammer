@@ -310,9 +310,11 @@ keep. To give one role a different model, set it for that role, for example
 `config.toml` in a text editor, or use "Roles and models" on the page. The
 [README](../README.md#run-agents) shows the file.
 
-A role is what an agent is for. Today a role decides only which tool and
-model the agent's turns ask for; what the agent does comes from the input
-you send it.
+A role is what an agent is for. It decides which tool and model the
+agent's turns ask for, and what the agent may ask hammer for: only a
+coordinator may ask for agents and give tasks, and a peer writer and a
+peer reviewer of one set work as a pair. What the agent does comes from
+the input you send it.
 
 ### 3. Start a campaign
 
