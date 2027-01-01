@@ -161,7 +161,8 @@ Notes on the other tools
   reason ``cancelled`` and exited with status 0. A turn that finishes ends
   with the stop reason ``end_turn``. hammer therefore records an ``end``
   with any other stop reason as a failed turn and quotes the end of
-  standard error in its reason. The recorded turn is a fixture of the
+  standard error in its reason; an ``end`` with no stop reason at all has
+  not been seen and is read as finished. The recorded turn is a fixture of the
   suite; the corrected reading was checked against that record and was not
   repeated as a live turn through the engine.
 
@@ -484,6 +485,45 @@ keyboard to the output and exchanged the button and the sentence between
 the turns, which held across refreshes and was undone by returning to the
 newest turn. The strip at the top gave the blocked agent's reason with the
 sentence the tool had written to standard error.
+
+A sixth script made 52 checks on the right-hand column, against a stand-in
+campaign with an agent of two turns, a blocked agent, an agent with no turn
+and an agent whose name is 64 letters, and against a campaign with no
+agent. Each passed. In a window of 1500 by 950 the output took all of the
+column but 190 pixels. Its three choices were put away until "Options" was
+pressed, and still worked. Steering showed the label of the text box and
+the session's count on the heading's line, a text box one line high that
+grew with what was typed and shrank when it was sent, Send, Save Note and
+New Session on one line with 18 pixels between them, and nothing under the
+buttons.
+
+Each button's hint appeared under the pointer and under the keyboard, named
+the command, stayed while the pointer was on it, stayed inside the window
+and was the button's description for a screen reader. The pointer's coming
+and going left the hint of the button the keyboard was on. Escape and a
+press put a hint away, and it came back when the keyboard came back to the
+button. At 400% zoom the whole hint of New Session was inside the window.
+
+A button that was off could be reached with the keyboard, its hint said
+why, and a press changed nothing and said why: with no agent, and for an
+agent with no session. Save Note and Send did what they say, with hammer's
+answer beside them. A blocked agent was retried from the strip and not
+from this column. With the answer to that retry held back, the strip's
+Retry and Release for that agent and the buttons under Steer were off, and
+the retry was made once.
+
+While a stand-in turn ran, "Stop turn 3" joined the buttons. The running
+turn said where its output was while it was shown, and offered it instead
+while an older turn's output was shown. When the turn ended by itself with
+the keyboard on Stop, the keyboard moved to what was there. A second turn
+was stopped with the button, which then left. Nothing scrolled sideways at
+375 pixels or at 400% zoom with the 64-letter name on Send, and the text
+box fitted its text after the window and the text size changed. Captures in
+the dark theme and at 400% zoom were read by eye.
+
+These checks are a script run by hand with a browser driver that is not
+part of the repository, so nothing repeats them when the page changes. The
+suite holds only that the page carries the parts they exercise.
 
 ``hammer`` with no command was also run from the single file: ``python
 hammer.pyz start --no-browser`` in a folder of its own, with Codex set as

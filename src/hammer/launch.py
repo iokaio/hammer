@@ -365,9 +365,13 @@ def grok_unfinished(record):
     if record.get("error"):
         return str(record["error"])
     reason = record.get("stopReason")
+    # An end that names no stop reason is read as finished, as it was before
+    # stop reasons were read: no such end has been observed to judge it by.
     if reason is None or reason == "end_turn":
         return None
-    return f"the tool ended the turn before it was finished, with the stop reason {reason}"
+    if not isinstance(reason, str) or not reason.strip():
+        return "the tool ended the turn before it was finished and gave no stop reason that can be read"
+    return f"the tool ended the turn before it was finished, with the stop reason {reason.strip()}"
 
 
 def _read_grok(output):

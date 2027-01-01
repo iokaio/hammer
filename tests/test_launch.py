@@ -360,10 +360,17 @@ class OtherProviderOutputTests(unittest.TestCase):
                 ("the tool ended the turn before it was finished, with the stop reason cancelled",),
             ),
         )
-        for reason in ("max_tokens", "refusal", ""):
+        unreadable = "the tool ended the turn before it was finished and gave no stop reason that can be read"
+        for reason, said in (
+            ("max_tokens", "the tool ended the turn before it was finished, with the stop reason max_tokens"),
+            ("refusal", "the tool ended the turn before it was finished, with the stop reason refusal"),
+            ("", unreadable),
+            ("  ", unreadable),
+            (7, unreadable),
+        ):
             with self.subTest(reason=reason):
                 ended = launch.read_turn("grok", json.dumps({"type": "end", "stopReason": reason, "sessionId": "abc123"}))
-                self.assertEqual((ended.exit_code, len(ended.errors)), (1, 1))
+                self.assertEqual(ended, launch.TurnResult("abc123", None, None, None, 1, (said,)))
         # An end that names no stop reason is read as before: only what was observed is judged.
         self.assertEqual(launch.read_turn("grok", '{"type": "end", "sessionId": "abc123"}'), launch.TurnResult("abc123", None, None, None, 0, ()))
 

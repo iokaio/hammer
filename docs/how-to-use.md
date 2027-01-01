@@ -352,13 +352,15 @@ before the first real task:
   files or run every command. `hammer campaign new NAME --allow-all-tools`
   lets every turn of the campaign use every tool without confirmation. Use
   it only for a workspace you are willing to let an agent change. A
-  campaign started from the page never has it. A turn that calls a tool
-  its AI tool will not run without asking cannot ask anybody, so it ends as
-  failed and its reason quotes what the AI tool said, for example
+  campaign started from the page never has it. What an AI tool does when
+  a turn calls something it will not run without asking is the tool's own
+  affair, and was observed on one: Grok 1.0.122 gave the turn up, and
+  hammer recorded it as failed with Grok's words in the reason,
   `permission required: ... was not run, as a headless run cannot ask for
-  approval`. Allow that tool in the AI tool's own settings, where it has
-  such a setting, or use a campaign created with `--allow-all-tools`, then
-  retry the turn.
+  approval`. If the work needs that call, allow it in the AI tool's own
+  settings, where it has such a setting, and retry the turn; or do the work
+  in a campaign created with `--allow-all-tools`, giving its agent the
+  input again, since a blocked turn is retried only in its own campaign.
 - **Limits.** `--time-limit MINUTES` is the longest a turn may run (120 by
   default), and `--concurrency N` is how many turns may run at once (4 by
   default).
@@ -547,11 +549,11 @@ the tool's own words and blocks the agent. This is the recorded run's third
 turn:
 
 ```text
-lead: turn 3 failed (the tool exited with status 1 and reported status 1; Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: ...)
+lead: turn 3 failed (the tool exited with status 1 and reported that the turn did not finish; Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: ...)
 
 Campaign notes: workspace D:\hammer-demo\notes
   lead: blocked, coordinator, 3 turns
-    turn 3 failed: the tool exited with status 1 and reported status 1; Invalid prompt: your prompt was flagged ...
+    turn 3 failed: the tool exited with status 1 and reported that the turn did not finish; Invalid prompt: your prompt was flagged ...
     to give it that input again: hammer agent retry notes lead   to drop that input: hammer agent release notes lead
 ```
 
@@ -594,8 +596,8 @@ different input. It took its reply from its own turn records, which
 lead: idle, coordinator
   turn 1: completed
   turn 2: interrupted (the engine stopped while this turn was running)
-  turn 3: failed (the tool exited with status 1 and reported status 1; Invalid prompt: ...)
-  turn 4: failed (the tool exited with status 1 and reported status 1; Invalid prompt: ...)
+  turn 3: failed (the tool exited with status 1 and reported that the turn did not finish; Invalid prompt: ...)
+  turn 4: failed (the tool exited with status 1 and reported that the turn did not finish; Invalid prompt: ...)
   turn 5: completed
 One turn in full: hammer agent show notes lead --turn N
 ```

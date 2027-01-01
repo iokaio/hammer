@@ -154,10 +154,10 @@ hammer config set models.TOOL MODEL</pre>
   <h2 id="memory">What an agent remembers</h2>
   <p>An agent's turns continue one session, which is the tool's own memory of the conversation. When a session grows long, the tool shortens what it remembers, and detail can be lost. hammer deals with that in two ways.</p>
   <h3>Notes</h3>
-  <p><strong>Save as a note</strong>, under Steer, adds text to the agent's ledger: its notes of decisions and their reasons. Every fresh session is given the ledger. Save what was decided and why, at the moment it is decided. Leave out progress reports, which the turns already record.</p>
+  <p><strong>Save Note</strong>, under Steer, adds what you typed to the agent's ledger: its notes of decisions and their reasons. Every fresh session is given the ledger. Save what was decided and why, at the moment it is decided. Leave out progress reports, which the turns already record.</p>
   <h3>Fresh sessions</h3>
-  <p>After 40 turns in one session, or after the tool has shortened the session three times, hammer starts the agent's next turn in a fresh session. The new session is briefed from the agent's ledger and the records of its turns, so nothing on record is lost. The sentence under the Steer buttons says where an agent stands against those limits.</p>
-  <p>When an agent repeats itself, forgets a decision or works from an old plan, do not wait for the limit: press <strong>Start a fresh session at the next turn</strong>.</p>
+  <p>After 40 turns in one session, or after the tool has shortened the session three times, hammer starts the agent's next turn in a fresh session. The new session is briefed from the agent's ledger and the records of its turns, so nothing on record is lost. The line beside the Steer heading says where an agent stands against those limits.</p>
+  <p>When an agent repeats itself, forgets a decision or works from an old plan, do not wait for the limit: press <strong>New Session</strong>, which starts a fresh session at the agent's next turn.</p>
 
   <h2 id="permission">What a turn may do</h2>
   <p>A turn runs with nobody at the tool's keyboard, so the tool cannot stop and ask your permission. What it may do unasked is the tool's own setting, and some tools then refuse to change files or run commands. A turn that was refused something says so in its reply or its output.</p>

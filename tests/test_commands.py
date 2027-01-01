@@ -356,7 +356,7 @@ class ReadingTests(CommandCase):
             [
                 "lead: queued, coordinator",
                 "  turn 1: completed",
-                "  turn 2: failed (the tool exited with status 1 and reported status 1; the stand-in was told to fail)",
+                "  turn 2: failed (the tool exited with status 1 and reported that the turn did not finish; the stand-in was told to fail)",
                 "  input 003: queued  say: three and more",
                 "One turn in full: hammer agent show orders lead --turn N",
             ],

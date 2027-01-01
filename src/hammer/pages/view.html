@@ -70,7 +70,8 @@
   button { font: 600 .9rem "Segoe UI", system-ui, Arial, sans-serif; border-radius: .4rem; padding: .4rem .75rem; border: 1px solid var(--edge); background: var(--card); color: var(--ink); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   button.danger { color: var(--bad); border-color: var(--bad); }
-  button:disabled { color: var(--soft); border-color: var(--line); background: var(--bg); cursor: not-allowed; }
+  /* A button under Steer that is off stays reachable by keyboard, so that its hint can say why it is off. */
+  button:disabled, button[aria-disabled="true"] { color: var(--soft); border-color: var(--line); background: var(--bg); cursor: not-allowed; }
   button.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; font-weight: 400; }
   .agent { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--edge); border-radius: .45rem; padding: .55rem .7rem; margin-bottom: .4rem; font-weight: 400; }
   .agent[aria-pressed="true"] { border: 3px solid var(--accent); padding: calc(.55rem - 2px) calc(.7rem - 2px); }
@@ -120,12 +121,23 @@
     #log .line, #log .line.untimed { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
     #log .words { flex: 1 0 100%; }
   }
+  /* The output is what this column is for, so steering takes three lines: a heading, the text and the buttons. */
   #steer { padding: 0 .75rem .75rem; display: flex; flex-direction: column; gap: .5rem; }
-  #steer label { font-size: .88rem; color: var(--soft); overflow-wrap: anywhere; }
-  #steer .hint { padding: 0; }
-  textarea { width: 100%; min-height: 4.6rem; border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .6rem; font: 1rem/1.4 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); resize: vertical; }
-  #said { min-height: 1.4rem; font-size: .9rem; margin: 0; overflow-wrap: anywhere; }
+  #steer .row { gap: .6rem 1.1rem; }
+  /* An agent's name can be one long word, and Send carries it. */
+  #steer button { max-width: 100%; overflow-wrap: anywhere; }
+  #session { margin-left: auto; color: var(--soft); font-size: .85rem; overflow-wrap: anywhere; }
+  #open-options { margin: .35rem 0 .2rem auto; font-weight: 400; }
+  #open-options::after { content: " \25BE"; }
+  #open-options[aria-expanded="true"]::after { content: " \25B4"; }
+  #options { padding: 0 1rem .45rem; }
+  textarea { width: 100%; min-height: 2.9rem; max-height: 40vh; border: 1px solid var(--edge); border-radius: .4rem; padding: .4rem .6rem; font: 1rem/1.4 "Segoe UI", system-ui, Arial, sans-serif; color: var(--ink); background: var(--card); resize: vertical; }
+  textarea::placeholder { color: var(--soft); opacity: 1; }
+  #said { flex: 1 1 14rem; min-width: 0; font-size: .9rem; margin: 0; overflow-wrap: anywhere; }
   #said.bad { color: var(--bad); font-weight: 600; }
+  /* What a button does and the command that does the same, shown while the pointer or the keyboard is on it. */
+  #hint { position: fixed; z-index: 5; max-width: min(26rem, calc(100vw - 1rem)); background: var(--ink); color: var(--bg); border: 1px solid var(--edge); border-radius: .4rem; padding: .5rem .7rem; font-size: .88rem; line-height: 1.4; overflow-wrap: anywhere; overflow: auto; }
+  #hint .command { display: block; margin-top: .3rem; font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .82rem; }
   code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: .9em; background: var(--rest-bg); padding: 0 .3em; border-radius: .2em; overflow-wrap: anywhere; }
   .gone { padding: 2rem 1rem; max-width: 40rem; }
   header button { background: transparent; color: var(--bar-ink); border-color: #c7cedb; }
@@ -167,7 +179,7 @@
   @media (forced-colors: active) {
     .agent[aria-pressed="true"], fieldset.changed { border-color: Highlight; }
     button.primary { border: 2px solid ButtonText; }
-    button:disabled { color: GrayText; border-color: GrayText; }
+    button:disabled, button[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
     #log { border: 1px solid CanvasText; }
   }
 </style>
@@ -246,6 +258,9 @@
   <section aria-labelledby="output-title">
     <div class="outhead">
       <h2 id="output-title">Tool output</h2>
+      <button id="open-options" aria-expanded="false" aria-controls="options">Options</button>
+    </div>
+    <div class="outhead" id="options" role="group" aria-label="Options for the tool output" hidden>
       <label><input type="checkbox" id="follow" checked> Scroll to each new line</label>
       <label><input type="checkbox" id="every"> Show raw tool records too</label>
       <label><input type="checkbox" id="announce"> Have a screen reader announce new lines</label>
@@ -256,24 +271,24 @@
     </div>
     <div id="log" class="plain" role="log" aria-live="off" aria-labelledby="output-title" tabindex="0"></div>
     <div id="below" hidden><button id="go-below"></button></div>
-    <h2 id="steer-title">Steer</h2>
-    <div id="steer" role="group" aria-labelledby="steer-title">
+    <div class="outhead">
+      <h2 id="steer-title">Steer</h2>
       <label for="words" id="words-label">Select or add an agent to write to it</label>
-      <textarea id="words"></textarea>
+      <span id="session"></span>
+    </div>
+    <div id="steer" role="group" aria-labelledby="steer-title">
+      <textarea id="words" rows="1"></textarea>
       <div class="row">
-        <button class="primary" id="send" data-action="send">Send as input for the next turn</button>
-        <button id="note" data-action="note">Save as a note for future sessions</button>
+        <button class="primary" id="send" data-action="send" aria-describedby="hint-send">Send</button>
+        <button id="note" data-action="note" aria-describedby="hint-note">Save Note</button>
+        <button id="renew" data-action="renew" aria-describedby="hint-renew">New Session</button>
+        <button class="danger" id="stop" data-action="stop" aria-describedby="hint-stop" hidden>Stop</button>
+        <p id="said" role="status" tabindex="-1"></p>
       </div>
-      <div class="row">
-        <button class="danger" id="stop" data-action="stop">Stop the running turn</button>
-        <button id="renew" data-action="renew">Start a fresh session at the next turn</button>
-        <button id="retry" data-action="retry">Retry</button>
-        <button id="retry-fresh" data-action="retry-fresh">Retry in a fresh session</button>
-        <button id="release" data-action="release">Release without retrying</button>
-      </div>
-      <p id="said" role="status" tabindex="-1"></p>
-      <p class="hint" id="same"></p>
-      <p class="hint" id="session"></p>
+      <span id="hint-send" hidden></span>
+      <span id="hint-note" hidden></span>
+      <span id="hint-renew" hidden></span>
+      <span id="hint-stop" hidden></span>
     </div>
   </section>
 </main>
@@ -314,6 +329,7 @@
         <li>Type what it should do under Steer and press Send. The text is queued, and the agent's next turn is given it. Until then you can take it back from the Turns column.</li>
         <li>Watch the turn under Tool output. When it ends, its reply is in the Turns column, marked by a coloured bar.</li>
       </ol>
+      <p><strong>Save Note</strong> keeps what you typed in the agent's ledger instead of sending it. <strong>New Session</strong> starts the agent's next turn in a fresh session. Point at a button under Steer, or move the keyboard to it, to read what it does and the command that does the same. <strong>Options</strong>, above the output, chooses what the output shows and whether it follows new lines.</p>
       <h3>When a turn does not complete</h3>
       <p>A turn can fail, run out of time, be refused or be stopped, by you or with its engine. Its agent is then blocked: it takes no new turn until you decide. A strip at the top of the page names the agent and the reason.</p>
       <p><strong>Retry</strong> gives the agent the same input again in a new turn. <strong>Retry in a fresh session</strong> does that in a new session built from the agent's records. <strong>Release</strong> drops that input, so the agent goes on to what is queued next. <strong>Stop</strong> ends a running turn. Whatever you choose, the turn that ended stays on record.</p>
@@ -343,6 +359,7 @@
   </div>
 </dialog>
 <div id="model-lists" hidden></div>
+<div id="hint" aria-hidden="true" hidden></div>
 <script nonce="__NONCE__">
 "use strict";
 (function () {
@@ -605,12 +622,20 @@
       region.append(item);
     });
     if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input, so the agent goes on to what is queued next. Either way the turn that ended stays on record."));
+    markPending();
     if (held) {
       const again = Array.from(region.querySelectorAll("button")).find((button) => button.dataset.agent === held[0] && button.dataset.action === held[1]);
       const next = again || cardOf(held[0]);
       if (next) next.focus();
     }
     measure();
+  }
+
+  // A retry or a release is asked for once: its buttons are off until hammer has answered for that agent.
+  function markPending() {
+    document.querySelectorAll("#attention button[data-agent]").forEach((button) => {
+      if (button.dataset.action === "retry" || button.dataset.action === "retry-fresh" || button.dataset.action === "release") button.disabled = pending.has(button.dataset.agent);
+    });
   }
 
   // While no agent has had a turn, the page says what to do first and what is already done.
@@ -843,6 +868,7 @@
     shown.pinned = false;
     shown.agent = null;
     $("words").value = (name !== null && drafts.get(name)) || "";
+    fitWords();
     return true;
   }
 
@@ -859,50 +885,136 @@
     const running = agent && agent.status === "running" && agent.running ? agent.running.turn : null;
     const blocked = agent && agent.blocked ? agent.blocked.turn : null;
     setText($("steer-title"), agent ? "Steer " + agent.name : "Steer");
-    setText($("words-label"), agent ? "Text for " + agent.name + ": what it should do next, or a decision and its reason to keep as a note" : "Select or add an agent to write to it");
+    setText($("words-label"), agent ? "Text to send, or a note to save" : "Select or add an agent to write to it");
+    $("words").placeholder = agent ? "What " + agent.name + " should do next" : "";
     $("words").disabled = !agent;
-    const labels = {
-      send: agent ? "Send to " + agent.name + " as input for its next turn" : "Send as input for the next turn",
-      note: agent ? "Save as a note for future sessions of " + agent.name + " (its ledger)" : "Save as a note for future sessions",
-      stop: running ? "Stop turn " + running + " of " + agent.name : "Stop the running turn",
-      renew: "Start a fresh session at the next turn",
-      retry: blocked ? "Retry turn " + blocked : "Retry",
-      "retry-fresh": blocked ? "Retry turn " + blocked + " in a fresh session" : "Retry in a fresh session",
-      release: "Release without retrying",
-    };
-    const allowed = {
-      send: !!agent, note: !!agent,
-      stop: !!running && !agent.stop_requested,
-      renew: !!agent && agent.has_session && !agent.renewal_due,
-      retry: !!blocked, "retry-fresh": !!blocked, release: !!blocked,
-    };
-    // A button that holds the keyboard and is switched off by what the campaign now says would drop
-    // the keyboard on the page as a whole: it goes to what hammer last said instead. While a request
-    // is on its way, the request's own ending places the keyboard.
-    let dropped = false;
-    Object.keys(allowed).forEach((action) => {
-      setText($(action), labels[action]);
-      if (!allowed[action] && !busy && document.activeElement === $(action)) dropped = true;
-      $(action).disabled = !allowed[action] || busy;
-    });
-    if (dropped) $("said").focus();
     const limits = campaign ? campaign.limits : null;
+    // The names are short, so each button says in a hint what it does and which command does the same.
+    const labels = {
+      send: agent ? "Send to " + agent.name : "Send",
+      note: "Save Note",
+      renew: "New Session",
+      stop: running ? "Stop turn " + running : "Stop",
+    };
+    // Why a button is off, in words. A button that is off keeps its place in the keyboard's order and
+    // its hint, and a press says why: a button that could not be reached could not explain itself.
+    const none = "Select or add an agent first.";
+    const off = {
+      send: agent ? "" : none,
+      note: agent ? "" : none,
+      renew: !agent ? none
+        : agent.renewal_due ? "The next turn of " + agent.name + " already starts a fresh session, because " + agent.renewal_due + "."
+          : agent.has_session ? "" : agent.name + " has no session yet, so there is none to replace: its first turn starts one.",
+      stop: running && agent.stop_requested ? "The engine has already been asked to end turn " + running + " of " + agent.name + "." : "",
+    };
+    if (busy) Object.keys(off).forEach((action) => { off[action] = off[action] || "hammer has not yet answered the last request for " + agent.name + "."; });
+    const waits = !agent ? "" : running ? " Sent now, it waits in the inbox until turn " + running + " ends." : blocked ? " Sent now, it waits until the agent is retried or released: the strip at the top has both." : (campaign.engine && campaign.engine.running ? "" : " Sent now, it waits until an engine runs.");
+    const to = agent ? campaign.campaign + " " + agent.name : "";
+    const hints = !agent ? {} : {
+      send: ["Give this text to " + agent.name + " as the input of its next turn." + waits, "hammer agent send " + to + " \"...\""],
+      note: ["Keep this text as a note in the ledger of " + agent.name + ", which every fresh session of " + agent.name + " is given. Use it for a decision and its reason.", "hammer agent note " + to + " \"...\""],
+      renew: [
+        (agent.has_session && !agent.renewal_due ? "Start the next turn of " + agent.name + " in a fresh session, built from its records and ledger, so nothing on record is lost." : off.renew)
+          + " hammer starts a fresh session itself after " + limits.renew_after_turns + " turns or " + limits.renew_after_compactions + " compactions in one session.",
+        "hammer agent renew " + to,
+      ],
+      stop: [
+        running ? (agent.stop_requested ? off.stop : "End turn " + running + " of " + agent.name + " now.") + " The agent is then blocked until you retry or release it." : "",
+        running ? "hammer agent stop " + to + " --turn " + running : "",
+      ],
+    };
+    // Stop is there only while a turn runs. Retry and Release are on the strip at the top while an agent is blocked.
+    // When Stop goes while it holds the keyboard, the keyboard goes to what hammer last said, or to the text box.
+    const dropped = !running && document.activeElement === $("stop");
+    $("stop").hidden = !running;
+    Object.keys(labels).forEach((action) => {
+      const hint = hints[action] || [off[action], ""];
+      setText($(action), labels[action]);
+      $(action).setAttribute("aria-disabled", String(!!off[action]));
+      $(action).dataset.off = off[action];
+      $("hint-" + action).dataset.words = hint[0];
+      $("hint-" + action).dataset.does = hint[1];
+      setText($("hint-" + action), hint[0] + (hint[1] ? " Command: " + hint[1] : ""));
+    });
+    if (dropped) ($("said").textContent ? $("said") : $("words")).focus();
+    syncHint();
     setText($("session"), !agent ? "" : agent.renewal_due
-      ? "The next turn of " + agent.name + " starts a fresh session, because " + agent.renewal_due + ". It is given the agent's records and ledger, so nothing on record is lost."
+      ? "Next turn: a fresh session, because " + agent.renewal_due
       : agent.has_session
-        ? "Session " + agent.sessions + " of " + agent.name + " has had " + agent.session_turns + " of " + limits.renew_after_turns + " turns and " + agent.session_compactions + " of " + limits.renew_after_compactions + " compactions. At either limit hammer starts a fresh session from the agent's records and ledger."
+        ? "Session " + agent.sessions + " \u00B7 " + agent.session_turns + " of " + limits.renew_after_turns + " turns \u00B7 " + agent.session_compactions + " of " + limits.renew_after_compactions + " compactions"
         : "");
-    const hint = $("same");
-    if (!agent) { hint.replaceChildren(); hint.dataset.drawn = ""; return; }
-    const waits = running ? "Input sent now waits in the inbox and is delivered when turn " + running + " ends. " : blocked ? "Input sent now waits until the agent is retried or released. " : (campaign.engine && campaign.engine.running ? "" : "Input sent now waits until an engine runs. ");
-    const ends = blocked
-      ? " Retry gives the agent the input of turn " + blocked + " again in a new turn. Release without retrying unblocks the agent and does not deliver that input again; input queued since stays queued and is delivered next."
-      : " Stop applies to a running turn; Retry and Release apply to a blocked agent.";
-    const wanted = [agent.name, waits, ends].join("|");
-    if (hint.dataset.drawn === wanted) return;
-    hint.dataset.drawn = wanted;
-    hint.replaceChildren(document.createTextNode(waits + "Each button does what the matching command does, for example "), make("code", "", "hammer agent send " + campaign.campaign + " " + agent.name + " \"...\""), document.createTextNode("." + ends));
   }
+
+  // The hint of the button the pointer or the keyboard is on. The pointer and
+  // the keyboard are followed apart, so the pointer's leaving does not end the
+  // hint of the button the keyboard is on. A hint stays while the pointer is
+  // on the hint itself. Escape or a press puts it away, and it stays away
+  // until the pointer or the keyboard leaves the button and comes back.
+  const hinting = { pointer: null, keyboard: null, dismissed: null, shown: null, leaving: null };
+  const hintOf = (button) => $("hint-" + button.dataset.action);
+  function syncHint() {
+    const button = hinting.pointer || hinting.keyboard;
+    const box = $("hint");
+    if (!button || button === hinting.dismissed || button.hidden || !hintOf(button).dataset.words) {
+      hinting.shown = null;
+      box.hidden = true;
+      return;
+    }
+    hinting.shown = button;
+    const from = hintOf(button), wanted = button.id + "|" + from.dataset.words + "|" + from.dataset.does;
+    if (box.dataset.drawn !== wanted) {
+      box.dataset.drawn = wanted;
+      box.replaceChildren(document.createTextNode(from.dataset.words));
+      if (from.dataset.does) box.append(make("span", "command", from.dataset.does));
+    }
+    box.hidden = false;
+    // The hint goes on the side of its button that has room for it. Where neither has, as at a high zoom,
+    // it is kept whole inside the window and lets the pointer through to the button it then covers.
+    const edge = 8, high = window.innerHeight;
+    box.style.maxHeight = (high - 2 * edge) + "px";
+    const at = button.getBoundingClientRect(), size = box.getBoundingClientRect();
+    const above = at.top - edge - size.height, below = at.bottom + edge;
+    const top = above >= edge ? above
+      : below + size.height <= high - edge ? below
+        : Math.max(edge, Math.min(high - edge - size.height, at.top >= high - at.bottom ? above : below));
+    box.style.left = Math.max(edge, Math.min(at.left, window.innerWidth - size.width - edge)) + "px";
+    box.style.top = top + "px";
+    box.style.pointerEvents = top < at.bottom && top + size.height > at.top ? "none" : "";
+  }
+  const leaveHint = () => {
+    clearTimeout(hinting.leaving);
+    hinting.leaving = setTimeout(() => { hinting.pointer = null; syncHint(); }, 200);
+  };
+  document.querySelectorAll("#steer button[data-action]").forEach((button) => {
+    button.addEventListener("mouseenter", () => {
+      clearTimeout(hinting.leaving);
+      if (hinting.pointer !== button && hinting.dismissed === button) hinting.dismissed = null;
+      hinting.pointer = button;
+      syncHint();
+    });
+    button.addEventListener("mouseleave", leaveHint);
+    button.addEventListener("focus", () => { if (button.matches(":focus-visible")) { hinting.keyboard = button; syncHint(); } });
+    button.addEventListener("blur", () => { if (hinting.keyboard === button) { hinting.keyboard = null; syncHint(); } });
+    // Once pressed, the button's hint is out of the way of what hammer says next.
+    button.addEventListener("click", () => { hinting.dismissed = button; syncHint(); });
+  });
+  $("hint").addEventListener("mouseenter", () => clearTimeout(hinting.leaving));
+  $("hint").addEventListener("mouseleave", leaveHint);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && hinting.shown) { hinting.dismissed = hinting.shown; syncHint(); }
+    // The keyboard moving on is a new visit to wherever it lands.
+    if (event.key === "Tab") hinting.dismissed = null;
+  });
+  // The output scrolls by itself while a turn runs, so a scroll moves the hint with its button and does not end it.
+  window.addEventListener("scroll", () => { if (hinting.shown) syncHint(); }, true);
+
+  // The text box is short until more is typed, and then as tall as its text.
+  function fitWords() {
+    const box = $("words");
+    box.style.height = "auto";
+    box.style.height = (box.scrollHeight + 2) + "px";
+  }
+  $("words").addEventListener("input", fitWords);
 
   // Ask hammer for a change. The turn the operator was looking at goes with
   // a stop, a retry or a release, so hammer can refuse one that has become
@@ -917,14 +1029,16 @@
     if ((action === "retry" || action === "retry-fresh" || action === "release") && agent.blocked) change.turn = agent.blocked.turn;
     pending.add(name);
     drawSteer();
+    markPending();
     let done = false, message;
     try { message = (await ask("/api/action", change)).message; done = true; }
     catch (error) { message = error.message; }
     pending.delete(name);
+    markPending();
     if (done && writes) {
       // Only what was sent is cleared. Text typed while the request was on its way stays.
       const left = (now) => (now === text ? "" : now.startsWith(text) ? now.slice(text.length).replace(/^\s+/, "") : now);
-      if (name === selected) $("words").value = left($("words").value);
+      if (name === selected) { $("words").value = left($("words").value); fitWords(); }
       else if (drafts.has(name)) drafts.set(name, left(drafts.get(name)));
     }
     say(message, !done);
@@ -934,13 +1048,17 @@
     // The button that was pressed may be gone or switched off by now: put the keyboard somewhere useful.
     const active = document.activeElement;
     if (origin && (!active || active === document.body || active === origin)) {
-      if (origin.isConnected && !origin.disabled) origin.focus();
+      if (origin.isConnected && !origin.disabled && !origin.hidden) origin.focus();
       else if (origin.id) $("said").focus();
       else (cardOf(name) || $("said")).focus();
     }
   }
   document.querySelectorAll("#steer button[data-action]").forEach((button) => {
-    button.addEventListener("click", () => { if (selected) act(button.dataset.action, selected, button); });
+    button.addEventListener("click", () => {
+      // A button that is off says why instead of acting.
+      if (button.getAttribute("aria-disabled") === "true") say(button.dataset.off);
+      else if (selected) act(button.dataset.action, selected, button);
+    });
   });
 
   // Take a queued input back before a turn is given it. Its text is never dropped: it returns to
@@ -953,7 +1071,7 @@
       const shown = name === selected;
       const had = shown ? $("words").value : drafts.get(name) || "";
       const kept = had.trim() ? had.replace(/\s+$/, "") + "\n\n" + text : text;
-      if (shown) $("words").value = kept; else drafts.set(name, kept);
+      if (shown) { $("words").value = kept; fitWords(); } else drafts.set(name, kept);
       say(answer.message + (shown
         ? (had.trim() ? " Its text was added under what you had typed in the text box." : " Its text is back in the text box, to change and send again or to delete.")
         : " Its text is kept with what was typed for " + name + ": select " + name + " to see it."));
@@ -992,7 +1110,7 @@
     const body = make("div", "body");
     const whole = (field) => async () => (await ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number))[field];
     longText(body, "Input", turn.input, turn.input_truncated, whole("input"));
-    if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running. What the tool is doing is under Tool output."));
+    if (turn.outcome === "running") body.append(make("p", "label", "Reply"), make("p", "text", "The turn is still running."));
     else longText(body, "Reply", turn.reply, turn.reply_truncated, whole("reply"), "reply");
     if (turn.reason) {
       const label = turn.outcome === "unrecorded" || turn.outcome === "unreadable" ? "What is wrong with this turn's record" : turn.outcome === "completed" ? "Note" : "Why the turn ended this way";
@@ -1022,12 +1140,9 @@
       row.dataset.output = turn.number;
       row.append(look);
       body.append(row);
-      // A running turn already says where its output is.
-      if (turn.outcome !== "running") {
-        const there = make("p", "facts there", "This turn's output is the one shown under Tool output.");
-        there.dataset.output = turn.number;
-        body.append(there);
-      }
+      const there = make("p", "facts there", turn.outcome === "running" ? "What its tool is doing is shown under Tool output, as it happens." : "This turn's output is the one shown under Tool output.");
+      there.dataset.output = turn.number;
+      body.append(there);
       markShown(body);
     }
     details.append(summary, body);
@@ -1574,6 +1689,11 @@
   $("help-close").addEventListener("click", () => $("help").close());
   $("help").addEventListener("close", () => { const origin = $($("help").dataset.origin); (origin && origin.offsetParent ? origin : $("open-help")).focus(); });
 
+  $("open-options").addEventListener("click", () => {
+    const open = $("options").hidden;
+    $("options").hidden = !open;
+    $("open-options").setAttribute("aria-expanded", String(open));
+  });
   $("every").addEventListener("change", () => $("log").classList.toggle("plain", !$("every").checked));
   $("announce").addEventListener("change", () => $("log").setAttribute("aria-live", $("announce").checked ? "polite" : "off"));
   const toNewestLine = () => { $("log").scrollTop = $("log").scrollHeight; shown.unseen = 0; drawOutputHead(); };
@@ -1597,10 +1717,11 @@
     $("larger").setAttribute("aria-pressed", String(on));
     try { localStorage.setItem("hammer-larger-text", on ? "yes" : "no"); } catch (error) { /* The choice then lasts for this page only. */ }
     if (campaign) measure();
+    fitWords();
   };
   $("larger").addEventListener("click", () => larger($("larger").getAttribute("aria-pressed") !== "true"));
   try { if (localStorage.getItem("hammer-larger-text") === "yes") larger(true); } catch (error) { /* Storage is refused: the usual size is used. */ }
-  window.addEventListener("resize", () => { if (campaign) measure(); });
+  window.addEventListener("resize", () => { if (campaign) measure(); fitWords(); if (hinting.shown) syncHint(); });
 
   (async function loop() {
     await refresh();

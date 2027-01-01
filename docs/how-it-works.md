@@ -176,7 +176,7 @@ model from what the tool reported, never from what was requested.
 | Claude Code | `session_id` on its records | `result` text, else the last top-level assistant text | Named in the opening `system` record | `result` record's `is_error` |
 | Codex | `thread.started` | The last completed `agent_message` | Not reported | `turn.completed`, or `turn.failed` and `error` |
 | Antigravity | `init`, `result` | `result` record's `response` | Not reported | `result` record's `status` |
-| Grok | `end` | The `text` records joined | Not reported: the `end` record names what the turn was billed under, which is not the name `--model` accepts | `end` whose stop reason is `end_turn`, or `end` with an error or another stop reason, and `error` |
+| Grok | `end` | The `text` records joined | Not reported: the `end` record names what the turn was billed under, which is not the name `--model` accepts | `end` whose stop reason is `end_turn` or is absent, or `end` with an error or another stop reason, and `error` |
 
 The outcome hammer reports is 0 when the tool said the turn finished, nonzero
 when it said the turn failed, and absent when it said neither, which is what
@@ -184,13 +184,20 @@ output cut short looks like. A result record whose status is missing or is
 not of the expected kind says neither. Lines that are not JSON objects are
 skipped.
 
-A tool can give a turn up and still exit cleanly. Grok does when a tool call
-needs an approval that a headless turn has nobody to give: the process exits
-with status 0 and prints no error, and only the stop reason `cancelled` on
-its `end` record says the turn did not finish. hammer records such a turn as
-failed. The reason of any failed turn quotes the end of what the tool
-printed to standard error, which for this turn names the tool that was not
-run.
+A tool can give a turn up and still exit cleanly. Grok 1.0.122 did when a
+tool call needed an approval that a headless turn has nobody to give: the
+process exited with status 0 and its records held no error, and only the
+stop reason `cancelled` on its `end` record said the turn did not finish.
+The cause was on standard error. hammer records an `end` with a stop reason
+other than `end_turn` as a failed turn. An `end` that names no stop reason
+is still read as finished, because none has been observed to judge it by.
+
+When the tool ran and the turn failed, the reason quotes the last 400
+characters of what the tool printed to standard error, unless a recorded
+error already holds all of them or the tool printed nothing there. For the
+turn above that is the sentence naming the tool that was not run. The reason
+says in words what the tool's records reported; it gives a status number
+only for Copilot, the one tool that prints one, and only when it is not 1.
 
 Two consequences matter for the engine. Codex and Antigravity do not say
 which model answered, so hammer cannot confirm the model on those tools. And
@@ -448,7 +455,7 @@ test suite's stand-in tool, so its names, paths and models are invented. The
 pictures of the console and of the spy consoles further down are mockups and
 say so.
 
-![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open. On the right is the running turn's output, and under it a text box and buttons that name impl-a and the turn they act on](diagrams/16-browser-view.png)
+![The browser view of a demonstration campaign. A strip at the top names the blocked agent impl-b with buttons to show what happened, retry or release it. On the left are three agents with their states; impl-a is running and shows how long its turn has run and when it last printed. In the middle are the turns of impl-a with the running one open. On the right the running turn's output fills most of the column, with an Options button above it. Under it are the heading Steer impl-a with the label of the text box and the session's count of turns and compactions, the text box, and the buttons Send to impl-a, Save Note, New Session and Stop turn 3](diagrams/16-browser-view.png)
 
 ### Where a newcomer starts
 
@@ -506,7 +513,7 @@ to get an agent working, what to do when a turn does not complete, the
 words the page uses, and what the page is. It ends with the version, as
 `hammer --version` prints it.
 
-![The "How this works" panel: the four steps that get an agent working, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
+![The "How this works" panel: the four steps that get an agent working, what Save Note, New Session and Options are for, what Retry, Release and Stop do when a turn does not complete, and the start of the list of words the page uses](diagrams/24-how-this-works.png)
 
 ### What the page shows
 
@@ -538,17 +545,28 @@ words the page uses, and what the page is. It ends with the version, as
   which tool it called and what failed. "Show this turn's output" on an
   earlier turn shows that turn instead, under a notice that says which turn
   it is, with a button that returns to the newest. The turn whose output is
-  shown says so in place of the button. With "Scroll to each new
-  line" unticked the pane stays where you are reading and counts the lines
-  that arrive below. "Show raw tool records too" adds the records hammer has no
-  words for, each as one line naming its type, so nothing is hidden. An
-  empty pane says why it is empty.
-- **Steer** queues input for the agent's next turn, saves a note for its
-  future sessions in its ledger, stops its running turn, starts a fresh
-  session at the next turn, and retries or releases it when it is blocked.
-  Each button names the agent, and the turn where it acts on one. Under the
-  buttons a sentence says how many turns and compactions the session has
-  had against the limits that bring a fresh one.
+  shown says so in place of the button. The output has the column almost
+  to itself: its three choices are behind the "Options" button above it.
+  With "Scroll to each new line" unticked the pane stays where you are
+  reading and counts the lines that arrive below. "Show raw tool records
+  too" adds the records hammer has no words for, each as one line naming
+  its type, so nothing is hidden. An empty pane says why it is empty.
+- **Steer** is three lines under the output: a heading, a text box and the
+  buttons. "Send" queues what you typed as input for the agent's next turn.
+  "Save Note" keeps it in the agent's ledger for its future sessions. "New
+  Session" starts a fresh session at the agent's next turn. "Stop" is there
+  only while a turn runs, and names the turn. An agent that is blocked is
+  retried or released from the strip at the top, which is there exactly
+  when one is. The names are short, so each button has a hint that says
+  what it does and gives the command that does the same. The hint shows
+  while the pointer or the keyboard is on the button, stays while the
+  pointer is on the hint, and Escape or a press puts it away until the
+  pointer or the keyboard comes back to the button. A button that is off
+  can still be reached with the keyboard: its hint says why it is off, and
+  so does a press. On the heading's line are the label of the text box and
+  how many turns and compactions the session has had against the limits
+  that bring a fresh one. The text box is one line high until you type
+  more, and hammer's answer to a button appears beside the buttons.
 
 ### A blocked agent
 
@@ -557,9 +575,9 @@ its agent blocked, and the agent takes no further turn until you decide.
 "Show what happened" in the strip selects the agent, opens the turn it is
 blocked on and shows that turn's output.
 
-![The page after "Show what happened" for the blocked agent impl-b. Its second turn is open and shows the input it was given, that it gave no reply, why the turn ended, and that hammer asked Codex for a model which the tool did not report. The output pane shows the session and the failure. The buttons under it read Retry turn 2, Retry turn 2 in a fresh session and Release without retrying](diagrams/19-blocked-agent.png)
+![The page after "Show what happened" for the blocked agent impl-b. Its second turn is open and shows the input it was given, that it gave no reply, why the turn ended, and that hammer asked Codex for a model which the tool did not report. The output pane shows the session and the failure. The strip at the top has the buttons Show what happened, Retry turn 2, Retry in a fresh session and Release without retrying](diagrams/19-blocked-agent.png)
 
-You then choose one of three:
+You then choose one of three, on the strip:
 
 - **Retry** gives the agent the same input again in a new turn of the same
   session.
@@ -571,11 +589,11 @@ You then choose one of three:
 ### What the page does so that a button means what you think
 
 - **Text you type stays with its agent.** Each agent has its own draft. The
-  box, its label and the send button all name the agent that is selected,
+  heading, the box and the send button all name the agent that is selected,
   and an agent with unsent text says so in the list.
-- **A send happens once.** The send and note buttons are off until hammer
-  answers, and only the text that was sent is cleared: what you type in the
-  meantime stays.
+- **A send happens once.** The buttons under Steer, and a blocked agent's
+  Retry and Release on the strip, are off until hammer answers, and only
+  the text that was sent is cleared: what you type in the meantime stays.
 - **Input you sent by mistake comes back.** Until a turn takes it, "Take
   this input back" removes a queued input and returns its text to the box,
   to change and send again or to delete.
@@ -602,7 +620,8 @@ least 4 to 1 against what is behind them in both themes.
 A screen reader is told only what matters: the engine's state when it
 changes, a blocked agent when it appears, hammer's answer to a button, and a
 problem. The clock is not announced. New output lines are announced only
-while "Have a screen reader announce new lines" is ticked.
+while "Have a screen reader announce new lines" is ticked, under Options.
+Each button under Steer has its hint as its description.
 
 ![The same campaign in the dark theme with Larger text on, in a narrower window. The page has become one column: the strip for the blocked agent, then the agents, then the turns](diagrams/20-dark-larger-text.png)
 
@@ -976,7 +995,9 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 307 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 310 tests on Python 3.12.10 and on Python 3.13.12 |
+| The output has the right-hand column, and steering is three lines | Driven in Chrome 159: 52 checks, which `docs/compatibility.rst` lists |
+| A fifth review covered the given-up turn and the rebuilt column | Codex 0.180.0 on `gpt-6.3-astra`, run read-only on the change before the column was committed: 1 defect to fix first, in when a failed turn's reason quotes the tool's error output, 10 more and 3 suggestions. Thirteen were acted on, with tests in `tests/test_engine.py` and `tests/test_launch.py` and the browser checks above. The fourteenth, browser checks that repeat themselves, was left: they need a browser driver, which the repository does not carry |
 | A turn the tool gave up is recorded as failed, with the cause | `tests/fixtures/grok-1.0.122-cancelled-turn.jsonl`, recorded on Grok 1.0.122 from a turn whose tool call needed approval, read by `tests/test_launch.py` and `tests/test_view.py`; the engine's reason by `tests/test_engine.py` with the stand-in tool. Not repeated as a live turn through the engine |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |

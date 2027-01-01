@@ -64,9 +64,11 @@ stays `9000.42.N` for good: each release adds one to the last number.
   it, and joins what Grok says piece by piece into whole lines.
 - A Grok turn given up because a tool call needed approval is recorded as
   failed. It was recorded as completed, with the opening sentence as its
-  reply, because Grok exits cleanly from such a turn. The reason of every
-  failed turn now quotes the end of the tool's error output, and a failed
-  tool call of Grok says why it failed.
+  reply, because Grok 1.0.122 exits cleanly from such a turn. When a tool
+  ran and its turn failed, the reason now quotes the end of the tool's
+  error output unless a recorded error already holds it, and says in words
+  what the tool reported: "reported that the turn did not finish" where it
+  said "reported status 1". A failed tool call of Grok says why it failed.
 
 ### The browser view
 
@@ -83,6 +85,14 @@ stays `9000.42.N` for good: each release adds one to the last number.
   shows a turn with no result or an unreadable one as such and never as
   running, keeps the newest 3,000 lines of a turn's output, and says why an
   empty pane is empty.
+- The output has the right-hand column almost to itself. Its three choices
+  are behind an "Options" button, and steering is a heading with the
+  session's count, a text box that grows as you type, and the buttons Send,
+  Save Note and New Session, each with a hint that says what it does and
+  names its command. Stop is there only while a turn runs. Retry and
+  Release are on the strip at the top, which shows whenever an agent is
+  blocked, and no longer also under the text box. A button that is off can
+  still be reached with the keyboard, and its hint and a press say why.
 - A turn offers "Show this turn's output" only while another turn's output
   is shown. The turn whose output is shown says so instead, where the
   button used to do nothing visible.

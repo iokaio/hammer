@@ -254,6 +254,33 @@ def _error_excerpt(path):
     return text if len(text) <= ERROR_EXCERPT_CHARACTERS else "... " + text[-ERROR_EXCERPT_CHARACTERS:]
 
 
+def _adds(excerpt, errors):
+    """True when the end of a tool's error output says something its recorded errors do not.
+
+    The excerpt is left out only when one recorded error already holds all
+    of it. An error output that merely repeats a recorded error among other
+    words is kept, because the other words can be the cause.
+    """
+    if not excerpt:
+        return False
+    whole = excerpt.removeprefix("... ")
+    return not any(whole in " ".join(str(error).split()) for error in errors)
+
+
+def _said(exit_code):
+    """Say in words what the tool's records reported about the turn.
+
+    Only Copilot prints a status of its own. For the other tools the reader
+    gives 0 or 1 for what their records say, so no number is claimed for
+    them.
+    """
+    if exit_code is None:
+        return "printed no result"
+    if exit_code == 0:
+        return "reported that the turn finished"
+    return "reported that the turn did not finish" + ("" if exit_code == 1 else f", with status {exit_code}")
+
+
 class Engine:
     """Runs one campaign. ``probe``, ``command`` and ``read`` are replaceable for a stand-in tool."""
 
@@ -499,12 +526,11 @@ class Engine:
         elif status == 0 and turn.exit_code == 0:
             outcome, reason = "completed", None
         else:
-            said = "printed no result" if turn.exit_code is None else f"reported status {turn.exit_code}"
-            parts = [f"the tool exited with status {status} and {said}", *turn.errors]
+            parts = [f"the tool exited with status {status} and {_said(turn.exit_code)}", *turn.errors]
             # What the tool printed to standard error can hold the cause that its
             # records leave out, such as a tool call that needed an approval.
             excerpt = _error_excerpt(directory / "stderr.txt")
-            if excerpt and not any(excerpt in error or error in excerpt for error in turn.errors):
+            if _adds(excerpt, turn.errors):
                 parts.append(f"its error output, kept whole in {directory / 'stderr.txt'}, ends: {excerpt}")
             outcome, reason = "failed", "; ".join(parts)
 

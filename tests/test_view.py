@@ -143,6 +143,20 @@ class PageTests(ServerCase):
             "seen: seen",
             'role="log" aria-live="off"',
             "Release without retrying",
+            # The output's options are behind one button, and steering is a text box and short buttons
+            # whose hints are their descriptions. Retry and Release are on the strip for a blocked agent.
+            'id="open-options" aria-expanded="false" aria-controls="options"',
+            'id="options" role="group" aria-label="Options for the tool output" hidden',
+            '<label for="words" id="words-label">',
+            'button[aria-disabled="true"]',
+            'if (button.getAttribute("aria-disabled") === "true") say(button.dataset.off);',
+            "function markPending()",
+            'id="send" data-action="send" aria-describedby="hint-send">Send</button>',
+            'id="note" data-action="note" aria-describedby="hint-note">Save Note</button>',
+            'id="renew" data-action="renew" aria-describedby="hint-renew">New Session</button>',
+            'id="stop" data-action="stop" aria-describedby="hint-stop" hidden>Stop</button>',
+            '"hammer agent renew " + to',
+            'add("retry-fresh", "Retry in a fresh session"',
             "/api/queued?name=",
             # What a newcomer is shown, and the changes the page asks for by name.
             'id="choose"',

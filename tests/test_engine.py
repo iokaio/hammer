@@ -269,8 +269,53 @@ class FailureTests(EngineCase):
         self.send_and_run(campaign, "stand-in: give-up\nsay: hi")
 
         reason = self.blocked(campaign)["reason"]
-        self.assertIn("the tool exited with status 0 and reported status 1; the stand-in gave the turn up; its error output, kept whole in ", reason)
+        self.assertIn("the tool exited with status 0 and reported that the turn did not finish; the stand-in gave the turn up; its error output, kept whole in ", reason)
         self.assertTrue(reason.endswith("ends: permission required: a tool was not run, as a headless run cannot ask for approval"), reason)
+
+    def test_a_recorded_grok_turn_that_was_given_up_is_concluded_as_failed_with_its_cause(self):
+        # The records and the error output of a real turn of Grok 1.0.122, printed again by a child process that exits cleanly.
+        (self.home / "config.toml").write_text('[profiles.main]\nprovider = "grok"\nmodel = "grok-4.7"\n', encoding="utf-8")
+        campaign = self.campaign()
+        store.add_agent(campaign, "alpha", "main")
+        store.queue(campaign, "alpha", "Give me a summary of this repository.")
+        fixture = Path(__file__).with_name("fixtures") / "grok-1.0.122-cancelled-turn.jsonl"
+        cause = "permission required: notes__overview was not run, as a headless run cannot ask for approval"
+        script = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read()); sys.stdout.flush(); print('Hooks loaded with 1 error.', file=sys.stderr); print(sys.argv[2], file=sys.stderr)"
+        command = lambda probe, request: launch.TurnCommand((sys.executable, "-c", script, str(fixture), cause), request.cwd, {})
+
+        engine.Engine(campaign, probe=stand_in.probe, command=command, report=lambda _line: None, poll_seconds=0.05).run()
+
+        result = self.result(campaign, 1)
+        self.assertEqual((result["outcome"], result["exit_status"], result["reply"]), ("failed", 0, "I'll read the brief."))
+        directory = store.turn_directory(campaign, "alpha", 1)
+        # The recorded turn names its own session, which is not the one this engine asked for, and the reason says that too.
+        reason, _, session = self.blocked(campaign)["reason"].partition("; the tool reported session ")
+        self.assertEqual(
+            reason,
+            "the tool exited with status 0 and reported that the turn did not finish; "
+            "the tool ended the turn before it was finished, with the stop reason cancelled; "
+            f"its error output, kept whole in {directory / 'stderr.txt'}, ends: Hooks loaded with 1 error. {cause}",
+        )
+        self.assertTrue(session.startswith("01a2ce51-0000-7000-8000-000000000002 where "), session)
+
+    def test_the_error_output_is_left_out_of_a_reason_only_when_a_recorded_error_holds_all_of_it(self):
+        adds = engine._adds
+        self.assertFalse(adds("", ["failed"]))
+        self.assertTrue(adds("permission required for read_file", []))
+        # The same words, and the same words spread over lines, add nothing.
+        self.assertFalse(adds("the model is not supported", ["the model is not supported"]))
+        self.assertFalse(adds("the model is not supported", ["Error:\n  the model   is not supported\n"]))
+        # Error output that repeats a recorded error among other words is kept: the other words can be the cause.
+        self.assertTrue(adds("failed: permission required for read_file", ["failed"]))
+        self.assertTrue(adds("warning: slow start the model is not supported", ["the model is not supported"]))
+        # A long error output is cut at its start, and is still recognised inside a recorded error.
+        self.assertFalse(adds("... of a long message", ["the end of a long message"]))
+
+    def test_what_the_tool_reported_is_said_in_words_and_a_status_only_when_the_tool_gave_one(self):
+        self.assertEqual(engine._said(None), "printed no result")
+        self.assertEqual(engine._said(0), "reported that the turn finished")
+        self.assertEqual(engine._said(1), "reported that the turn did not finish")
+        self.assertEqual(engine._said(4), "reported that the turn did not finish, with status 4")
 
     def test_a_tool_that_cannot_be_started_fails_the_turn_instead_of_hanging_the_engine(self):
         campaign = self.campaign()
