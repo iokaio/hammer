@@ -21,8 +21,11 @@ command-line tool. Every rule below protects that.
 - **Probe, do not assume.** Decide what an AI tool supports from its own help
   text and output through `providers.probe`, not from its version number.
   Never substitute a model, effort or tool silently: refuse and say why.
-- **No fixed model list.** Models come from operator configuration and from
-  what a tool reports.
+- **Suggest models, never fix them.** hammer offers model names to choose
+  from: a tool's own list where it prints one, read through
+  `providers.models`, otherwise a short list in `providers.py` that names
+  the version it was read from. Any name the operator gives is accepted, and
+  no suggestion is used unless the operator chooses it.
 - **The data stays beside the program.** hammer's home defaults to `.hammer`
   next to `hammer.pyz` or the source folder, so that copying or removing
   one folder moves or removes everything. Write nothing to the user profile

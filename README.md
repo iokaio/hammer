@@ -59,10 +59,12 @@ C:\Users\you> python C:\tools\hammer\hammer.pyz
 On a Mac the steps are the same; [On a Mac](#on-a-mac-experimental) below
 has the commands.
 
-It asks once which installed AI tool and model to use, then opens a page in
-your browser. On that page you choose the directory the agents work in, so
-the page works wherever the terminal was open: the terminal's directory is
-only the one offered first. The page's **Tutorial** walks through a first
+It opens a page in your browser and asks nothing in the terminal. On that
+page you choose the directory the agents work in, so the page works
+wherever the terminal was open: the terminal's directory is only the one
+offered first. The first time you add an agent, the page asks which
+installed AI tool to use and which model to ask it for, and offers the
+models that tool lists. The page's **Tutorial** walks through a first
 project.
 
 To save typing the path, define a short command once. In PowerShell, add
@@ -230,8 +232,10 @@ hammer config set models.copilot the-model-name
 ```
 
 The first of these writes `config.toml`, with every setting explained in
-comments. hammer ships no model names. With one tool installed, the roles
-differ only in the model each one sets:
+comments. `hammer models copilot` lists names to choose from: the tool's
+own list where it prints one. They are suggestions, and you can name any
+other model by its full name. With one tool installed, the roles differ
+only in the model each one sets:
 
 ```toml
 [defaults]
@@ -329,6 +333,7 @@ The explicit commands name everything and are the ones for a script:
 ```sh
 hammer doctor                                  # where the data is; Python, AI tools and skills
 hammer providers [--probe]                     # list AI tools; --probe runs each one
+hammer models [TOOL] [--json]                  # model names to choose from, as each tool lists them
 hammer skills list                             # skills carried in this copy
 hammer skills install [NAME ...] --provider copilot [--scope project]
 hammer skills verify --provider copilot

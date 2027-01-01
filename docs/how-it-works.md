@@ -144,8 +144,10 @@ without confirmation, and access to further directories:
 | Antigravity | `--model` | `--effort` | `--dangerously-skip-permissions` | `--add-dir` |
 | Grok | `--model` | `--reasoning-effort` | `--always-approve` | none: a headless turn given `--add-dir` is refused on 1.0.122 |
 
-hammer chooses no model and holds no model list. Without a request for it, a
-turn runs with the tool's own default model and permissions.
+hammer chooses no model. It offers names to choose from,
+[the tool's own list where it prints one](#which-models-are-offered), and
+uses none that was not chosen. Without a request for it, a turn runs with
+the tool's own default model and permissions.
 
 ### What hammer refuses
 
@@ -239,7 +241,8 @@ hammer settles a role in this order and stops at the first that is set:
 | Model | The role's `model` | `[models]` for that tool | The role is refused, naming both places |
 | Effort | The role's `effort` | | hammer passes none and the tool uses its own |
 
-hammer ships no model names and never picks a tool or model itself. It passes
+hammer never picks a tool or model itself: it offers names and uses the one
+you choose. It passes
 the model on every turn, so the model is fixed by your file even on the
 tools that do not report which model answered.
 
@@ -442,10 +445,9 @@ say so.
 ### Where a newcomer starts
 
 `hammer` with no command, or `hammer start`, is meant for someone who has
-never used hammer. In a terminal it asks once which of the installed tools
-and which model to use, then opens the page on a choice: the campaigns
-there are, each with its directory and agents, and a directory to start a
-new one in. The directory hammer was started in is filled in. Folders are
+never used hammer. It asks nothing in the terminal and opens the page on a
+choice: the campaigns there are, each with its directory and agents, and a
+directory to start a new one in. The directory hammer was started in is filled in. Folders are
 listed by name and chosen one at a time, or a path is typed; the directory
 can be one repository or a folder that holds several.
 
@@ -460,7 +462,27 @@ first and marks what is already done: an engine is running, an agent
 exists, input is queued. Each step that needs you has a link to where it is
 done.
 
-![A new campaign's page with no engine running. A strip at the top says that no engine is running and gives the command that starts one, with a button to copy it. Under it, "Getting started" lists three steps, each marked to do. The Agents column says there are no agents yet and shows the form that adds one: a name and a role](diagrams/23-getting-started.png)
+The form that adds an agent asks for whatever the agent's role still lacks.
+On a first run that is the AI tool and its model. The tools are listed with
+whether each is installed and can run turns, none is chosen for you, and
+the model field offers [the names that tool lists](#which-models-are-offered).
+Both are saved for every campaign as `hammer config set` saves them, and
+the page then says what it saved.
+
+The form asks only for what is missing. A role that has a tool and no model
+is asked for the model alone, and a role that names its own model for the
+tool alone. Where the tool you choose already has a model, the form shows
+it and asks for none. What is typed for one tool is not carried to another
+when you change the role or the tool.
+
+Nothing that is set is ever replaced. The form sends the tool it showed,
+and hammer saves nothing and says what is set now when the role's tool has
+changed since, when a model has been set since, or when the file was
+changed between hammer's reading and its writing. It also saves nothing
+when the agent could not be added afterwards, for example because its name
+is taken or its pair set is not defined.
+
+![A new campaign's page while an engine runs. "Getting started" lists three steps: the first is done, and the second says that the form also asks which AI tool and model to use the first time. The Agents column says there are no agents yet and shows the form that adds one: the name lead, the role Coordinator, a sentence that no AI tool and model are chosen yet, Grok chosen as the tool, and grok-4.7 in the field for its model](diagrams/23-getting-started.png)
 
 **Tutorial**, in the header and on the first page, opens a page of reading
 matter in a tab of its own, to keep beside the hammer page. It walks through
@@ -491,7 +513,8 @@ words the page uses, and what the page is. It ends with the version, as
   turn has run, how long it may run and when its tool last printed anything,
   so a turn that has stalled is visible. It shows the reason when the next
   turn will start a fresh session, and the reason when the agent's role
-  cannot run. "Add an agent", under the list, takes a name and a role.
+  cannot run. "Add an agent", under the list, takes a name and a role, and
+  asks for a tool and a model where the role has none.
 - **Turns** shows every turn of the selected agent, oldest first, with its
   input, its reply, its outcome and where its records are. This is the
   scrollable history. It comes from the turn records, so it goes back to the
@@ -670,7 +693,7 @@ The "Roles and models" button opens a panel that shows the
 [tool, model and effort of each role](#which-tool-and-model-each-role-uses)
 and lets you change them.
 
-![The Roles and models panel with one change not yet saved. The Coordinator's tool has been changed to Codex. Under its fields the panel says what is in use now, Copilot with model-large, and what will be in use after saving, Codex with model-large, and that the role's agents will start a fresh session because one tool cannot continue a session another tool made](diagrams/18-roles-and-models.png)
+![The Roles and models panel with one change not yet saved. Under the default tool and the model of each tool, a note says that each model field offers names to choose from and that Claude Code's are hammer's own suggestions. The Coordinator's tool has been changed to Codex. Its model field is empty and the line under it says it uses the model for Codex, gpt-6.3-astra. Under the fields the panel says what is in use now, Copilot with claude-sonnet-5.5, and what will be in use after saving, Codex with gpt-6.3-astra, and that the role's agents will start a fresh session because one tool cannot continue a session another tool made](diagrams/18-roles-and-models.png)
 
 - **Under each empty field** the panel says what the field falls back on,
   and works that out again as you type. Change a role's tool and the line
@@ -685,6 +708,10 @@ and lets you change them.
   role, the panel says so beside the value it overrides.
 - **A tool on which hammer has not yet seen a turn succeed** says so where
   it is offered.
+- **Each model field offers names to choose from**: click an empty one, or
+  start typing. A role's field offers the list of the tool that role would
+  use, and follows a tool you choose before it is saved. A note under the
+  defaults says which lists are hammer's own and not the tool's.
 - **"Add a pair set"** adds a peer writer and peer reviewer under a new
   name.
 - **"Save changes"** writes only the fields you changed, through the same
@@ -697,10 +724,45 @@ and lets you change them.
 
 Each agent uses the saved values from its next turn.
 
+### Which models are offered
+
+hammer never makes you guess a model's name. Wherever one is chosen it
+offers names: in the form that adds an agent, in every model field of
+Roles and models, in the numbered list `hammer ask` prints when it asks in
+a terminal, and from `hammer models [TOOL]`.
+
+| Tool | Where the names come from |
+| --- | --- |
+| Codex | Its own catalog, `codex debug models`: the models it shows in its own list, in its order |
+| Copilot | Its help on configuration, `copilot help config`: the names its `model` setting takes |
+| Antigravity | `agy models` |
+| Grok | `grok models`, which also marks Grok's default |
+| Claude Code | It prints no list. hammer offers eight full names, the current model of each kind and the one before it, each of which ran turns through hammer on 2.1.358 |
+
+A tool's own list is read from the installed tool when it is first needed
+and kept while hammer runs, so it is the list of the version you have. At
+most 60 names of a list are offered. Where
+a tool cannot be asked, because it is not installed or its command fails,
+hammer offers a short list of its own for that tool and says so, with the
+version the names were read from and the reason.
+
+The names are suggestions and nothing else in hammer reads them:
+
+- **Any other name can be typed**, and is saved and asked for like a listed
+  one. At the terminal's question a plain number picks from the list.
+- **None is used unless you choose it.** Only Grok names a default, and only
+  there does pressing Enter at the terminal's question take it.
+- **A tool may refuse a name it lists.** On Copilot 1.0.125 a turn asked for
+  `mai-code-1.1-flash`, which Copilot lists, was refused as not available to
+  the account. hammer reports the turn as failed with the tool's words.
+- **Claude Code's short names are not offered.** It accepts `opus` or
+  `sonnet` but reports the full name, and hammer blocks a turn whose
+  reported model differs from the one asked for.
+
 The whole panel scrolls, so a short window or a large zoom never leaves the
 fields without room:
 
-![The Roles and models panel in a window of 1500 by 950 at 400% zoom. The Coordinator's Model field has the keyboard and is fully visible, with the Tool field above it and the Effort field below](diagrams/21-roles-at-400-percent.png)
+![The Roles and models panel in a window of 1500 by 950 at 400% zoom. The Peer writer's Model field has the keyboard and is fully visible, with claude-haiku-5.5 in it and the mark that it offers a list, the Tool field above it and the Effort field below](diagrams/21-roles-at-400-percent.png)
 
 ### The terminal
 
@@ -905,7 +967,7 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 289 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 305 tests on Python 3.12.10 and on Python 3.13.12 |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |
@@ -930,6 +992,9 @@ Everything below ran on Windows 11.
 | The Roles and models panel reads and saves the configuration | Driven in Chrome 159: the fallback under each empty field and its change when a tool is chosen, what will be in use after saving, save for every campaign and for one campaign, a setting changed in the file meanwhile not overwritten and the typed value kept, a field changed back during a save, discard, and a close refused while a change is unsaved |
 | The page can be used at high zoom, in the dark theme and with forced colors | In Chrome 159: windows the size of a 1500 by 950 window at 200% and at 400% zoom did not scroll sideways, and a field and the save button of the panel could each be brought into view; captures in the dark theme, with forced colors emulated and at a width of 700 pixels were read. The contrast of text, status marks, control borders and focus outlines was computed from the page's colors |
 | A newcomer can start from the page alone | Driven in Chrome 159 from the page `hammer` opens on, 50 checks: the campaigns listed, folders browsed by name, a bad path and a bad name refused in words, a campaign started and the folder listing then closed, the strip that says no engine runs, the first steps marked as they are done, the explanation opened and closed by keyboard, an agent added, input sent with no engine, input taken back with the text returned and text already typed kept, a first turn and its reply, a blocked agent explained, and a width of 400 pixels |
+| A first run needs nothing typed in the terminal | Driven in Chrome 159 from `hammer start` in a home with no configuration and all five tools installed, 29 checks: the terminal asked nothing, the form that adds an agent asked for the tool and model, no tool was chosen beforehand, a role with a tool was asked for the model alone and a role with its own model for the tool alone, a tool that already had a model was asked for none, a model typed for one tool was not carried to another, adding without a tool or a model was refused in the form, each tool brought its own list of models, the choice was saved and reported, and the first turn on it, a real Grok 1.0.122 turn asked for `grok-4.7`, completed and replied |
+| A refused agent saves nothing, and no choice that is made is replaced | `StartTests` in `tests/test_commands.py`: a taken name, an undefined pair set, an unknown tool, a missing tool or model, a model for a tool that already has one, a role whose tool changed after the form was drawn, and a setting saved by someone else between hammer's reading and its writing |
+| The models each tool offers are read from the tool and offered in every model field | Driven in Chrome 159 with the five tools installed, 32 checks: no tool asked before the panel opens and each asked once, no field offered a list but its own tool's, Copilot's list with the Microsoft models, Codex's without what it hides, Grok's default marked, Claude Code given hammer's own eight names and the panel saying so, each field offering the list of its tool and following a tool chosen and not yet saved, a listed name and an unlisted one both saved, and no sideways scroll at 400% zoom. `ModelsTests` in `tests/test_providers.py` reads each tool's recorded output |
 | The tutorial is reading matter and nothing more | In Chrome 159, 8 checks: it opens without the token, asks the server for nothing but itself, runs no script, shows the version, each contents link reaches its section, and nothing scrolls sideways at 1500 or at 375 pixels. `tests/test_view.py` checks its policy and that every link in it leads inside it |
 | The view's server reports every record and never a wrong state | `StateTests`, `ActionTests` and `RecordTests` in `tests/test_view.py`: a text one character over the excerpt, a queued input read whole, a turn with no result or an unreadable one, a stop, retry or release meant for another turn, a stop before the tool starts, a malformed record, a last record with no line feed, and output longer than one read |
 | The view follows a real tool's turn as it happens | During a Codex 0.180.0 turn run by `hammer run`, a view in another terminal showed the agent's messages, commands and results within seconds, in Chrome with no script error |
@@ -937,6 +1002,7 @@ Everything below ran on Windows 11.
 | A real reviewing turn ran through the engine | A Codex 0.180.0 agent on `gpt-6.3-astra` reviewed this repository in one turn of four minutes through `hammer run`; its 24 findings were each checked against the code and acted on |
 | A second review ran through the engine and was acted on | The same tool and model reviewed the browser view, the roles and the engine in one turn of six minutes: 17 findings on use and accessibility, 2 on what the documents say about security, 21 defects and 7 suggestions. Each was checked against the code. All 40 findings were acted on; what could not be checked here, a screen reader above all, is listed under "Not verified" |
 | A third review ran through `hammer ask` and was acted on | The same tool and model reviewed the page-first start, the short commands and the data folder in one turn: 3 defects to fix first, 11 more and 1 to consider, with 7 suggestions. Each was checked against the code. All 15 were acted on, and 4 of the suggestions; a time limit on `hammer ask`'s waiting was left out |
+| A fourth review covered the model lists and the page-first choice | Codex 0.180.0 on `gpt-6.3-astra`, run read-only on the change before it was committed: 6 defects to fix first, all in the form that adds an agent and in reading a tool's list, 7 more and 5 suggestions. Every finding was acted on and 4 of the suggestions taken; the tests named in the row on refused agents come from it |
 | A campaign carries on after its engine is killed | Live on Codex 0.180.0: the engine was killed while turn 2 ran, and the tool ended with it. `hammer campaign status` said the turn was cut off, the next `hammer run` recorded it as interrupted, and `hammer agent retry` ran it again as turn 3 in the same session. [How to use hammer](how-to-use.md#carry-on-after-an-interruption) holds the transcript |
 | A fresh session on a real tool is given the records | Live on Codex 0.180.0: a turn started in a fresh session and the agent read the brief that lists its earlier turns. The service then refused that turn. The next turn continued the fresh session, and the agent answered a question about its earlier turns correctly after reading their records |
 | Copilot loads skills hammer installed | `copilot skill list` on 1.0.125 showed them enabled in a project |
@@ -960,10 +1026,17 @@ Not verified:
   sent another agent input by itself.
 - **The engine on other platforms.** It has run live on Windows only. Linux
   and macOS are not observed.
-- **The terminal questions of a first run.** `hammer` and `hammer ask` ask
-  for a tool, a model and a campaign name when run in a terminal for the
-  first time. The suite answers them through a stand-in for the keyboard;
-  nobody has typed them at a real terminal.
+- **The terminal questions of a first `hammer ask`.** It asks for a tool, a
+  model and a campaign name when run in a terminal for the first time. The
+  suite answers them through a stand-in for the keyboard. The numbered list
+  of models was run against the five installed tools with its answers piped
+  in; nobody has typed them at a real terminal.
+- **Most of the model names.** Each tool's list was read from the tool.
+  Through hammer, turns ran on `gpt-6.3-astra` (Codex), `claude-sonnet-5.5`,
+  `mai-code-2` and `mai-code-2-flash` (Copilot), the eight Claude Code
+  names, `gemini-4-carbon-low` (Antigravity) and `grok-4.7` (Grok).
+  `mai-code-1.1-flash` was asked for and Copilot refused it. No other listed
+  name has been asked for.
 - **A fresh session's first turn completing on a real tool, and compaction
   records in headless output.** On Codex a fresh session started and used
   its records, but the service refused its first turn. Only the stand-in

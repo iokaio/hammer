@@ -121,8 +121,11 @@ Copilot notes
 - A non-interactive Copilot turn cannot ask for permission; it denies any tool
   request that no allow rule covers. Which permissions hammer grants agent
   turns is an open operator decision in the plan.
-- No command that lists available models without an interactive session was
-  found in 1.0.125 or 1.0.129. Models come from operator configuration.
+- Copilot has no command for its models, but ``copilot help config`` lists
+  the names its ``model`` setting takes, and hammer reads them from there:
+  35 names on 1.0.125 and 32 on 1.0.129, among them ``mai-code-2``,
+  ``mai-code-2-flash`` and ``mai-code-1.1-flash`` on both. A listed name is
+  not always one the account can use: see `Model names`_.
 - Copilot cuts skills from its prompt once a ``SKILL.md`` exceeds 15,000
   characters, so hammer refuses to bundle a longer one.
 
@@ -140,7 +143,7 @@ Notes on the other tools
   hammer therefore requires.
 - **Antigravity** updated itself from 1.6.5 to 1.6.7 between two checks.
   hammer does not prevent that. ``agy models`` lists models without a
-  session; hammer does not use it yet.
+  session, and hammer reads the names it offers from it.
 - **Grok** documents its headless output in a guide installed with the tool.
   hammer's reader follows that guide, a recorded refusal and a recorded
   successful turn of 1.0.122. Three things were learned from live turns on
@@ -150,7 +153,8 @@ Notes on the other tools
   and refuses a request that needs one. A turn read its brief from outside
   its working directory without it. Grok prints what it says a few
   characters to a record, which hammer joins into one line. ``grok models``
-  lists models without a session; hammer does not use it yet.
+  lists models without a session, and hammer reads the names it offers from
+  it.
 
 The engine
 ----------
@@ -258,6 +262,60 @@ tool's process tree and the file locks are written and have never run; and
 starting a tool suspended on a machine whose security software watches for
 it.
 
+Model names
+~~~~~~~~~~~
+
+hammer offers model names wherever one is chosen and fixes none. Where a
+tool prints its models, the installed tool is asked; this is what each
+printed on Windows 11:
+
+============  ==========  =======================  ===============================
+Tool          Version     Asked with               What it printed
+============  ==========  =======================  ===============================
+Codex         0.180.0     ``codex debug models``   JSON catalog of 11 models, 9
+                                                   of them marked for its list.
+                                                   hammer offers those 9 in
+                                                   Codex's order.
+Copilot       1.0.125     ``copilot help config``  35 quoted names under the
+                                                   ``model`` setting; 32 on
+                                                   1.0.129.
+Antigravity   1.6.7       ``agy models``           23 lines, each a name, a tab
+                                                   and a title.
+Grok          1.0.122     ``grok models``          4 names in a bulleted list,
+                                                   ``grok-4.7`` marked default.
+Claude Code   2.1.358     nothing                  Its help names no command
+                                                   that lists models.
+============  ==========  =======================  ===============================
+
+For Claude Code hammer offers eight full names: ``claude-fable-5-2``,
+``claude-opus-5-6``, ``claude-sonnet-5-6``, ``claude-haiku-5-5``,
+``claude-fable-5-1``, ``claude-opus-5-5``, ``claude-sonnet-5-5`` and
+``claude-haiku-4-5``. ``tools/live_check.py --only alone`` ran each through
+``hammer ask`` on 2.1.358: two turns in one session, the second recalling a
+word from the first, and the tool reporting the model under the name that
+was asked for. Claude Code's short names, such as ``opus``, are not
+offered, because it reports the full name and hammer blocks a turn whose
+reported model differs from the one asked for.
+
+The same check ran on Copilot 1.0.125 for the Microsoft models it lists.
+``mai-code-2`` and ``mai-code-2-flash`` each completed both turns and were
+reported under the name asked for. ``mai-code-1.1-flash`` was refused by
+Copilot before the turn ran, with "Model "mai-code-1.1-flash" is not
+available", and hammer recorded the turn as failed with those words. So a
+name a tool lists may still be one the account cannot use. hammer says so
+under the lists in Roles and models, at the terminal's question and in
+``hammer models``.
+
+Where a tool is not installed or its command fails, hammer offers a short
+list kept in ``providers.py`` and says which version it was read from:
+three names for Codex, twenty for Copilot, eight for Antigravity and three
+for Grok, each taken from the lists above.
+
+Not observed: a turn on any listed name other than those named here and in
+`Each tool alone and the tools together`_; what each command prints on
+another version or for another account; and a tool's list on a machine
+where the tool is not signed in.
+
 Roles
 ~~~~~
 
@@ -362,6 +420,45 @@ command opens, and made 50 checks, each of which passed:
   marked by a bar, the first steps were gone, and a later blocked agent's
   strip explained Retry and Release. At a width of 400 pixels nothing
   scrolled sideways.
+
+Two further scripts covered how a tool and a model are chosen. All five
+tools were installed, so the lists on the page were the tools' own, except
+Claude Code's, which prints none.
+
+The first ran ``hammer start`` in a home with no configuration and made 29
+checks, each of which passed. The terminal asked nothing and said that the
+page asks. The form that adds an agent said that no tool and model were
+chosen and asked for both, with no tool chosen beforehand and every
+installed tool offered. Settings were then made from another terminal
+while the form was open. A role given a tool was asked for the model alone
+and offered that tool's list. A role given a model of its own was asked
+for the tool alone. A tool that had a model was asked for none, and the
+form showed the model. A model typed for one role's tool was gone when a
+role on another tool was chosen. A pair set that is not defined was
+refused in words while the form was being filled in. Adding with no tool,
+and then with no model, was
+refused in the form with the keyboard moved to the field. Choosing Grok,
+then Copilot, then Claude Code brought each tool's list to the model field,
+Copilot's with ``mai-code-2``, and Claude Code's with the sentence that the
+names are hammer's own. What was typed survived the page's next poll, and
+the whole form fitted a window of 1500 by 950. Adding the agent saved
+``defaults.provider grok`` and ``models.grok grok-4.7`` and said so, and
+the form then asked no more. The first turn, a real Grok 1.0.122 turn asked
+for ``grok-4.7``, completed and replied, and Roles and models showed the
+saved choice.
+
+The second made 32 checks on Roles and models, against the stand-in
+campaign, and each passed. No tool was asked for its models before the
+panel opened, and each was asked once however often it opened. Until a
+tool's list arrived its fields offered none. The lists
+were Copilot's own with the three Microsoft models, Codex's without the
+models it hides, Antigravity's, Grok's with its default marked, and for
+Claude Code hammer's eight names, which the panel's note alone called
+hammer's own. Each tool's default model field offered that tool's list. A
+role's field offered the list of the tool the role would use and followed a
+tool chosen and not yet saved, a changed default tool included. A listed
+name and an unlisted one were both saved. Nothing scrolled sideways at
+1500 by 950 or at 400% zoom.
 
 A fourth script made 8 checks on the tutorial, and each passed: it opened
 without the token, asked the server for nothing but itself, ran no script,

@@ -68,7 +68,9 @@ all. That use, not only the skill text, sets the requirements:
    silently dropped or substituted; a model, effort or permission the tool
    cannot honor stops the launch with the reason.
 5. No fixed model list. Roles map to operator-defined profiles of tool, model
-   and optional effort.
+   and optional effort. hammer may suggest model names, a tool's own list
+   where it prints one, but accepts any name and uses none the operator did
+   not choose.
 6. Agreement between agents recommends; it never authorizes. Changes to
    objectives, scope or architecture, and disagreements left after three
    rounds, go to the operator.

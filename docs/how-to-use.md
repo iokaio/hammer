@@ -117,14 +117,15 @@ hammer
 ```text
 hammer runs AI command-line tools turn by turn, records every turn, and shows them on a page in your browser.
 Everything it keeps is in D:\hammer-demo\portable\.hammer. Ctrl+C here stops it; hammer --help lists every command.
-Tool and model: codex, model some-model   (change them with hammer config set, or under Roles and models on the page)
+Tool and model: codex, model gpt-6.3-astra   (change them with hammer config set, or under Roles and models on the page)
 hammer in your browser: http://127.0.0.1:50826/#...
 Only this machine can reach it, and only with this address. It stops when this command stops.
 On that page, open a campaign or start a new one in the directory you choose.
 ```
 
-The first time, hammer asks in the terminal which of the installed AI tools
-to use and which model to ask it for. It saves both and does not ask again.
+hammer asks nothing in the terminal. The first time, when no tool and model
+are chosen yet, the third line says so instead, and the page asks for them
+where you add the first agent.
 
 The page opens on your campaigns. A campaign is a project: one directory
 and the agents that work in it. Open one to carry on where it stopped, or
@@ -148,7 +149,13 @@ may do. Keep it beside the hammer page the first time.
 
 ![The tutorial: before you start, and the first step of a first project](diagrams/25-tutorial.png)
 
-![A new campaign's page: getting started, and adding the first agent](diagrams/23-getting-started.png)
+The first time, the form that adds an agent also asks which AI tool to use,
+of those installed on this machine, and which model to ask it for. Click the
+model field to choose from the names the tool itself lists, or type
+another model's full name. Both are saved for every campaign, and "Roles
+and models", at the top, changes them later.
+
+![A new campaign's page: getting started, and the form that adds the first agent asking for the AI tool and its model](diagrams/23-getting-started.png)
 
 Ctrl+C in the terminal stops the engine and the page. Run `hammer` again
 and open the campaign to carry on: nothing is lost.
@@ -187,8 +194,9 @@ completed.
 
 In a terminal, a first `ask` in a directory with no campaign asks for what
 is missing: the tool and model if none is set, and a name for the campaign.
-It says the command each answer stands for. A campaign with no agent is
-given one named `lead`.
+For the model it prints a numbered list of the names the tool offers; type
+a number, or another model's full name. It says the command each
+answer stands for. A campaign with no agent is given one named `lead`.
 
 The other everyday commands follow the same pattern:
 
@@ -235,14 +243,38 @@ each tool lacks.
 
 ### 2. Say which tool and model each role uses
 
-hammer ships no model names. You say once which tool to use and which model
-to ask it for:
+You say once which tool to use and which model to ask it for.
+`hammer models codex` lists names to choose from:
 
 ```sh
+hammer models codex
 hammer config set defaults.provider codex
 hammer config set models.codex gpt-6.3-astra
 hammer config show
 ```
+
+The list is Codex's own, as it printed it on the machine this was written
+on, and the lines that follow are from the other three commands:
+
+```text
+Codex lists these itself:
+  gpt-6.3-astra
+  gpt-6.2-astra
+  gpt-6.2-sol
+  gpt-6.1-terra
+  gpt-6.1-sol
+  gpt-6-astra
+  gpt-6-sol
+  gpt-6-luna
+  gpt-5.6-luna
+  Choose one: hammer config set models.codex MODEL
+These are suggestions. You can name any other model by its full name, and a tool may refuse a name it lists if your account cannot use it.
+```
+
+Codex, Copilot, Antigravity and Grok print their own lists, so what you see
+is what your installed version offers. Claude Code prints none, so hammer
+shows a short list of its own and says which version it was read from.
+`hammer models` with no tool lists all five.
 
 ```text
 Set defaults.provider in D:\hammer-demo\live2-home\config.toml. It applies from each agent's next turn.
@@ -414,6 +446,7 @@ while the engine runs:
 | Unblock an agent without giving it that input again | `hammer agent release notes lead` |
 | Start the next turn in a fresh session | `hammer agent renew notes lead` |
 | Set the tool and model of a role | `hammer config set roles.ROLE.model NAME` |
+| See the models a tool offers | `hammer models TOOL` |
 
 ## Carry on after an interruption
 

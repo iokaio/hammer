@@ -24,6 +24,14 @@ What exists
     turn needs. A version number alone never decides support; the baseline
     version only tells the operator where an installation stands.
 
+    It also says which model names to offer for a tool. Where the tool has
+    a command that prints its models, that command is run and its own list
+    is offered in its own order. Where it has none, or the command fails,
+    a short list kept beside the provider is offered, with the version it
+    was read from and the reason the tool's own list is not shown. These
+    are suggestions for the operator to choose from. Nothing else in hammer
+    reads them: a turn asks for the model that was set, whatever it is.
+
 ``launch``
     Builds the command for one headless turn and reads what the turn printed.
     A request that needs something the installed tool does not document is
@@ -122,7 +130,8 @@ What exists
 ``view``
     Serves the operator one page in a browser on the same machine: every
     agent, every turn, the running turn's output, the controls that steer
-    an agent, and the tool and model of each role. It is a standard-library
+    an agent, and the tool and model of each role, with the model names
+    each tool offers in every field that takes one. It is a standard-library
     web server that listens on ``127.0.0.1`` only. The page is one file with
     its styles and script inside it and loads nothing from the network.
 
@@ -131,7 +140,10 @@ What exists
     changed file either way. A stop, a retry or a release carries the turn
     the operator was looking at, and a change to the configuration carries
     the values the page showed; either is refused when the files have moved
-    on since. What the tool reported is kept apart from what was asked of
+    on since. The form that adds an agent asks for a tool and a model
+    where the agent's role has none, and saves them with the agent. A
+    choice that is already made is never replaced, and nothing is saved
+    unless the agent can then be added. What the tool reported is kept apart from what was asked of
     it, and a turn with no readable result is never shown as running.
     Every request for data or for a change must
     carry a token made when the view starts; a request must name the view as
@@ -155,9 +167,10 @@ What exists
     enforces. The explicit forms name the campaign and the agent and ask
     nothing; the short forms take the campaign whose workspace is the
     current directory and the campaign's only agent, and refuse, listing
-    the choices, when there are several. Only ``hammer`` with no command and
-    a first ``hammer ask`` ask anything, and only in a terminal. A command
-    that is refused for want of a setting names the command that sets it.
+    the choices, when there are several. Only a first ``hammer ask`` asks
+    anything, and only in a terminal; ``hammer`` with no command leaves its
+    questions to the page. A command that is refused for want of a setting
+    names the command that sets it.
 
 ``skills``
     Lists the skills carried in ``src/hammer/bundle``, checks that each would
@@ -266,7 +279,7 @@ which positions are frozen and how many rounds a disagreement has used.
 
 On a machine with a single AI tool, the two members of a pair differ by model
 rather than by tool. Roles are assigned to operator-defined profiles of tool,
-model and effort; hammer ships no model list.
+model and effort. hammer suggests model names and fixes none.
 
 Session renewal
 ~~~~~~~~~~~~~~~

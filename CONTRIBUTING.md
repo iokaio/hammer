@@ -57,7 +57,9 @@ real tool prints.
   help text and output, not from its version number.
 - **Never substitute silently.** When hammer cannot give a turn the model,
   effort or tool that was asked for, it refuses and says why.
-- **No fixed model list.** Models come from the operator's configuration.
+- **Suggest models, never fix them.** hammer offers the names a tool lists,
+  or a short list of its own where the tool prints none. The operator may
+  name any other model, and hammer uses none that was not chosen.
 
 ## Make a change
 

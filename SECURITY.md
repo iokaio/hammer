@@ -36,6 +36,11 @@ hold, and a way through any of them is a vulnerability:
   never creates a campaign whose turns may use every tool without
   confirmation, and both requests are refused once a campaign is chosen. A
   page opened for one campaign never has them.
+- **The models a tool offers.** The page can ask hammer which models an AI
+  tool lists and whether the tool can run turns. hammer then runs that
+  tool's own listing and help commands. The request names one of the tools
+  hammer knows and nothing else: no command, option or path is taken from
+  it, and it needs the token like any other.
 - **The tutorial page.** It is served without the token because it holds
   nothing of yours: it is the same text on every machine, runs no script
   and asks the server for nothing.

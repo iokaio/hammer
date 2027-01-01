@@ -10,8 +10,15 @@ stays `9000.42.N` for good: each release adds one to the last number.
 
 - `hammer` with no command opens a page in the browser. There you open a
   campaign or start one in any directory, chosen by folder or typed, and
-  the same command then runs that campaign's turns. In a terminal it first
-  asks which installed tool and which model to use.
+  the same command then runs that campaign's turns. It asks nothing in the
+  terminal: the first time an agent is added, the page asks which installed
+  tool and which model to use.
+- Wherever a model is chosen, hammer offers names to choose from: in the
+  form that adds an agent, in every model field of "Roles and models", in
+  the question `hammer ask` puts in a terminal, and from `hammer models`.
+  The names are the tool's own list where it prints one (Codex, Copilot,
+  Antigravity and Grok) and a short list of hammer's otherwise (Claude
+  Code), which says so. Any other model can be named by its full name.
 - The page carries a tutorial, which walks through a first project and how
   to work well with several agents, and "How this works", which explains
   the page and its words. While no agent has had a turn, the page lists
