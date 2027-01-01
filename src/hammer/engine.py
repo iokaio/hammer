@@ -410,15 +410,19 @@ class Engine:
                 profile, unusable = store.assignment(self.campaign, agent), None
             except store.StoreError as exc:
                 profile, unusable = None, str(exc)
-            renewing = due_for_renewal(self.campaign, agent, profile.provider if profile else None)
-            resume = bool(agent.get("session")) and not renewing
+            # hammer's own agent reads one thing at a time and remembers nothing: every turn of it is a
+            # fresh session, in its own directory and never with leave to use every tool.
+            own = store.is_system(agent)
+            renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None)
+            resume = bool(agent.get("session")) and not renewing and not own
             brief = directory / "brief.md"
             context = renewal_context(self.campaign, name, number) if renewing else ""
             # How to ask hammer for things is kept beside the agent's turns, and
             # given whole whenever a session starts; a continued session is told where it is.
             guide_file = store.agent_directory(self.campaign, name) / "guide.md"
             guide = requests.guide(self.campaign, agent)
-            guide_file.write_text(guide + "\n", encoding="utf-8", newline="\n")
+            if not own:
+                guide_file.write_text(guide + "\n", encoding="utf-8", newline="\n")
             # How an agent of this role works is a bundled skill. It is written beside the guide, so that
             # the agent has it whether or not the skill is installed where its tool looks for skills.
             method, method_file = requests.METHODS.get(agent.get("role")), store.agent_directory(self.campaign, name) / "method.md"
@@ -430,7 +434,8 @@ class Engine:
                 )
             elif method:
                 guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
-            brief.write_text(_brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent)), encoding="utf-8", newline="\n")
+            text = requests.decision_brief(self.campaign, number, items) if own else _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent))
+            brief.write_text(text, encoding="utf-8", newline="\n")
             started = store.now()
             agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
             store.write_agent(self.campaign, agent)
@@ -443,16 +448,17 @@ class Engine:
             # The brief is outside the workspace. A tool that documents no way
             # to be granted another directory runs without the grant, and the
             # record says so.
-            granted = launch.documented(probe, "add-directory", resume)
+            granted = not own and launch.documented(probe, "add-directory", resume)
             request = launch.TurnRequest(
                 prompt=f"Read the file {brief} and follow the instructions in it.",
-                cwd=self.campaign.workspace,
+                # The brief of hammer's own agent is inside the directory it runs in, and it has no business in the workspace.
+                cwd=str(home) if own else self.campaign.workspace,
                 model=profile.model,
                 effort=profile.effort,
                 session=session,
                 resume=resume,
                 # Read at each turn: the operator may have changed it since this engine started.
-                allow_all_tools=store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools,
+                allow_all_tools=not own and store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools,
                 add_directories=(str(home),) if granted else (),
             )
             command = self._command(probe, request)
@@ -609,7 +615,9 @@ class Engine:
     def _requests(self, name, number, result):
         """Act on what the turn's reply asked hammer for, and on what the turn owed. Doing it twice changes nothing."""
         try:
-            for line in requests.take(self.campaign, name, number, result):
+            # hammer's own agent is asked only by an engine that can give it a turn.
+            decide = self._only is None or store.SYS in self._only
+            for line in requests.take(self.campaign, name, number, result, decide):
                 self._report(line)
         except store.StoreError as exc:
             # The turn is recorded whatever is wrong with its requests; they are read again when the engine next starts.

@@ -52,7 +52,10 @@ What exists
       ``peer-reviewer``. ``config.toml`` sets the tool, model and effort of
       each. A peer writer and a peer reviewer are set together as a named
       **pair set**, so that different pairs can use different models. Today a
-      role decides only what an agent's turns ask for.
+      role decides only what an agent's turns ask for. One more role,
+      ``sys-q``, belongs to hammer's own agent of the same name, which the
+      page and the documents call SysQ; no agent of the operator's can have
+      the name or the role.
     - A **profile** is the operator's named choice of tool, model and effort
       for an agent that has none of the roles.
     - A **turn** is one run of the agent's tool on everything queued for it,
@@ -130,6 +133,14 @@ What exists
     and reviewer, and holds messages between agents at the campaign's
     limit. It also writes the part of a brief that tells an agent how to
     ask, and what a coordinator should know of the campaign.
+
+    Where a block's form is wrong, or a completed turn owed a report and
+    made none, it does not refuse or remind at once. It records the
+    request as ``deciding`` and queues for hammer's own agent, SysQ, what
+    it found, what the sender may ask, the campaign's names and the whole
+    reply. It reads SysQ's answer when SysQ's turn ends and takes it only
+    under the checks `SysQ reads what the rules cannot`_ lists; otherwise
+    the request ends as it would have without SysQ.
 
 ``records``
     Turns each tool's output records into readable events: what the agent
@@ -275,6 +286,71 @@ a turn that ends with neither a report nor a question is reminded once,
 and after another the task is marked silent and whoever gave it is told.
 A turn that did not complete while its agent held a task is reported to
 whoever gave the task.
+
+SysQ reads what the rules cannot
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The rules above are exact, and an agent's request is sometimes almost
+right: a header under another name, a task name with capitals, a report
+in plain words. Refusing each costs the agent a turn and teaches the
+operator nothing. Letting a model decide what was meant would give up
+the property that makes the runtime safe to leave running: that hammer
+does only what its rules allow.
+
+hammer therefore keeps the decision and asks a model only for a reading.
+Each campaign may have one agent of hammer's own, named ``sys-q`` and
+called SysQ. It is added the first time it is needed. Its turns run like
+any other agent's and are recorded the same way, so the operator can read
+exactly what hammer sent it and what it answered. It differs in four
+things: it runs in its own folder and not in the workspace, every turn
+is a fresh session given one whole brief, its tools never act without
+asking, and it can make no request of its own.
+
+SysQ is asked in two cases only: a block whose form is wrong, and a
+completed turn that owed a report and held neither a report nor a
+question, where hammer would otherwise send its one reminder. A request
+refused for what it asks (a kind the sender may not use, a taken name, a
+task that is open, a question already answered) is refused as before and
+never reaches SysQ.
+
+SysQ answers with a fenced block tagged ``hammer-decision`` for each
+request: its number, a verdict ``repair`` or ``none``, a reason, and for
+``repair`` the request as it should have been written. hammer takes a
+reading only if all of this holds:
+
+- it passes every rule the sender's own request would have to pass;
+- it is of the kind the sender wrote, or, where a report was owed, a
+  report on that task or a question;
+- every name in its headers is written in the sender's reply, except one
+  hammer itself named;
+- every line of its text is a line of the sender's reply.
+
+A reading that fails any of these, a verdict ``none``, and a turn of
+SysQ that did not complete all end the same way: the request is refused
+with the reason hammer first found, or the agent is reminded, exactly as
+if SysQ did not exist. SysQ can therefore make hammer do nothing that
+the sender could not have asked for correctly, in the sender's own words.
+The remaining risk is a reading that is well formed and wrong, such as a
+report read as ``done`` where the agent meant something weaker. The last
+two checks and the rule that doubt answers ``none`` narrow it, and the
+setting below lets the operator remove it.
+
+A campaign's ``decisions`` setting says what becomes of a reading that
+passes. ``apply``, the default, carries it out, except that new work
+waits for the operator, as a new agent and a question to the operator
+always do. ``suggest`` holds every reading for the operator, who applies
+it or keeps the request as written. ``off`` asks SysQ nothing. Only a
+command changes the setting; the page shows it.
+
+While a request waits for SysQ or for the operator, hammer holds back
+the check of what that turn owed and its answer to the agent, so an
+agent is never reminded of a report that is about to be read. Each step
+can be repeated: the input for SysQ is queued once for each turn it
+concerns, a reading is recorded before it is carried out, and a request
+left between the two is finished when SysQ's turn is read again.
+
+SysQ is not the troubleshooting agent designed for failed turns, which
+is still not built. It reads requests and nothing else.
 
 Because every prompt reaches an AI tool as a command-line argument, a prompt
 is always a short single line that points to a brief file. Windows limits the

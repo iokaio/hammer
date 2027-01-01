@@ -72,6 +72,7 @@ class RoleTests(RoleCase):
                 ("coordinator", None),
                 ("coordinator-reviewer", None),
                 ("troubleshooter", None),
+                ("sys-q", None),
                 ("peer-writer", "default"),
                 ("peer-reviewer", "default"),
                 ("peer-writer", "planning"),

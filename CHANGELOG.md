@@ -72,6 +72,45 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - `hammer agent show --sent` and "Everything hammer sent" on the page also
   show the files a brief points to.
 
+### When hammer cannot read a request
+
+- hammer has an agent of its own, SysQ. When a request block's form is
+  wrong, or a completed turn owed a report and made none, hammer asks SysQ
+  what the agent meant before it refuses or reminds. SysQ answers with
+  the request as it should have been written, and hammer takes the answer
+  only if it passes every check the agent's own request would pass, keeps
+  the kind the agent wrote, names only what the agent wrote and holds only
+  lines of the agent's reply. Otherwise the request ends as it did before.
+- A request refused for what it asks, such as a kind the agent may not
+  use, is refused at once as before.
+- A campaign's `decisions` setting is `apply` by default: a reading that
+  passes is carried out, except that new work waits for you, as a new
+  agent and a question put to you always do. `suggest` makes every
+  reading wait, and `off` asks SysQ nothing. `hammer campaign new
+  --decisions` and `hammer campaign decisions NAME off|suggest|apply` set
+  it. The page shows the setting and cannot change it.
+- `hammer request apply NAME N` acts on a request as SysQ read it, and
+  `hammer request keep NAME N` ends it as it was written. The page has
+  both on the request's card, which shows the reading, SysQ's reason, the
+  block as the agent wrote it and the way to SysQ's turn.
+- The agent is named `sys-q` in commands, in the campaign's folder and in
+  `config.toml`, where `[roles.sys-q]` sets its tool and model. hammer
+  adds it the first time it is needed. **No agent of yours can be named
+  `sys-q` or have that role.** A campaign that already has such an agent
+  keeps it, and hammer then asks nothing there.
+- SysQ runs in a folder of its own, in a fresh session at every turn, and
+  its tools never act without asking. You cannot send it input; `hammer
+  agent note NAME sys-q "..."` tells it how you want unclear requests
+  read.
+- New states of a request: `deciding`, `suggested` and `nothing`. `hammer
+  request list --json` and the page's data have `suggested`, `deciding`
+  and `decisions`, and a request's record keeps the block as written and
+  how it was read.
+- A turn read again after its reminder is no longer taken for a second
+  silence.
+- `tools/live_check.py --only decisions` checks SysQ on the tools you
+  name.
+
 ### The terminal and scripts
 
 - `hammer ask "..."` gives an agent input, runs the turn and prints the

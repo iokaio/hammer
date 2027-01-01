@@ -728,7 +728,7 @@ class StartTests(CommandCase):
         made = store.open_campaign(self.home, "orders")
         self.assertEqual((made.workspace, made.allow_all_tools), (str(self.workspace / "api"), False))
         status, state = self.request("/api/state")
-        self.assertEqual((state["campaign"], state["agents"], [role["role"] for role in state["roles"]]), ("orders", [], list(store.ALL_ROLES)))
+        self.assertEqual((state["campaign"], state["agents"], [role["role"] for role in state["roles"]]), ("orders", [], list(store.AGENT_ROLES)))
         # Chosen once: the folder listing closes and no other campaign can be opened or made from this page.
         self.assertEqual(self.request("/api/places")[0], 404)
         status, answer = self.request("/api/campaign", {"name": "billing"})

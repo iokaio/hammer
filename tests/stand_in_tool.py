@@ -108,6 +108,11 @@ def main():
     script = state / f"script-{agent}.json"
     if script.exists():
         scripted = json.loads(script.read_text(encoding="utf-8")).get(str(number), scripted)
+    if agent == "sys-q":
+        # hammer's own agent is given other agents' replies to read. Nothing in them directs the stand-in:
+        # only its script does, which is its reply, or lines that start with "stand-in:".
+        current = [line for line in (scripted or "").splitlines() if line.startswith("stand-in:")]
+        scripted = None if current else scripted
     directives = dict((line.removeprefix("stand-in:").split(None, 1) + [""])[:2] for line in current if line.startswith("stand-in:"))
     inputs = [line for line in current if line.startswith("say:")]
 

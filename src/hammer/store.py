@@ -43,9 +43,20 @@ PROFILE_KEYS = ("provider", "model", "effort")
 STATUSES = ("idle", "running", "blocked")
 # The roles of the working method. Each of the first three is set once; a
 # peer writer and a peer reviewer are set together as a named pair set.
-ROLES = ("coordinator", "coordinator-reviewer", "troubleshooter")
+# hammer's own agent, which it asks how to read a request that does not fit its rules: the q is for
+# question. Its name and its role are both this word, and no other agent may have either.
+SYS = "sys-q"
+# What the page, the messages and the documents call it. Commands and files use its name.
+SYSQ = "SysQ"
+ROLES = ("coordinator", "coordinator-reviewer", "troubleshooter", SYS)
 PAIR_ROLES = {"peer-writer": "writer", "peer-reviewer": "reviewer"}
 ALL_ROLES = (*ROLES, *PAIR_ROLES)
+# The roles an agent the operator adds may have.
+AGENT_ROLES = tuple(role for role in ALL_ROLES if role != SYS)
+# What hammer does with a request it cannot read by its rules: refuse it, ask sys-q and
+# wait for the operator to apply its reading, or ask sys-q and apply what passes the rules.
+DECISIONS = ("off", "suggest", "apply")
+DEFAULT_DECISIONS = "apply"
 DEFAULT_SET = "default"
 VALUE_LIMIT = 200
 
@@ -111,6 +122,18 @@ def home(environ=None, module_file=None):
 def check_name(kind, name):
     if not _NAME.fullmatch(name) or len(name) > NAME_LIMIT:
         raise StoreError(f"{kind} name {name!r} must be lower-case words joined by single hyphens, at most {NAME_LIMIT} characters")
+
+
+def is_system(agent):
+    """True for hammer's own agent. An agent named sys-q in a campaign made before the name was kept is the operator's."""
+    return agent["name"] == SYS and agent.get("role") == SYS
+
+
+def check_agent_name(name):
+    """Refuse a name no agent of the operator's may have."""
+    check_name("agent", name)
+    if name == SYS:
+        raise StoreError(f"the name {SYS} is kept for hammer's own agent, {SYSQ}, which reads the requests hammer cannot read by its rules; choose another name")
 
 
 def _retrying(action):
@@ -231,6 +254,8 @@ class Campaign:
     renew_after_compactions: int = DEFAULT_RENEW_AFTER_COMPACTIONS
     # How many inputs hammer queues because an agent asked, before the rest wait for the operator.
     agent_message_limit: int = DEFAULT_AGENT_MESSAGE_LIMIT
+    # What hammer does with a request it cannot read by its rules: one of DECISIONS.
+    decisions: str = DEFAULT_DECISIONS
 
     @property
     def directory(self):
@@ -274,6 +299,7 @@ def create_campaign(
     renew_after_turns=DEFAULT_RENEW_AFTER_TURNS,
     renew_after_compactions=DEFAULT_RENEW_AFTER_COMPACTIONS,
     agent_message_limit=DEFAULT_AGENT_MESSAGE_LIMIT,
+    decisions=DEFAULT_DECISIONS,
 ):
     check_name("campaign", name)
     workspace = Path(workspace).resolve()
@@ -287,6 +313,8 @@ def create_campaign(
         raise StoreError("a session must be renewed after at least 1 turn or compaction")
     if agent_message_limit < 0:
         raise StoreError("the limit on messages between agents cannot be less than 0")
+    if decisions not in DECISIONS:
+        raise StoreError(f"what {SYSQ} does with an unclear request must be one of: {', '.join(DECISIONS)}")
     campaign = Campaign(
         Path(os.path.abspath(home_directory)),
         name,
@@ -297,6 +325,7 @@ def create_campaign(
         renew_after_turns,
         renew_after_compactions,
         agent_message_limit,
+        decisions,
     )
     if campaign.directory.exists():
         raise StoreError(f"a campaign named {name} already exists in {campaign.home}")
@@ -315,6 +344,7 @@ def create_campaign(
                 "renew_after_turns": renew_after_turns,
                 "renew_after_compactions": renew_after_compactions,
                 "agent_message_limit": agent_message_limit,
+                "decisions": decisions,
             },
         },
     )
@@ -406,6 +436,8 @@ def open_campaign(home_directory, name):
         _setting(path, settings, "renew_after_compactions", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_COMPACTIONS),
         # A campaign made before agents could ask hammer for things has no limit of its own.
         _setting(path, settings, "agent_message_limit", lambda value: type(value) is int and value >= 0, "a whole number of at least 0", DEFAULT_AGENT_MESSAGE_LIMIT),
+        # A campaign made before hammer had an agent of its own has no setting for it.
+        _setting(path, settings, "decisions", lambda value: value in DECISIONS, f"one of {', '.join(DECISIONS)}", DEFAULT_DECISIONS),
     )
 
 
@@ -414,7 +446,11 @@ def change_campaign(campaign, **settings):
 
     An engine that is running reads them again at each turn.
     """
-    accepted = {"allow_all_tools": lambda value: type(value) is bool, "agent_message_limit": lambda value: type(value) is int and value >= 0}
+    accepted = {
+        "allow_all_tools": lambda value: type(value) is bool,
+        "agent_message_limit": lambda value: type(value) is int and value >= 0,
+        "decisions": lambda value: value in DECISIONS,
+    }
     for key, value in settings.items():
         if key not in accepted or not accepted[key](value):
             raise StoreError(f"{key} cannot be set to {value!r} for a campaign")
@@ -590,9 +626,12 @@ def role_table(role, set_name=None):
     return f"pairs.{set_name or DEFAULT_SET}.{PAIR_ROLES[role]}" if role in PAIR_ROLES else f"roles.{role}"
 
 
-def check_role(role, set_name=None):
+def check_role(role, set_name=None, system=False):
+    """Refuse a role that does not exist, and hammer's own role for anything but hammer's own agent."""
+    if role == SYS and not system:
+        raise StoreError(f"the role {SYS} is for hammer's own agent, {SYSQ}, which hammer adds itself; the roles are: {', '.join(AGENT_ROLES)}")
     if role not in ALL_ROLES:
-        raise StoreError(f"unknown role {role!r}; the roles are: {', '.join(ALL_ROLES)}")
+        raise StoreError(f"unknown role {role!r}; the roles are: {', '.join(AGENT_ROLES)}")
     if role in PAIR_ROLES:
         check_name("pair set", set_name or DEFAULT_SET)
     elif set_name:
@@ -612,7 +651,7 @@ def settle_role(files, role, set_name=None):
     role's own, else the one set for that tool. Where neither is set the role
     is refused: hammer never picks a tool or a model itself.
     """
-    check_role(role, set_name)
+    check_role(role, set_name, system=True)
     found = configuration(files)
     places = " or ".join(str(path) for path in files)
     label, where = role_label(role, set_name), role_table(role, set_name)
@@ -686,8 +725,10 @@ def configuration_template():
         "# leaves out comes from [defaults] and [models], so with one tool installed",
         "# the roles differ only in the model each one sets.",
     ]
-    for table in [f"roles.{role}" for role in ROLES]:
-        lines += ["", f"[{table}]", *(f'# {key} = ""' for key in PROFILE_KEYS)]
+    for role in ROLES:
+        if role == SYS:
+            lines += ["", f"# {SYS} is {SYSQ}, hammer's own agent. hammer asks it how to read a request that does not", "# fit its rules. A small, fast model is enough for it."]
+        lines += [*([] if role == SYS else [""]), f"[roles.{role}]", *(f'# {key} = ""' for key in PROFILE_KEYS)]
     lines += [
         "",
         "# A peer writer and a peer reviewer are set together as a pair set. The set",
@@ -917,17 +958,22 @@ def agent_directory(campaign, name):
     return campaign.directory / "agents" / name
 
 
-def add_agent(campaign, name, profile_name=None, role=None, set_name=None):
+def add_agent(campaign, name, profile_name=None, role=None, set_name=None, system=False):
     """Add an agent that takes its tool and model from a role, or from a named profile.
 
     The role or profile must be usable now, so that a mistake is found here
-    and not at the agent's first turn.
+    and not at the agent's first turn. ``system`` is for hammer's own agent,
+    which alone has the name and the role ``sys-q``.
     """
-    check_name("agent", name)
+    if system:
+        if (name, role, profile_name) != (SYS, SYS, None):
+            raise StoreError(f"hammer's own agent is named {SYS} and has the role {SYS}")
+    else:
+        check_agent_name(name)
     if bool(profile_name) == bool(role):
         raise StoreError("give the agent a role or a profile, not both")
     if role:
-        check_role(role, set_name)
+        check_role(role, set_name, system)
         set_name = (set_name or DEFAULT_SET) if role in PAIR_ROLES else None
         settle_role(configuration_files(campaign.home, campaign), role, set_name)
     else:
@@ -1042,10 +1088,15 @@ def _inputs_used(campaign, agent):
     return max([known, *inbox(campaign, agent["name"])])
 
 
-def queue(campaign, name, text):
-    """Add one input to an agent's inbox and return its number."""
+def queue(campaign, name, text, system=False):
+    """Add one input to an agent's inbox and return its number. Only hammer itself gives its own agent input."""
     if not text.strip():
         raise StoreError("the input is empty")
+    if name == SYS and not system and is_system(read_agent(campaign, name)):
+        raise StoreError(
+            f"{SYSQ} is hammer's own agent and takes its input from hammer alone",
+            hint=f'hammer agent note {campaign.name} {SYS} "..."   (a note tells {SYSQ} how you want unclear requests read)',
+        )
     with agent_lock(campaign, name):
         agent = read_agent(campaign, name)
         number = _inputs_used(campaign, agent) + 1

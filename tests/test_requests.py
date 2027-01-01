@@ -1,4 +1,7 @@
+import contextlib
+import io
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -82,6 +85,8 @@ class RequestCase(unittest.TestCase):
         self.campaign = self.make()
 
     def make(self, **settings):
+        # These tests are of what hammer does by its rules alone; SysQTests turns its own agent on.
+        settings.setdefault("decisions", "off")
         campaign = store.create_campaign(self.home, settings.pop("name", "work"), self.workspace, **settings)
         store.add_agent(campaign, "lead", role="coordinator")
         return campaign
@@ -706,6 +711,578 @@ class PageTests(RequestCase):
                 self.assertEqual(status, 400, answer)
                 self.assertIn("unknown action", answer["error"])
         self.assertIs(store.open_campaign(self.home, "work").allow_all_tools, False)
+
+
+def decision(number, verdict="repair", why="The header was named wrongly.", text="", fence="```", **headers):
+    """Return a decision block as hammer's own agent would write it."""
+    lines = [f"{fence}hammer-decision", f"request: {number}", f"verdict: {verdict}", f"why: {why}", *(f"{key}: {value}" for key, value in headers.items())]
+    return "\n".join([*lines, "", text, fence] if text else [*lines, fence])
+
+
+WRONG_HEADER = "I rounded once.\n\n```hammer-request\nkind: report\ntask: fix-rounding\nresult: done\n\nRounded once, after summing.\n```"
+WRONG_REASON = "a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line"
+
+
+class SysQTests(RequestCase):
+    """What hammer does with a request it cannot read by its rules, when its own agent is asked what was meant."""
+
+    def setUp(self):
+        super().setUp()
+        store.change_campaign(self.campaign, decisions="apply")
+        self.worker()
+
+    def given(self, *replies, task="fix-rounding"):
+        """Have lead give impl-a a task, and impl-a reply to it with these replies in its first turns."""
+        self.script("lead", block("assign", "Round once, after summing.", task=task, to="impl-a"))
+        self.script("impl-a", *replies)
+
+    def test_a_report_with_a_wrong_header_is_read_and_carried_out_as_the_agent_meant_it(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", "It wrote result where the header is outcome.\n\n" + decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["kind"], request["fields"], request["text"], request["state"]), ("report", {"task": "fix-rounding", "outcome": "done"}, "Rounded once, after summing.", "done"))
+        self.assertEqual(request["reason"], WRONG_REASON)
+        self.assertEqual(request["written"], WRONG_HEADER.split("\n\n", 1)[1])
+        self.assertEqual(
+            request["interpreted"],
+            {"by": "sys-q", "turn": 1, "taken": True, "why": "The header was named wrongly.", "original": {"kind": "report", "fields": {"task": "fix-rounding", "result": "done"}, "text": "Rounded once, after summing."}},
+        )
+        task = self.task("fix-rounding")
+        self.assertEqual((task["state"], task["reports"], task["reminded"]), ("done", [2], None))
+        self.assertEqual(self.inputs("lead")[-1], "[hammer request 2] impl-a reports the task fix-rounding as done.\n\nRounded once, after summing.\n")
+        # Nothing was refused and nobody was reminded: impl-a had one turn.
+        self.assertEqual(len(self.inputs("impl-a")), 1)
+        self.assertIn(f"impl-a: request 2, a report on a task: hammer asks SysQ how to read it ({WRONG_REASON})", self.said)
+        self.assertIn("impl-a: request 2, a report on a task, as SysQ read it (task fix-rounding: done): task fix-rounding is done, and lead was told", self.said)
+        # The agent is hammer's own: it has the role that is kept for it, and its turns are on record like any other's.
+        own = store.read_agent(self.campaign, "sys-q")
+        self.assertEqual((own["role"], own["turns"], store.is_system(own)), ("sys-q", 1, True))
+        self.assertEqual(requests.of_turn(self.campaign, "sys-q", 1), [])
+        # What the agent is told when it next has a turn.
+        standing = requests.standing(self.campaign, store.read_agent(self.campaign, "impl-a"))
+        self.assertIn("hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 2 did not fit the form", standing)
+        self.assertIn("was read as a report on a task: task fix-rounding: done. It will not always be read for you.", standing)
+
+    def test_sysq_is_sent_what_hammer_found_the_names_and_the_whole_reply_and_runs_apart_from_the_work(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, "none", "Nothing."))
+        store.change_campaign(self.campaign, allow_all_tools=True)
+        self.send("Have the rounding fixed.")
+
+        (sent,) = self.inputs("sys-q")
+        self.assertTrue(sent.startswith("[hammer decision, impl-a turn 1] hammer could not read by its rules what impl-a asked in its turn 1. For each request below, say what impl-a meant, if its reply shows it."), sent)
+        self.assertIn(f"### Request 2\n\nhammer refused this block of the reply: {WRONG_REASON}\n\n````\n```hammer-request\nkind: report\ntask: fix-rounding\nresult: done", sent)
+        self.assertIn("## What impl-a may ask\n\nimpl-a is coordinator-reviewer. The kinds of request it may make, and the headers of each:\n\n- kind: report. Headers: task and outcome", sent)
+        self.assertNotIn("kind: assign.", sent.split("## The names of this campaign")[0].split("## What impl-a may ask")[1])
+        self.assertIn("Agents: impl-a (coordinator-reviewer), lead (coordinator). Questions may also go to operator.", sent)
+        self.assertIn("Tasks impl-a has: fix-rounding, from lead, with outcome one of done, failed, blocked.", sent)
+        self.assertIn(f"## The whole reply of impl-a, turn 1\n\n````\n{WRONG_HEADER}\n````", sent)
+        brief = (store.turn_directory(self.campaign, "sys-q", 1) / "brief.md").read_text(encoding="utf-8")
+        self.assertTrue(brief.startswith("# Turn 1 for agent sys-q in campaign work\n\nYou are SysQ, hammer's own agent."), brief[:200])
+        self.assertIn("```hammer-decision\nrequest: 12\nverdict: repair", brief)
+        self.assertNotIn("How to ask hammer for something", brief)
+        asked = store.read_state(store.turn_directory(self.campaign, "sys-q", 1) / "command.json", engine.COMMAND_FORMAT)
+        # It runs in its own directory, in a fresh session, and never with leave to use every tool.
+        self.assertEqual(Path(asked["cwd"]), store.agent_directory(self.campaign, "sys-q"))
+        self.assertEqual((asked["requested"]["allow_all_tools"], asked["requested"]["resume"], asked["agent_directory_granted"]), (False, False, False))
+        self.assertFalse((store.agent_directory(self.campaign, "sys-q") / "guide.md").exists())
+        # A note is how the operator tells it what they want, and it is given every note at every turn.
+        store.note(self.campaign, "sys-q", "Read result as outcome.")
+        self.assertIn("## What the operator wants of you", requests.decision_brief(self.campaign, 2, []))
+        self.assertIn("Read result as outcome.", requests.decision_brief(self.campaign, 2, []))
+
+    def test_a_reply_that_reports_in_plain_words_is_read_as_the_report_it_owed(self):
+        self.given("Rounded once, after summing. The suite passes.\n\nThat is the task done.")
+        self.script("sys-q", decision(2, why="The reply says the task is done.", kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing. The suite passes."))
+
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["missing"], request["index"], request["kind"], request["fields"], request["state"]), ("fix-rounding", None, "report", {"task": "fix-rounding", "outcome": "done"}, "done"))
+        self.assertEqual(request["reason"], "turn 1 ended without a report on the task fix-rounding, which lead gave impl-a, and without a question")
+        self.assertEqual((requests.of_turn(self.campaign, "impl-a", 1), requests.looked_for(self.campaign, "impl-a", 1)), ([], [2]))
+        self.assertEqual(self.task("fix-rounding")["state"], "done")
+        self.assertEqual(len(self.inputs("impl-a")), 1)
+        self.assertIn("### Request 2\n\nTurn 1 ended without a report on the task fix-rounding, which lead gave impl-a, and without a question. If the reply says in plain words", self.inputs("sys-q")[0])
+        self.assertIn("impl-a: request 2, no report on the task fix-rounding in turn 1: hammer asks SysQ whether the reply holds one in plain words", self.said)
+        # The page shows it under the turn, though the reply held no block for it.
+        shown = view.turn(self.campaign, "impl-a", 1)
+        self.assertEqual((shown["reply"], [card["number"] for card in shown["requests"]]), ("Rounded once, after summing. The suite passes.\n\nThat is the task done.", [2]))
+        self.assertIn("your reply held no report block, and was read as a report on the task fix-rounding with outcome done (request 2)", requests.standing(self.campaign, store.read_agent(self.campaign, "impl-a")))
+
+    def test_when_sysq_finds_nothing_hammer_does_what_it_does_without_it(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, "none", "It could be done or blocked."))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["state"], request["reason"], request["fields"]), ("refused", WRONG_REASON, {"task": "fix-rounding", "result": "done"}))
+        self.assertEqual(request["interpreted"], {"by": "sys-q", "turn": 1, "taken": False, "why": "SysQ found nothing it could be sure of: It could be done or blocked."})
+        told = [text for text in self.inputs("impl-a") if text.startswith("[hammer reply to your turn 1]")]
+        self.assertEqual(len(told), 1)
+        self.assertIn(f"- Request 2, a report on a task: refused. {WRONG_REASON}.", told[0])
+        # What the turn owed was settled only then: it made no report, so it was reminded, once.
+        self.assertEqual(self.task("fix-rounding")["reminded"], 1)
+        self.assertEqual(len([text for text in self.inputs("impl-a") if text.startswith("[hammer reminder, turn 1]")]), 1)
+        self.assertIn("impl-a: request 2: SysQ found nothing it could be sure of: It could be done or blocked; refused as written (" + WRONG_REASON + ")", self.said)
+
+    def test_a_reply_in_which_sysq_finds_no_report_is_reminded_as_usual_and_is_not_read_twice(self):
+        self.given("Still looking at the totals.")
+        self.script("sys-q", decision(2, "none", "It says it is still working."))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["state"], request["result"], request["told"]), ("nothing", "SysQ found nothing it could be sure of: It says it is still working.", False))
+        self.assertEqual(requests.line(request), "no report on the task fix-rounding in the reply of turn 1")
+        # The reminder was given, impl-a said nothing of the task again, and the task went silent without another question to SysQ.
+        task = self.task("fix-rounding")
+        self.assertEqual((task["state"], task["reminded"], task["silent_turn"]), ("silent", 1, 2))
+        self.assertEqual((store.read_agent(self.campaign, "sys-q")["turns"], len(requests.listing(self.campaign))), (1, 2))
+        self.assertFalse([text for text in self.inputs("impl-a") if text.startswith("[hammer reply")])
+
+    def test_a_reading_that_changes_what_was_asked_is_set_aside(self):
+        self.worker("impl-b")
+        reply = "\n\n".join(
+            (
+                "```hammer-request\nkind: note\n```",
+                "```hammer-request\nkind: note\ntopic: rounding\n\nRound once.\n```",
+                "```hammer-request\nkind: ask\nto: nobody\n\nWhich rounding?\n```",
+                "```hammer-request\nkind: note\nabout: x\n\nKept.\n```",
+                "```hammer-request\nkind: ask\nto: somebody\n\nWhen?\n```",
+                "```hammer-request\nkind: note\nsubject: y\n\nLast.\n```",
+            )
+        )
+        self.script("lead", reply)
+        self.script(
+            "sys-q",
+            "\n\n".join(
+                (
+                    decision(1, kind="note", text="Rounding happens once, after summing."),
+                    decision(2, kind="assign", task="round-once", to="impl-a", text="Round once."),
+                    decision(3, kind="ask", to="impl-b", text="Which rounding?"),
+                    decision(4, "perhaps", kind="note", text="Kept."),
+                    "```hammer-decision\nrequest: 5\nverdict: repair\nnot a header\n```",
+                )
+            ),
+        )
+        self.send("Decide on the rounding.")
+
+        found = requests.listing(self.campaign)
+        self.assertEqual([request["state"] for request in found], ["refused"] * 6)
+        for request, wanted in zip(
+            found,
+            (
+                "the reading of SysQ holds a line that is not in the reply of lead: 'Rounding happens once, after summing.'",
+                "SysQ read a request of kind note as kind assign; it may correct a request, not make another of it",
+                "the reading of SysQ names to impl-b, which lead did not write in its reply",
+                "the answer of SysQ has the verdict 'perhaps', which must be repair or none",
+                "the answer of SysQ could not be read: the line 'not a header' is not a header of the form key: value",
+                "SysQ gave no answer for it",
+            ),
+        ):
+            self.assertIn(wanted, request["interpreted"]["why"])
+            self.assertIs(request["interpreted"]["taken"], False)
+        # Each is as its agent wrote it, and nothing was done for any.
+        self.assertEqual(found[1]["fields"], {"topic": "rounding"})
+        self.assertEqual((requests.tasks(self.campaign), self.inputs("impl-a"), self.inputs("impl-b")), ([], [], []))
+        self.assertFalse(store.ledger(self.campaign, "lead").exists())
+        told = [text for text in self.inputs("lead") if text.startswith("[hammer reply to your turn 1]")]
+        self.assertEqual((len(told), told[0].count(": refused. ")), (1, 6))
+
+    def test_a_reading_gives_an_agent_nothing_it_may_not_ask_for_itself(self):
+        self.given("```hammer-request\nkind: task\nfor: lead\n\nAdd a reviewer named impl-b.\n```")
+        self.script("sys-q", decision(2, kind="add-agent", name="impl-b", role="peer-reviewer", text="Add a reviewer named impl-b."))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual(request["state"], "refused")
+        self.assertIn("the reading of SysQ does not pass hammer's rules: only a coordinator may make a request of kind add-agent", request["interpreted"]["why"])
+        self.assertEqual([agent["name"] for agent in store.agents(self.campaign)], ["impl-a", "lead", "sys-q"])
+
+    def test_new_work_waits_for_the_operator_even_when_readings_are_applied(self):
+        self.script("lead", "impl-a takes it.\n\n```hammer-request\nkind: assign\ntask: Fix Rounding\nto: impl-a\n\nRound once, after summing.\nsay: on it\n```")
+        self.script("sys-q", decision(1, why="A task name is lower-case words joined by hyphens.", kind="assign", task="fix-rounding", to="impl-a", text="Round once, after summing.\nsay: on it"))
+        self.send("Have the rounding fixed.")
+
+        request = self.request(1)
+        self.assertEqual((request["state"], request["fields"]), ("suggested", {"task": "fix-rounding", "to": "impl-a"}))
+        self.assertEqual((requests.tasks(self.campaign), self.inputs("impl-a")), ([], []))
+        found = requests.summary(self.campaign)
+        self.assertEqual(([item["number"] for item in found["suggested"]], found["waiting"], found["deciding"], found["decisions"]), ([1], [], [], "apply"))
+        self.assertIn("A reading of SysQ waits for you: hammer request list work", self.said)
+        with self.assertRaisesRegex(store.StoreError, "request 1 holds a reading by SysQ that waits for you: apply it or keep the request as it was written"):
+            requests.approve(self.campaign, 1)
+
+        said = requests.apply(self.campaign, 1)
+
+        self.assertEqual(said, "Applied request 1 as SysQ read it, work for an agent: given to impl-a as task fix-rounding.")
+        request = self.request(1)
+        self.assertEqual((request["state"], request["interpreted"]["applied_by"], self.task("fix-rounding")["with"]), ("done", "operator", "impl-a"))
+        self.assertTrue(self.inputs("impl-a")[0].startswith("[hammer request 1] lead gives you the task fix-rounding."))
+        with self.assertRaisesRegex(store.StoreError, "request 1 holds no reading by SysQ that waits for you: it is done"):
+            requests.keep(self.campaign, 1)
+
+    def test_in_suggest_mode_every_reading_waits_and_keeping_one_ends_the_request_as_written(self):
+        store.change_campaign(self.campaign, decisions="suggest")
+        self.given(WRONG_HEADER, WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."), decision(3, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+
+        self.assertEqual((self.request(2)["state"], self.task("fix-rounding")["state"], self.task("fix-rounding")["reminded"]), ("suggested", "open", None))
+        self.assertEqual(len(self.inputs("impl-a")), 1)
+
+        said = requests.keep(self.campaign, 2)
+
+        self.assertEqual(said, "Kept request 2 as it was written. It is refused, and impl-a is told why in its next turn.")
+        request = self.request(2)
+        self.assertEqual((request["state"], request["fields"], request["reason"]), ("refused", {"task": "fix-rounding", "result": "done"}, WRONG_REASON))
+        self.assertEqual(request["interpreted"]["reading"], {"kind": "report", "fields": {"task": "fix-rounding", "outcome": "done"}, "text": "Rounded once, after summing.", "why": "The header was named wrongly."})
+        self.assertEqual(request["interpreted"]["why"], "the operator kept the request as it was written")
+        # Only now is it settled that the turn made no report: impl-a is told of the refusal and reminded.
+        self.assertEqual(self.task("fix-rounding")["reminded"], 1)
+        self.assertEqual(sorted(text.split("]")[0] for text in self.inputs("impl-a")[1:]), ["[hammer reminder, turn 1", "[hammer reply to your turn 1"])
+
+        # Its next turn makes the same mistake, and this time the operator applies the reading.
+        self.run_engine()
+        self.assertEqual(self.request(3)["state"], "suggested")
+        self.assertEqual(view.decide(self.campaign, "apply", 3), "Applied request 3 as SysQ read it, a report on a task: task fix-rounding is done, and lead was told.")
+        self.assertEqual((self.task("fix-rounding")["state"], self.request(3)["state"]), ("done", "done"))
+
+    def test_a_reading_is_checked_again_when_it_is_applied(self):
+        store.change_campaign(self.campaign, decisions="suggest")
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+        # Meanwhile the task ended another way.
+        task = self.task("fix-rounding")
+        task.update(state="failed", **{"with": None})
+        requests._write_task(self.campaign, task)
+
+        said = requests.apply(self.campaign, 2)
+
+        self.assertIn("Request 2 could not be applied: task fix-rounding is not yours to report on now: it is failed. It is refused, and impl-a is told why in its next turn.", said)
+        self.assertEqual((self.request(2)["state"], self.request(2)["fields"]), ("refused", {"task": "fix-rounding", "result": "done"}))
+
+    def test_a_turn_of_sysq_that_fails_ends_everything_it_was_asked_as_written_and_a_blocked_sysq_is_not_asked(self):
+        self.given(WRONG_HEADER, WRONG_HEADER)
+        self.script("sys-q", "stand-in: fail", decision(4, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+
+        self.assertEqual(store.read_agent(self.campaign, "sys-q")["status"], "blocked")
+        request = self.request(2)
+        self.assertEqual((request["state"], request["reason"]), ("refused", WRONG_REASON))
+        self.assertIn("the turn of SysQ ended as failed", request["interpreted"]["why"])
+        # impl-a was told and reminded, answered with the same mistake, and this time nobody was asked.
+        self.assertEqual((self.request(3)["state"], self.request(3).get("interpreted")), ("refused", None))
+        self.assertIn("impl-a: hammer's own agent SysQ is blocked and could not be asked what was meant, so hammer went by its rules alone. Clear it with: hammer agent release work sys-q", self.said)
+        self.assertEqual((store.read_agent(self.campaign, "sys-q")["turns"], self.task("fix-rounding")["state"]), (1, "silent"))
+
+        # Released, it is asked again.
+        store.release(self.campaign, "sys-q")
+        self.send("say: once more\nreply:\n" + WRONG_HEADER, name="impl-a")
+        self.assertEqual((self.request(4)["state"], self.task("fix-rounding")["state"]), ("done", "done"))
+
+    def test_sysq_is_not_asked_when_the_campaign_says_so_or_when_the_engine_cannot_give_it_a_turn(self):
+        store.change_campaign(self.campaign, decisions="off")
+        self.given(WRONG_HEADER)
+        self.send("Have the rounding fixed.")
+        self.assertEqual((self.request(2)["state"], self.request(2).get("interpreted")), ("refused", None))
+        self.assertFalse(store.agent_directory(self.campaign, "sys-q").exists())
+
+        # An engine that runs one agent only, as hammer ask does, could never give SysQ its turn.
+        (self.state / "script-lead.json").unlink()
+        other = self.make(name="other", decisions="apply")
+        store.queue(other, "lead", "reply:\n```hammer-request\nkind: note\ntopic: x\n\nKept.\n```")
+        stand_in.make_engine(other, self.state, only=["lead"]).run()
+        self.assertEqual(self.request(1, other)["state"], "refused")
+        self.assertFalse(store.agent_directory(other, "sys-q").exists())
+
+    def test_a_campaign_that_stops_asking_ends_what_sysq_was_already_asked_as_written(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        store.queue(self.campaign, "lead", "Have the rounding fixed.")
+        stand_in.make_engine(self.campaign, self.state).run(until=lambda: store.agent_directory(self.campaign, "sys-q").exists() and bool(store.inbox(self.campaign, "sys-q")))
+        self.assertEqual(self.request(2)["state"], "deciding")
+        self.assertEqual([item["number"] for item in requests.summary(self.campaign)["deciding"]], [2])
+
+        store.change_campaign(self.campaign, decisions="off")
+        self.run_engine()
+
+        self.assertEqual((self.request(2)["state"], self.request(2)["interpreted"]["why"]), ("refused", "this campaign no longer asks SysQ"))
+
+    def test_reading_the_turns_again_changes_nothing(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+        before = (requests.listing(self.campaign), self.inputs("lead"), self.inputs("impl-a"), self.inputs("sys-q"), requests.tasks(self.campaign), requests.summary(self.campaign))
+
+        for name, turn in (("impl-a", 1), ("sys-q", 1)):
+            result = engine.read_result(self.campaign, name, turn)
+            self.assertEqual(requests.take(self.campaign, name, turn, result), [])
+            (store.turn_directory(self.campaign, name, turn) / "requests.json").unlink()
+            requests.take(self.campaign, name, turn, result)
+
+        self.assertEqual((requests.listing(self.campaign), self.inputs("lead"), self.inputs("impl-a"), self.inputs("sys-q"), requests.tasks(self.campaign), requests.summary(self.campaign)), before)
+
+    def test_a_reading_that_was_taken_and_not_yet_carried_out_is_carried_out_when_the_turn_is_read_again(self):
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        store.queue(self.campaign, "lead", "Have the rounding fixed.")
+
+        class Stopped(BaseException):
+            """The engine's process ending at that moment."""
+
+        real = requests._carry_out
+
+        def stopping(campaign, request):
+            if request["number"] == 2:
+                raise Stopped
+            return real(campaign, request)
+
+        with mock.patch.object(requests, "_carry_out", stopping), self.assertRaises(Stopped):
+            stand_in.make_engine(self.campaign, self.state).run()
+        self.assertEqual((self.request(2)["state"], self.task("fix-rounding")["state"]), ("accepted", "open"))
+
+        self.run_engine()
+
+        self.assertEqual((self.request(2)["state"], self.task("fix-rounding")["state"]), ("done", "done"))
+        self.assertEqual(len([text for text in self.inputs("lead") if text.startswith("[hammer request 2]")]), 1)
+
+
+class KeptNameTests(RequestCase):
+    """The name and the role of hammer's own agent are its alone."""
+
+    def test_no_agent_of_the_operators_can_have_the_name_or_the_role(self):
+        with self.assertRaisesRegex(store.StoreError, "the name sys-q is kept for hammer's own agent, SysQ, which reads the requests hammer cannot read by its rules; choose another name"):
+            store.add_agent(self.campaign, "sys-q", role="troubleshooter")
+        with self.assertRaisesRegex(store.StoreError, "the role sys-q is for hammer's own agent, SysQ, which hammer adds itself; the roles are: coordinator, coordinator-reviewer, troubleshooter, peer-writer, peer-reviewer"):
+            store.add_agent(self.campaign, "helper", role="sys-q")
+        with self.assertRaisesRegex(store.StoreError, "hammer's own agent is named sys-q and has the role sys-q"):
+            store.add_agent(self.campaign, "helper", role="sys-q", system=True)
+        with self.assertRaisesRegex(store.StoreError, "the name sys-q is kept for hammer's own agent"):
+            view.add(self.campaign, "sys-q", "troubleshooter", tool="copilot", model="model-a")
+        with self.assertRaisesRegex(store.StoreError, "the role sys-q is for hammer's own agent"):
+            view.needs(self.campaign, "sys-q")
+        self.assertNotIn("sys-q", store.AGENT_ROLES)
+        self.assertEqual([agent["name"] for agent in store.agents(self.campaign)], ["lead"])
+        # Other names that only begin like it are the operator's to use.
+        self.assertEqual(store.add_agent(self.campaign, "sys", role="troubleshooter")["name"], "sys")
+
+    def test_an_agent_cannot_ask_for_it_or_address_it(self):
+        store.change_campaign(self.campaign, decisions="apply")
+        self.send(
+            says(
+                block("add-agent", name="sys-q", role="troubleshooter"),
+                block("add-agent", name="helper", role="sys-q"),
+                block("ask", "What do you think?", to="sys-q"),
+                block("assign", "Read this.", task="read-this", to="sys-q"),
+            )
+        )
+        found = requests.listing(self.campaign)
+        self.assertEqual([request["state"] for request in found], ["refused"] * 4)
+        for request, wanted in zip(
+            found,
+            (
+                "the name sys-q is kept for hammer's own agent",
+                "the role sys-q is for hammer's own agent",
+                "SysQ is hammer's own agent; a question cannot be addressed to it",
+                "SysQ is hammer's own agent; work cannot be addressed to it",
+            ),
+        ):
+            self.assertIn(wanted, request["reason"])
+            # None of these is unclear: each is refused at once, and SysQ is never asked.
+            self.assertIsNone(request.get("interpreted"))
+        self.assertFalse(store.agent_directory(self.campaign, "sys-q").exists())
+
+    def test_the_operator_gives_it_notes_and_never_input(self):
+        own = store.add_agent(self.campaign, "sys-q", role="sys-q", system=True)
+        self.assertIs(store.is_system(own), True)
+        with self.assertRaises(store.StoreError) as refused:
+            store.queue(self.campaign, "sys-q", "Read this.")
+        self.assertEqual(str(refused.exception), "SysQ is hammer's own agent and takes its input from hammer alone")
+        self.assertEqual(refused.exception.hint, 'hammer agent note work sys-q "..."   (a note tells SysQ how you want unclear requests read)')
+        with self.assertRaisesRegex(store.StoreError, "takes its input from hammer alone"):
+            view.act(self.campaign, "send", "sys-q", "Read this.")
+        self.assertEqual(view.act(self.campaign, "note", "sys-q", "Read result as outcome."), "Recorded in the ledger of sys-q.")
+        self.assertEqual(store.queue(self.campaign, "sys-q", "[hammer decision, lead turn 1] x", system=True), 1)
+
+    def test_an_agent_of_that_name_from_before_the_name_was_kept_stays_the_operators(self):
+        with mock.patch.object(store, "check_agent_name"):
+            store.add_agent(self.campaign, "sys-q", role="troubleshooter")
+        store.change_campaign(self.campaign, decisions="apply")
+        self.send(says("```hammer-request\nkind: note\ntopic: x\n\nKept.\n```"))
+
+        self.assertEqual((self.request(1)["state"], self.request(1).get("interpreted")), ("refused", None))
+        self.assertIn("lead: this campaign has an agent of yours named sys-q, from before hammer kept that name for its own agent, so hammer cannot add its own and went by its rules alone", self.said)
+        self.assertEqual(store.queue(self.campaign, "sys-q", "say: still yours"), 1)
+        self.assertIs(view.state(self.campaign)["agents"][1]["system"], False)
+
+
+class SysQCommandTests(RequestCase):
+    """The commands and the page for hammer's own agent: each button is the command of the same name."""
+
+    def run_cli(self, *arguments):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cli.main(list(arguments))
+        return code, out.getvalue()
+
+    def test_a_campaign_asks_sysq_and_applies_unless_told_otherwise(self):
+        self.assertEqual((store.DEFAULT_DECISIONS, store.create_campaign(self.home, "fresh", self.workspace).decisions), ("apply", "apply"))
+        code, said = self.run_cli("campaign", "new", "quiet", "--workspace", str(self.workspace), "--decisions", "off")
+        self.assertEqual((code, store.open_campaign(self.home, "quiet").decisions), (0, "off"))
+        # A campaign made before there was such a setting asks too.
+        path = self.campaign.directory / "campaign.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["settings"]["decisions"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(store.open_campaign(self.home, "work").decisions, "apply")
+        with self.assertRaisesRegex(store.StoreError, "what SysQ does with an unclear request must be one of: off, suggest, apply"):
+            store.create_campaign(self.home, "wrong", self.workspace, decisions="always")
+
+    def test_the_commands_change_the_setting_and_decide_a_reading(self):
+        code, said = self.run_cli("campaign", "decisions", "work", "suggest")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Campaign work: a request hammer cannot read by its rules is now read by SysQ, and every reading waits for you.", said)
+        self.assertIn("SysQ runs on copilot, model model-a. Change it: hammer config set roles.sys-q.model MODEL", said)
+        self.assertEqual(self.run_cli("config", "set", "roles.sys-q.model", "model-small")[0], 0)
+        self.assertEqual(store.settle_role(store.configuration_files(self.home, self.campaign), "sys-q").model, "model-small")
+        self.worker()
+        self.script("lead", block("assign", "Round once, after summing.", task="fix-rounding", to="impl-a"))
+        self.script("impl-a", WRONG_HEADER, WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."), decision(3, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+
+        code, said = self.run_cli("campaign", "status", "work")
+        self.assertIn("1 reading of SysQ waits for you: hammer request list work", said)
+        self.assertIn("Requests hammer cannot read by its rules: read by SysQ, and every reading waits for you   (hammer campaign decisions work off | suggest | apply)", said)
+        code, said = self.run_cli("request", "list", "work")
+        self.assertIn("Campaign work: 1 request waits for you", said)
+        self.assertIn("request 2 from impl-a, turn 1: a report on a task: task fix-rounding: done", said)
+        self.assertIn("SysQ read it so, and it waits for you: hammer request apply work 2   or: hammer request keep work 2", said)
+        self.assertIn(f"as written, hammer could not read it: {WRONG_REASON}", said)
+        code, said = self.run_cli("request", "show", "work", "2")
+        self.assertIn("As impl-a wrote it:\n\n```hammer-request\nkind: report\ntask: fix-rounding\nresult: done", said)
+        listed = json.loads(self.run_cli("request", "list", "work", "--json")[1])
+        self.assertEqual(([item["number"] for item in listed["suggested"]], listed["decisions"]), ([2], "suggest"))
+
+        code, said = self.run_cli("request", "keep", "work", "2")
+        self.assertEqual((code, said.splitlines()[0]), (0, "Kept request 2 as it was written. It is refused, and impl-a is told why in its next turn."))
+        self.run_engine()
+        code, said = self.run_cli("request", "apply", "work", "3")
+        self.assertEqual((code, said.splitlines()[0]), (0, "Applied request 3 as SysQ read it, a report on a task: task fix-rounding is done, and lead was told."))
+        code, said = self.run_cli("request", "show", "work", "3")
+        self.assertIn("Done: task fix-rounding is done, and lead was told\n    as SysQ read it in its turn 2, and you applied it: The header was named wrongly.", said)
+        code, said = self.run_cli("campaign", "status", "work")
+        self.assertIn("  sys-q: idle, SysQ, hammer's own agent, 2 turns\n", said)
+        code, said = self.run_cli("request", "show", "work", "2")
+        self.assertIn("SysQ read it as a report on a task (task fix-rounding, outcome done), which was set aside.", said)
+        code, said = self.run_cli("request", "apply", "work", "3")
+        self.assertEqual(code, 1)
+        self.assertIn("request 3 holds no reading by SysQ that waits for you: it is done", said)
+        # The operator cannot send it input from the terminal, and is told what to do instead.
+        code, said = self.run_cli("agent", "send", "work", "sys-q", "Read this.")
+        self.assertEqual(code, 1)
+        self.assertIn("SysQ is hammer's own agent and takes its input from hammer alone", said)
+        self.assertIn('hammer agent note work sys-q "..."', said)
+        code, said = self.run_cli("agent", "add", "work", "sys-q", "--role", "troubleshooter")
+        self.assertEqual(code, 1)
+        self.assertIn("the name sys-q is kept for hammer's own agent", said)
+
+    def test_the_page_is_told_of_sysq_and_its_buttons_are_the_commands(self):
+        store.change_campaign(self.campaign, decisions="suggest")
+        self.worker()
+        self.script("lead", block("assign", "Round once, after summing.", task="fix-rounding", to="impl-a"))
+        self.script("impl-a", WRONG_HEADER)
+        self.script("sys-q", decision(2, kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+        self.send("Have the rounding fixed.")
+
+        state = view.state(self.campaign)
+
+        self.assertEqual((state["system"], state["system_title"]), ("sys-q", "SysQ"))
+        self.assertEqual([(agent["name"], agent["system"]) for agent in state["agents"]], [("impl-a", False), ("lead", False), ("sys-q", True)])
+        self.assertEqual([role["role"] for role in state["roles"]], list(store.AGENT_ROLES))
+        found = state["requests"]
+        self.assertEqual(([item["number"] for item in found["suggested"]], found["decisions"], found["stamp"]), ([2], "suggest", "0/1/0/0/0/1/0"))
+        card = view.turn(self.campaign, "impl-a", 1)["requests"][0]
+        self.assertEqual((card["state"], card["line"], card["interpreted"]["turn"], card["written"].splitlines()[3]), ("suggested", "task fix-rounding: done", 1, "result: done"))
+        self.assertIn("apply", view.REQUEST_ACTIONS)
+        self.assertIn("keep", view.REQUEST_ACTIONS)
+        viewer = view.Viewer(self.campaign).start()
+        self.addCleanup(viewer.close)
+        base = f"http://127.0.0.1:{viewer.port}"
+
+        def post(body, token=viewer.token):
+            asked = urllib.request.Request(
+                base + "/api/action", data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json", "Origin": base, **({view.TOKEN_HEADER: token} if token else {})}
+            )
+            try:
+                with urllib.request.urlopen(asked, timeout=10) as response:
+                    return response.status, json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as error:
+                return error.code, json.loads(error.read().decode("utf-8"))
+
+        self.assertEqual(post({"action": "apply", "request": 2}, token=None)[0], 403)
+        self.assertEqual(post({"action": "apply", "request": 2}), (200, {"message": "Applied request 2 as SysQ read it, a report on a task: task fix-rounding is done, and lead was told."}))
+        status, answer = post({"action": "keep", "request": 2})
+        self.assertEqual(status, 400, answer)
+        self.assertIn("request 2 holds no reading by SysQ that waits for you: it is done", answer["error"])
+        status, answer = post({"action": "send", "agent": "sys-q", "text": "Read this."})
+        self.assertEqual(status, 400, answer)
+        self.assertIn("takes its input from hammer alone", answer["error"])
+        # Nothing the page can send changes whether SysQ is asked.
+        status, answer = post({"action": "decisions", "agent": "lead", "text": "off"})
+        self.assertEqual(status, 400, answer)
+        self.assertEqual(store.open_campaign(self.home, "work").decisions, "suggest")
+        page = (Path(view.__file__).parent / "pages" / "view.html").read_text(encoding="utf-8")
+        for words in ("Apply: treat it as ", "Keep as written", "hammer request apply ", "hammer request keep ", "campaign decisions NAME suggest"):
+            self.assertIn(words, page)
+
+
+class NumberTests(RequestCase):
+    """A number an agent writes is one only in plain digits; anything else is a fault of form and stops no engine."""
+
+    def test_a_question_number_that_is_not_in_plain_digits_is_refused_and_not_an_error(self):
+        self.worker()
+        self.script("lead", block("ask", "Which file holds the totals?", to="impl-a"))
+        self.script("impl-a", block("answer", "orders/totals.py", question="\u00b2"))
+
+        self.send("Ask impl-a where the totals are.")
+
+        request = self.request(2)
+        self.assertEqual((request["state"], request["reason"]), ("refused", "the header question is '\u00b2'; it must be the number of the request that asked you"))
+
+    def test_an_answer_of_sysq_numbered_in_other_digits_is_no_answer(self):
+        store.change_campaign(self.campaign, decisions="apply")
+        self.worker()
+        self.script("lead", block("assign", "Round once, after summing.", task="fix-rounding", to="impl-a"))
+        self.script("impl-a", WRONG_HEADER)
+        self.script("sys-q", decision("\u00b2", kind="report", task="fix-rounding", outcome="done", text="Rounded once, after summing."))
+
+        self.send("Have the rounding fixed.")
+
+        request = self.request(2)
+        self.assertEqual((request["state"], request["reason"]), ("refused", WRONG_REASON))
+        self.assertEqual(request["interpreted"]["why"], "SysQ gave no answer for it")
+
+
+class OwedTwiceTests(RequestCase):
+    def test_a_turn_read_again_after_its_reminder_is_not_taken_for_a_second_silence(self):
+        self.worker()
+        self.script("lead", block("assign", "Look at the totals.", task="look", to="impl-a"))
+        store.queue(self.campaign, "lead", "Have the totals looked at.")
+        stand_in.make_engine(self.campaign, self.state, only=["lead", "impl-a"]).run(until=lambda: store.read_agent(self.campaign, "impl-a")["turns"] == 1 and store.read_agent(self.campaign, "impl-a")["status"] == "idle")
+        self.assertEqual((self.task("look")["state"], self.task("look")["reminded"]), ("open", 1))
+
+        # As after an engine that stopped before it had noted that the turn was read.
+        (store.turn_directory(self.campaign, "impl-a", 1) / "requests.json").unlink()
+        requests.take(self.campaign, "impl-a", 1, engine.read_result(self.campaign, "impl-a", 1))
+
+        self.assertEqual((self.task("look")["state"], self.task("look")["reminded"]), ("open", 1))
+        self.assertEqual(len([text for text in self.inputs("impl-a") if text.startswith("[hammer reminder, turn 1]")]), 1)
 
 
 if __name__ == "__main__":

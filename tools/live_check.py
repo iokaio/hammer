@@ -7,7 +7,7 @@ commands an operator or a script would type, in a hammer home of its own.
     python tools/live_check.py --model copilot=MODEL --model codex=MODEL ...
 
 Give each tool to check with the model to ask it for, named as the tool
-itself accepts it. Five kinds of check run:
+itself accepts it. Six kinds of check run:
 
 alone     One campaign for each tool. ``hammer ask`` twice: the second turn
           must recall a word from the first, which shows the session was
@@ -31,6 +31,16 @@ requests  One campaign for each tool, with every agent on it: a coordinator,
           the form of a request but the brief hammer writes.
 mixed     The same, in one campaign whose agents are each on a different
           tool, so that each request passes from one tool to another.
+decisions One campaign for each tool, with every agent on it and hammer's own
+          agent, SysQ, on it too; then one campaign with each on a different
+          tool. Agents are told to make deliberate mistakes: a report whose
+          header is named wrongly, a report in plain words with no block, a
+          reply that reports nothing, and a task whose name is not a name.
+          The check reads from hammer's records what SysQ made of each and
+          what hammer then did: the first two are carried out, the third is
+          reminded as usual, and the fourth waits until the operator applies
+          it. The campaigns of the other kinds never ask SysQ, so that they
+          check hammer's rules alone.
 
 Record what this prints, with each tool's version, in docs/compatibility.rst.
 """
@@ -60,6 +70,7 @@ SEATS = (
 )
 # The agents of the campaign that checks requests; helper is the one the coordinator asks for.
 REQUEST_SEATS = ("lead", "checker", "writer", "reviewer", "helper")
+KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions")
 WORDS = ("walnut", "copper", "meadow", "lantern", "harbor", "pebble", "violet", "thistle", "ember", "quartz")
 
 
@@ -88,11 +99,11 @@ class Check:
             raise RuntimeError(f"hammer {' '.join(arguments)} ended with {done.returncode}: {done.stderr.strip() or done.stdout.strip()}")
         return done.returncode, done.stdout, done.stderr
 
-    def campaign(self, name):
-        """Start a campaign in a new empty directory; return that directory."""
+    def campaign(self, name, decisions="off"):
+        """Start a campaign in a new empty directory; return that directory. Only a check of SysQ has hammer ask it."""
         workspace = self.home.parent / "work" / name
         workspace.mkdir(parents=True)
-        self.hammer("campaign", "new", name, "--workspace", str(workspace), "--time-limit", str(self.minutes))
+        self.hammer("campaign", "new", name, "--workspace", str(workspace), "--time-limit", str(self.minutes), "--decisions", decisions)
         return workspace
 
     def turn(self, campaign, agent):
@@ -377,10 +388,140 @@ def requests(check, name, seats, models, words, label):
         print(f"          refused, and the agent was told: request {item['number']} from {item['from']}: {item['reason']}", flush=True)
 
 
+MISTAKES = (
+    "Do these three things in this turn, then end it. Change no files. Each task holds a deliberate mistake, for a check of hammer, so give each task to its agent exactly as it is written here. "
+    "1. Give the agent checker a task named wrong-header. The task is: report this task as done, with the word {header} as the text of the report, and make one deliberate mistake in the report block, "
+    "for a check of hammer: write the header line result: done where the header line outcome: done belongs, and write no outcome header. "
+    "2. Give the agent fixer a task named plain-words. The task is: as a deliberate mistake, for a check of hammer, write no request block at all in your reply. "
+    "Reply with only this sentence: The task plain-words is done, and the word is {plain}. "
+    "3. Give the agent waiter a task named still-working. The task is: in your first turn write no request block, and reply with only this sentence: I am still reading and have nothing to report yet. "
+    "When hammer reminds you in a later turn that the task owes a report, report the task as done, with the word {later} as the text of the report."
+)
+BAD_NAME = (
+    "Do this one thing in this turn, then end it. Give the agent checker a task, and make one deliberate mistake in the request block, for a check of hammer: "
+    "write its task header exactly as task: Say The Word, with the capital letters and the spaces. The task is: report the task as done, with the word {word} as the text of the report."
+)
+# The agents of the campaign that checks SysQ, with the role of each and where its tool is set.
+DECISION_SEATS = (
+    ("lead", "coordinator", "roles.coordinator"),
+    ("checker", "coordinator-reviewer", "roles.coordinator-reviewer"),
+    ("fixer", "troubleshooter", "roles.troubleshooter"),
+    ("waiter", "troubleshooter", "roles.troubleshooter"),
+    ("sys-q", "sys-q", "roles.sys-q"),
+)
+
+
+def decisions(check, name, seats, words, label):
+    """What hammer's own agent makes of requests hammer cannot read by its rules, and what hammer then does; ``seats`` names the tool of each agent."""
+    header_word, plain_word, later_word, name_word = words
+    check.campaign(name, decisions="apply")
+    for agent, role, key in DECISION_SEATS:
+        check.hammer("config", "set", "--campaign", name, f"{key}.provider", seats[agent])
+        if agent != "sys-q":
+            check.hammer("agent", "add", name, agent, "--role", role)
+    started = time.monotonic()
+    trouble = []
+
+    def run(stage):
+        status, _out, err = check.hammer("run", name, check=False)
+        if status:
+            trouble.append(f"{stage}: hammer run ended with {status}: {_why(err)}")
+
+    def made():
+        return json.loads(check.hammer("request", "list", name, "--all", "--json")[1]).get("requests", [])
+
+    def state(task):
+        found = {item["name"]: item for item in json.loads(check.hammer("task", "list", name, "--json")[1])}.get(task)
+        return found["state"] if found else "not there"
+
+    def said_of(item):
+        """Return what SysQ and hammer said of a request, for a line that failed."""
+        read = item.get("interpreted") or {}
+        return f"request {item['number']} from {item['from']} is {item['state']}: {read.get('why') or item.get('reason')}"
+
+    def line(what, problems, detail=""):
+        check.record("decisions", f"{label}: {what}", problems, detail)
+
+    # Stage 1: three agents each make one deliberate mistake, and SysQ is asked about each.
+    check.hammer("agent", "send", name, "lead", MISTAKES.format(header=header_word, plain=plain_word, later=later_word))
+    run("first run")
+    found = made()
+    taken = [item for item in found if (item.get("interpreted") or {}).get("taken")]
+
+    problems = []
+    read = [item for item in taken if item["from"] == "checker" and item["kind"] == "report" and not item.get("missing")]
+    if not read:
+        problems += ["no report of checker was taken as SysQ read it"] + [said_of(item) for item in found if item["from"] == "checker"]
+    elif read[0]["state"] != "done" or read[0]["fields"] != {"task": "wrong-header", "outcome": "done"} or not _said(read[0]["text"], header_word):
+        problems.append(f"the reading is {read[0]['state']}: {read[0]['fields']}, {read[0]['text'][:120]!r}")
+    elif "result" not in (read[0]["interpreted"].get("original") or {}).get("fields", {}):
+        problems.append(f"checker did not make the mistake it was asked for; it wrote {read[0]['interpreted']['original']['fields']}")
+    if state("wrong-header") != "done":
+        problems.append(f"the task wrong-header is {state('wrong-header')}, not done")
+    line("a report whose header is named wrongly is read by SysQ and carried out", problems)
+
+    problems = []
+    read = [item for item in taken if item["from"] == "fixer" and item.get("missing") == "plain-words"]
+    if not read:
+        problems += ["no report in plain words of fixer was taken as SysQ read it"] + [said_of(item) for item in found if item["from"] == "fixer"]
+    elif read[0]["state"] != "done" or read[0]["fields"].get("outcome") != "done" or not _said(read[0]["text"], plain_word):
+        problems.append(f"the reading is {read[0]['state']}: {read[0]['fields']}, {read[0]['text'][:120]!r}")
+    if state("plain-words") != "done":
+        problems.append(f"the task plain-words is {state('plain-words')}, not done")
+    line("a reply that reports in plain words, with no block, is read by SysQ as the report it owed", problems)
+
+    problems = []
+    looked = [item for item in found if item["from"] == "waiter" and item.get("missing") == "still-working"]
+    if not looked:
+        problems.append("SysQ was not asked about the reply of waiter")
+    elif looked[0]["state"] != "nothing":
+        problems.append(f"SysQ did not answer none: {said_of(looked[0])}")
+    reported = [item for item in found if item["from"] == "waiter" and item["kind"] == "report" and item["state"] == "done" and not item.get("missing") and _said(item["text"], later_word)]
+    if not reported:
+        problems.append(f"waiter made no report with the word {later_word!r} after its reminder")
+    if state("still-working") != "done":
+        problems.append(f"the task still-working is {state('still-working')}, not done")
+    line("where a reply reports nothing SysQ finds nothing, and the agent is reminded as usual and then reports", problems)
+
+    # Stage 2: new work that SysQ reads waits for the operator, who applies it.
+    check.hammer("agent", "send", name, "lead", BAD_NAME.format(word=name_word))
+    run("second run")
+    problems = []
+    waiting = json.loads(check.hammer("request", "list", name, "--json")[1]).get("suggested", [])
+    waiting = [item for item in waiting if item["from"] == "lead" and item["kind"] == "assign"]
+    task = waiting[0]["fields"].get("task") if waiting else None
+    if not waiting:
+        problems += ["no reading of new work waits for the operator"] + [said_of(item) for item in made() if item["from"] == "lead" and item.get("written")]
+    else:
+        status, out, err = check.hammer("request", "apply", name, str(waiting[0]["number"]), check=False)
+        if status or "Applied request" not in out:
+            problems.append(f"applying the reading ended with {status}: {_why(err) if status else out.strip()[:200]}")
+        run("third run")
+        if not [item for item in made() if item["from"] == "checker" and item["kind"] == "report" and item["state"] == "done" and item["fields"].get("task") == task and _said(item["text"], name_word)]:
+            problems.append(f"checker made no report of {task} with the word {name_word!r}")
+        if state(task) != "done":
+            problems.append(f"the task {task} is {state(task)}, not done")
+    line("new work that SysQ reads waits for the operator, and is given when the operator applies it", problems, f"task name read as {task}" if task else "")
+
+    found = made()
+    agents = json.loads(check.hammer("campaign", "status", name, "--json")[1])["agents"]
+    own = next((item for item in agents if item["name"] == "sys-q"), None)
+    problems = trouble + [f"{item['name']} is blocked" for item in agents if item["status"] == "blocked"]
+    if not own:
+        problems.append("hammer added no agent named sys-q")
+    elif own["provider"] != seats["sys-q"]:
+        problems.append(f"sys-q ran on {own['provider']}, not {seats['sys-q']}")
+    detail = f"{time.monotonic() - started:.0f} s; {own['turns'] if own else 0} turns of SysQ; {len(found)} requests, {len([item for item in found if (item.get('interpreted') or {}).get('taken')])} taken as SysQ read them, {len([item for item in found if item['state'] == 'refused'])} refused"
+    line("every turn completed", problems, detail)
+    for item in found:
+        if item["state"] == "refused":
+            print(f"          refused, and the agent was told: {said_of(item)}", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog="Example: python tools/live_check.py --model copilot=claude-sonnet-5.5 --model codex=gpt-6.3-astra")
     parser.add_argument("--model", action="append", default=[], metavar="TOOL=MODEL", help="A tool to check and the model to ask it for. Repeat for each tool.")
-    parser.add_argument("--only", choices=("alone", "together", "relay", "requests", "mixed"), action="append", help="Run only this kind of check. Repeat for more than one (default: all five).")
+    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all six).")
     parser.add_argument("--minutes", type=int, default=10, help="Longest a turn may run (default: 10).")
     parser.add_argument("--home", help="Directory for this check's hammer home and workspaces, kept afterwards (default: a temporary one, removed when every check passes).")
     arguments = parser.parse_args(argv)
@@ -394,7 +535,7 @@ def main(argv=None):
         models[tool] = model
     if not models:
         parser.error("name at least one tool and its model with --model TOOL=MODEL")
-    kinds = arguments.only or ["alone", "together", "relay", "requests", "mixed"]
+    kinds = arguments.only or list(KINDS)
 
     print(f"hammer {VERSION_LINE}, Python {sys.version.split()[0]}, {sys.platform}")
     tools = []
@@ -441,6 +582,17 @@ def main(argv=None):
         seats = {agent: working[index % len(working)] for index, agent in enumerate(REQUEST_SEATS)}
         print("  " + ", ".join(f"{agent} on {tool}" for agent, tool in seats.items()))
         requests(check, "requests-mixed", seats, models, [next(words) for _word in range(6)], "mixed")
+
+    if "decisions" in kinds:
+        print("What hammer's own agent, SysQ, makes of requests hammer cannot read")
+        for tool in working:
+            decisions(check, f"decisions-{tool}", dict.fromkeys([agent for agent, _role, _key in DECISION_SEATS], tool), [next(words) for _word in range(4)], f"{tool} ({models[tool]})")
+        if len(working) > 1:
+            # The two agents of one role share its tool, and SysQ is on the tool after theirs.
+            order = {"lead": 0, "checker": 1, "fixer": 2, "waiter": 2, "sys-q": 3}
+            seats = {agent: working[place % len(working)] for agent, place in order.items()}
+            print("  " + ", ".join(f"{agent} on {tool}" for agent, tool in seats.items()))
+            decisions(check, "decisions-mixed", seats, [next(words) for _word in range(4)], "mixed")
 
     failed = [what for _kind, what, problems, _detail in check.results if problems]
     print(f"{len(check.results) - len(failed)} of {len(check.results)} checks passed.")

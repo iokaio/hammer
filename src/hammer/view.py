@@ -40,9 +40,9 @@ DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "carry-on")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on")
 # The actions that decide what agents asked for: each is the hammer request command of the same name.
-REQUEST_ACTIONS = ("approve", "decline", "answer", "carry-on")
+REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on")
 # Where a change to the configuration is written: the file for every campaign
 # in the hammer home, or the file of this campaign alone.
 SCOPES = ("home", "campaign")
@@ -52,6 +52,7 @@ ROLE_TITLES = {
     "troubleshooter": "Troubleshooter",
     "peer-writer": "Peer writer",
     "peer-reviewer": "Peer reviewer",
+    store.SYS: f"{store.SYSQ}, hammer's own agent",
 }
 
 
@@ -110,6 +111,8 @@ def state(campaign):
                 "name": name,
                 "status": store.status(campaign, agent),
                 "assigned": store.assigned(agent),
+                # hammer's own agent, which takes its input from hammer alone.
+                "system": store.is_system(agent),
                 "provider": tool,
                 "model": model,
                 "problem": problem,
@@ -146,7 +149,11 @@ def state(campaign):
         # Shown, never changed, by the page: only hammer campaign allow-tools changes it.
         "allow_all_tools": store.open_campaign(campaign.home, campaign.name).allow_all_tools,
         # What the page offers when an agent is added.
-        "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.ALL_ROLES],
+        "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.AGENT_ROLES],
+        # hammer's own agent, which no other agent may be named after.
+        "system": store.SYS,
+        # What the page calls it.
+        "system_title": store.SYSQ,
         # The tools hammer knows; whether each is installed is asked for when the page needs it.
         "tools": [{"key": item.key, "name": item.name} for item in providers.PROVIDERS],
         "version": VERSION_LINE,
@@ -313,7 +320,8 @@ def _turn(campaign, record, number, whole):
     reply = result.get("reply") or ""
     try:
         made = requests.of_turn(campaign, name, number) or []
-        cards = [requests.card(campaign, requests.read(campaign, item)) for item in made]
+        # After the requests of the reply's blocks come those hammer made for reports the turn owed and did not make.
+        cards = [requests.card(campaign, requests.read(campaign, item)) for item in made + requests.looked_for(campaign, name, number)]
     except store.StoreError:
         made, cards = [], []
     if cards:
@@ -448,11 +456,11 @@ def add(campaign, name, role, pair_set=None, tool=None, model=None):
     replaced, and nothing is saved unless the agent can then be added.
     """
     if not role:
-        raise store.StoreError(f"choose a role for the agent: one of {', '.join(store.ALL_ROLES)}")
+        raise store.StoreError(f"choose a role for the agent: one of {', '.join(store.AGENT_ROLES)}")
     saved = ""
     if tool or model:
         stale = "nothing was saved. Look at the form again and add the agent"
-        store.check_name("agent", name)
+        store.check_agent_name(name)
         if store.agent_directory(campaign, name).exists():
             raise store.StoreError(f"an agent named {name} already exists in campaign {campaign.name}")
         now = needs(campaign, role, pair_set or None)
@@ -539,6 +547,10 @@ def decide(campaign, action, number=None, text="", tool="", model=""):
         return requests.decline(campaign, number, text)
     if action == "answer":
         return requests.answer(campaign, number, text)
+    if action == "apply":
+        return requests.apply(campaign, number)
+    if action == "keep":
+        return requests.keep(campaign, number)
     raise store.StoreError(f"unknown action {action!r}; the actions are: {', '.join(ACTIONS)}")
 
 

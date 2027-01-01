@@ -319,12 +319,73 @@ What these runs show is that the agent of each tool can write every kind
 of request from the brief alone and act on what hammer gives back. The
 agents were told what to ask for, passed words and changed no file. Not
 observed on a real tool: a coordinator that plans work from a goal alone;
-a pair that writes and reviews a change to files; an agent that goes
-silent and is reminded; a pair that does not agree in three rounds;
+a pair that writes and reviews a change to files; an agent that stays
+silent after its reminder; a pair that does not agree in three rounds;
 messages held at the limit; and a campaign whose tools act without asking
 (``hammer campaign allow-tools NAME on``). The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
 ``tests/test_requests.py``.
+
+What SysQ makes of a request hammer cannot read
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Where a request does not fit hammer's rules, or a reply that owed a report
+holds none, hammer asks its own agent, SysQ (named ``sys-q`` in commands),
+what the agent meant, and takes the answer only if it passes the same
+rules. ``tools/live_check.py --only decisions`` checks that on a real
+tool. It makes one campaign set to ``apply``, with a coordinator ``lead``
+and the agents ``checker``, ``fixer`` and ``waiter``, and tells ``lead``
+to give each a task that says which mistake to make: a report whose
+``outcome`` header is named ``result``, a report in plain words with no
+block, and a first turn that reports nothing. It then tells ``lead`` to
+give a task under the name ``Say The Word``, which is not a task name,
+and applies SysQ's reading with ``hammer request apply``. SysQ ran on the
+same tool and model as the agents.
+
+It ran on Windows 11 with Python 3.12.10, each tool with its default
+permissions and the models named above:
+
+=========================================================  =======  =======  ===========  ===========  =======
+Check                                                      Codex    Copilot  Claude Code  Antigravity  Grok
+                                                           0.180.0  1.0.125  2.1.358      1.6.7        1.0.122
+=========================================================  =======  =======  ===========  ===========  =======
+A report whose header is named wrongly is read by SysQ     passed   passed   passed       passed       passed
+and carried out
+A reply that reports in plain words, with no block, is     passed   passed   passed       passed       passed
+read by SysQ as the report it owed
+Where a reply reports nothing SysQ finds nothing, and the  passed   passed   passed       passed       passed
+agent is reminded as usual and then reports
+New work that SysQ reads waits for the operator, and is    passed   passed   passed       passed       passed
+given when the operator applies it
+Every turn completed                                       passed   passed   passed       passed       passed
+Turns of SysQ                                              2        3        3            3            3
+Requests recorded                                          11       9        14           13           10
+Requests taken as SysQ read them                           3        3        3            3            3
+Requests refused                                           0        0        0            0            0
+Seconds for the whole check                                148      162      61           129          181
+=========================================================  =======  =======  ===========  ===========  =======
+
+On every tool SysQ read the task name as ``say-the-word``. The same check
+ran in one campaign with ``lead`` on Codex, ``checker`` on Copilot,
+``fixer`` and ``waiter`` on Claude Code and SysQ on Antigravity: all five
+checks passed in 131 seconds, with 11 requests recorded, 3 taken as SysQ
+read them and none refused. All 30 checks of the run passed.
+
+The first run of the check, on Claude Code 2.1.358 alone, passed four of
+five. SysQ answered ``none`` for the badly named task, because its brief
+then said that every name must be one the agent wrote. The third rule of
+the brief now says how the name of a new task is read, and the results
+above were recorded after that change.
+
+These runs show what hammer and SysQ do with each of four mistakes on
+each tool. The agents were told which mistake to make. Not observed on a
+real tool: an unclear request an agent wrote without being told to; an
+answer of SysQ that hammer's checks set aside; a turn of SysQ that
+failed, and a blocked SysQ; a reply written to mislead SysQ; the setting
+``suggest`` on a real tool, which the page check below and the suite
+cover with scripted agents; and SysQ in a campaign whose other agents
+change files. The suite drives each of these but the first and the last
+in ``tests/test_requests.py``, 25 tests.
 
 Whether an agent reads the skill of its role is known for one tool. The
 brief of a coordinator or of a pair's member names a file, ``method.md``,
@@ -652,6 +713,22 @@ itself was sent from the page, closed with its button and with Escape, and
 changed nothing else. Nothing scrolled sideways at 375 pixels or at 400%
 zoom, "How this works" explained requests, tasks and pairs, no script
 error was logged, and no request left the machine.
+
+The page's part in SysQ was driven in Chrome 159 against a campaign run
+by the stand-in tool and set to ``suggest``, with scripted replies for
+the agents and for SysQ: 23 checks. The strip named each reading that
+waited and had a button for it, the header said "SysQ reads unclear
+requests, and you decide", and hammer's own agent was listed as SysQ and
+nowhere as ``sys-q``. The card of a request said why hammer could not
+read it and how SysQ read it, showed the block as the agent wrote it,
+had "Apply: treat it as SysQ read it" and "Keep as written" with the
+commands that do the same, and led to the turn of SysQ that read it.
+With SysQ selected, its turns showed what hammer sent it and what it
+answered, "Send" was named for SysQ, was off and said why, the line of
+the session's counts said "A fresh session at every turn", and a note
+was saved to its ledger. Apply carried a request out as SysQ read it, Keep ended one as
+it would have ended without SysQ, nothing of SysQ waited afterwards, and
+no script error was logged.
 
 These checks are a script run by hand with a browser driver that is not
 part of the repository, so nothing repeats them when the page changes. The

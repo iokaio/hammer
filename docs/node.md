@@ -2,7 +2,7 @@
 
 **A full port is feasible if the rules allow a separate Node distribution
 and the target lets Node call the operating system directly.** Budget
-**16,000 to 25,000 new lines** including tools and tests. I would fund a
+**17,000 to 26,500 new lines** including tools and tests. I would fund a
 Windows trial before committing to the rest. On the Node checked here,
 v24.15.0 on Windows x64, the public APIs fall short of two guarantees.
 Two engines must never both own a campaign, and a tool in a Windows job
@@ -25,6 +25,12 @@ weaker process guarantees would require another decision.
 The [work in order](#the-work-in-order) gives the estimate by stage.
 The [decisions before starting](#decisions-before-starting) cover target
 policy, compatibility and the cost of supporting both versions.
+
+hammer's own agent, SysQ, was built after the study. The counts and
+estimates here were brought up to it, and
+[hammer's own agent, SysQ](#hammers-own-agent-sysq) says what a Node
+program must do to support it. It changes none of the three questions
+above.
 
 ## What would ship
 
@@ -123,8 +129,8 @@ Keep the provenance, refresh and skill size rules.
 
 ## What there is to port
 
-There are **13,948 physical lines of Python** at HAL 9000.42.1 with the
-request channel included. Counts include comments, docstrings, blank lines
+There are **15,332 physical lines of Python** at HAL 9000.42.1 with the
+request channel and SysQ included. Counts include comments, docstrings, blank lines
 and a final line without a line feed. Pages, skill files and recorded tool
 output are separate. The program runs one tool invocation per turn. The
 engine waits between turns, so a different process must be able to pick up
@@ -132,7 +138,7 @@ the work from disk.
 
 ### Program
 
-These 15 files in [src/hammer](../src/hammer) total **7,042 lines**.
+These 15 files in [src/hammer](../src/hammer) total **7,691 lines**.
 
 | File | Lines | Responsibility | Python facilities |
 | --- | ---: | --- | --- |
@@ -140,52 +146,53 @@ These 15 files in [src/hammer](../src/hammer) total **7,042 lines**.
 | `__main__.py` | 3 | Calls the package entry point. | Relative import only. |
 | `compat.py` | 21 | Checks the interpreter and explains a refusal. | `sys.version_info` |
 | `entry.py` | 26 | Checks before importing the CLI, protects legacy consoles and exits with the command status. | `sys` streams, `reconfigure`, `SystemExit` |
-| `cli.py` | 1,434 | Implements commands, help, first use, diagnostics, plan monitoring, engine and view lifetime, and follows the turn that took an input. | `argparse`, `concurrent.futures`, `threading`, `time`, `platform`, `sys`, `pathlib`, `json`, terminal I/O. It also imports `re`. |
+| `cli.py` | 1,508 | Implements commands, help, first use, diagnostics, plan monitoring, engine and view lifetime, follows the turn that took an input, and prints and decides SysQ's readings. | `argparse`, `concurrent.futures`, `threading`, `time`, `platform`, `sys`, `pathlib`, `json`, terminal I/O. It also imports `re`. |
 | `providers.py` | 483 | Finds five tools, probes help, reads four model lists and caches suggestions. | `shutil.which`, `subprocess`, `os`, `threading`, `dataclasses`, `re`, `json` |
 | `launch.py` | 426 | Builds and checks each new or resumed command and reads a finished turn. | `dataclasses`, `json`, Unicode string methods |
 | `process.py` | 246 | Tests liveness, starts the tool, redirects streams and ends its tree. | `subprocess`, `os`, `sys`, `signal`, `time`, `ctypes.wintypes` and Win32 calls |
-| `store.py` | 1,227 | Locates home, edits settings, resolves roles, guards files and manages campaigns, agents, input, stops, retries and notes. | `pathlib`, `os`, `sys`, `contextlib`, `msvcrt` or `fcntl`, `time`, `datetime`, `tomllib`, `json`, `copy`, `math`, `re`, `dataclasses` |
-| `engine.py` | 664 | Holds the campaign, schedules turns, writes briefs and results, recovers work and renews sessions. | `queue`, `threading`, `socket`, `uuid`, `os`, `pathlib`, `dataclasses` |
-| `requests.py` | 879 | Reads reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, and writes guidance. | `re`, built-in collections and the store |
+| `store.py` | 1,278 | Locates home, edits settings, resolves roles, guards files, keeps the name and role `sys-q` for hammer's own agent and manages campaigns, agents, input, stops, retries and notes. | `pathlib`, `os`, `sys`, `contextlib`, `msvcrt` or `fcntl`, `time`, `datetime`, `tomllib`, `json`, `copy`, `math`, `re`, `dataclasses` |
+| `engine.py` | 672 | Holds the campaign, schedules turns, writes briefs and results, recovers work, renews sessions and runs SysQ apart from the workspace in a fresh session each turn. | `queue`, `threading`, `socket`, `uuid`, `os`, `pathlib`, `dataclasses` |
+| `requests.py` | 1,383 | Reads reply blocks, decides who may ask, routes work and answers, tracks pairs, limits and reports, writes guidance, and asks SysQ what an unreadable request meant and checks its answer. | `re`, built-in collections and the store |
 | `records.py` | 285 | Renders five event streams and tails complete records by byte offset. | `json`, `os.fstat`, `pathlib`, binary seek and read |
-| `view.py` | 912 | Builds page and CLI data, checks changes, serves the chooser and campaign, and opens the browser. | `http.server`, `socket`, `threading`, `urllib.parse`, `secrets`, `hmac`, `html`, `webbrowser`, `importlib.resources`, `datetime`, `json`, `os`, `sys`, `string`, `pathlib` |
+| `view.py` | 924 | Builds page and CLI data, checks changes, serves the chooser and campaign, and opens the browser. | `http.server`, `socket`, `threading`, `urllib.parse`, `secrets`, `hmac`, `html`, `webbrowser`, `importlib.resources`, `datetime`, `json`, `os`, `sys`, `string`, `pathlib` |
 | `skills.py` | 382 | Validates the bundle, supplies role text and installs, verifies or removes copies by digest. | `importlib.resources`, `hashlib`, `json`, `pathlib`, `os`, `shutil`, `re`, `dataclasses` |
 | `plans.py` | 49 | Validates printable fields in a separate plan snapshot and formats its status. | `json`, `pathlib`, Unicode string methods |
 
-The scope includes requests, a coordinator, writer and reviewer exchanges
-and the page that decides requests. The planned console, separate worktrees,
+The scope includes requests, a coordinator, writer and reviewer exchanges,
+the page that decides requests, and SysQ, hammer's own agent for a
+request it cannot read. The planned console, separate worktrees,
 independent positions before review and automatic troubleshooting are future
 work. The [architecture](architecture.rst) and the plan distinguish them.
 
 ### Development tools and tests
 
 Only the packaging tool has to be different. The three [tools](../tools)
-total **568 lines**. Keep one maintainer workflow for refreshing the bundle.
+total **720 lines**. Keep one maintainer workflow for refreshing the bundle.
 Give the live scenarios a choice of command to run.
 
 | File | Lines | Responsibility and Python facilities | Node equivalent |
 | --- | ---: | --- | --- |
 | `build_pyz.py` | 38 | Uses `argparse`, `sys`, `pathlib` and `zipapp` to pack `src`, excluding caches and egg metadata. | Build the script and resource table described above. |
 | `sync_skills.py` | 73 | Uses `argparse`, `sys`, `pathlib`, `subprocess`, `shutil`, `json` and `hashlib` to read committed Git blobs, licence and source revision, then record digests. | Keep the Python refresher. An independent refresher would use `child_process.execFile` with Git, raw buffers, `fs`, JSON and `crypto`. Neither build needs a refresh. |
-| `live_check.py` | 457 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run five scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
+| `live_check.py` | 609 | Uses `argparse`, `itertools`, `sys`, `os`, `pathlib`, `tempfile`, `shutil`, `subprocess`, `json` and `time` to run six scenarios in isolated homes and retain failures. It imports Python providers and starts Python explicitly. | Share scenario definitions. Provide a Node driver using `util.parseArgs`, `process`, `os.tmpdir`, `fs.mkdtemp`, `fs.rm`, `spawn`, JSON and timers. Probe through the implementation under test. |
 
-The [tests](../tests) total **6,338 lines** including two helpers.
-The 12 test modules define **364 tests**. All use `unittest` and
+The [tests](../tests) total **6,921 lines** including two helpers.
+The 12 test modules define **389 tests**. All use `unittest` and
 `pathlib`. The table lists their other main dependencies. The helpers run
 a real child without an AI account.
 
 | File | Lines | What it checks or supplies | Other Python facilities |
 | --- | ---: | --- | --- |
 | `stand_in.py` | 45 | Injects a probe and command and runs an engine that a test can kill. | `sys`, `pathlib` |
-| `stand_in_tool.py` | 169 | Reads the brief, scripts replies per agent and turn, records sessions and timing, emits Copilot or Codex records and can hang with a child. | `pathlib`, `argparse`, `json`, `os`, `re`, `subprocess`, `sys`, `time`, `uuid` |
+| `stand_in_tool.py` | 174 | Reads the brief, scripts replies per agent and turn, lets only its script speak for `sys-q`, records sessions and timing, emits Copilot or Codex records and can hang with a child. | `pathlib`, `argparse`, `json`, `os`, `re`, `subprocess`, `sys`, `time`, `uuid` |
 | `test_commands.py` | 974 | Exercises short commands, first use, waiting for an engine, page actions, requests and the chooser. | `mock`, `contextlib`, `io`, `types`, `json`, `re`, `os`, `sys`, `shutil`, `tempfile`, `threading`, `time`, `urllib.request/error` |
 | `test_engine.py` | 859 | Checks concurrency, failure, child cleanup, recovery, locks, probes, grants and renewal. | `mock`, `json`, `os`, `sys`, `socket`, `subprocess`, `tempfile`, `time` |
 | `test_entry.py` | 236 | Checks old syntax, streams, doctor, help, version and an isolated archive. | `ast`, `mock`, `dataclasses`, `contextlib`, `io`, `os`, `sys`, `subprocess`, `tempfile` |
 | `test_independence.py` | 31 | Scans everything shipped in the Python package except bytecode caches for banned references. | `re` |
 | `test_launch.py` | 417 | Compares arguments, refusals and five readers against examples and fixtures. | `json` |
 | `test_providers.py` | 352 | Checks discovery, help boundaries, version reports, suggestions and simultaneous callers. | `mock`, `contextlib`, `io`, `dataclasses`, `json`, `threading`, `time` |
-| `test_requests.py` | 712 | Exercises fences, authority, approvals, questions, pair rounds, limits, replay, briefs and page decisions. | `mock`, `json`, `tempfile`, `urllib.request/error` |
-| `test_roles.py` | 568 | Checks inheritance, old agents, safe edits, races and changing a running agent's tool or model. | `mock`, `contextlib`, `io`, `json`, `os`, `tempfile`, `tomllib` |
+| `test_requests.py` | 1,289 | Exercises fences, authority, approvals, questions, pair rounds, limits, replay, briefs and page decisions, and SysQ: its input, each check on its answer, both settings, the fall-backs, stops and the kept name. | `mock`, `json`, `tempfile`, `urllib.request/error` |
+| `test_roles.py` | 569 | Checks inheritance, old agents, safe edits, races and changing a running agent's tool or model. | `mock`, `contextlib`, `io`, `json`, `os`, `tempfile`, `tomllib` |
 | `test_skills.py` | 335 | Checks provenance, role instructions, destinations, rollback, links and ownership. | `mock`, `contextlib`, `io`, `hashlib`, `json`, `os`, `tempfile`, Windows `_winapi` |
 | `test_status.py` | 82 | Checks provider hints, plan errors, printing and repeated reads. | `mock`, `contextlib`, `io`, `json`, `tempfile` |
 | `test_store.py` | 491 | Checks home, settings, migration defaults, guards and concurrent inbox use. | `mock`, `contextlib`, `io`, `json`, `os`, `shutil`, `tempfile`, `threading` |
@@ -388,7 +395,7 @@ character split across reads.
 ### Commands and the browser
 
 The CLI is the largest module. It has 23 top-level commands including
-six groups with 29 actions between them. [`util.parseArgs`](https://nodejs.org/download/release/v24.15.0/docs/api/util.html#utilparseargsconfig)
+six groups with 32 actions between them. [`util.parseArgs`](https://nodejs.org/download/release/v24.15.0/docs/api/util.html#utilparseargsconfig)
 can split flags and positionals. Write the rest of `argparse` behavior
 from a command table. Include nested actions, optional and repeated
 arguments, exclusive choices, numeric ranges, defaults, `--`, help at
@@ -451,9 +458,10 @@ parser errors. Preserve the following boundaries in
   once to an existing or new campaign. Build record paths on the server
   from validated identifiers. Keep the HTTP routes for state, places,
   models, needs, settings, agent, turn, queued input, output, campaign
-  selection and actions. Keep the 13 actions mapped to commands,
+  selection and actions. Keep the 15 actions mapped to commands,
   including `retry-fresh` to `retry --new-session`. Only commands change
-  the message limit or let tools act without asking.
+  the message limit, let tools act without asking or set what is done
+  with SysQ's readings.
 
 Node has no `webbrowser.open`. Always print and flush the URL. Unless
 `--no-browser` was given, try the OS default handler on the generated
@@ -492,8 +500,8 @@ should need the other's executable, source or package manager once built.
   and `node/tests`, its builder under `tools/`, shared cases under
   `tests/cases/` and both outputs under `dist/`. Putting Node under
   `src/` would put it in the current zipapp even outside `src/hammer`.
-- Reuse `view.html` (2,110 lines of markup, styles and script),
-  `tutorial.html` (200 lines) and `hal.png` (104,857 bytes). Keep the
+- Reuse `view.html` (2,171 lines of markup, styles and script),
+  `tutorial.html` (201 lines) and `hal.png` (104,857 bytes). Keep the
   nonce and version placeholders, draft behavior, request cards, 1.5-second
   polls and 3,000-line output window. Share one set of guides with separate
   launch examples and compatibility entries.
@@ -551,10 +559,10 @@ ordering and when a reader may act. Each state file below carries
 | Location | Contract |
 | --- | --- |
 | Home and `campaigns/NAME/` | Each can hold `config.toml`. Campaign defaults, per-tool models and named profiles replace earlier entries. Roles and pair members override only the keys set. Resolve the role's own tool before the default and its own model before that tool's model. Read again each turn. |
-| Campaign | `campaign.json` (`hammer campaign`) records name, absolute workspace, creation time and limits. Defaults are 7,200 seconds, four concurrent turns, no permission bypass, renewal after 40 turns or three compactions, and 30 agent messages. `engine.lock` (`hammer engine lock`) records PID, host and start. |
+| Campaign | `campaign.json` (`hammer campaign`) records name, absolute workspace, creation time and limits. Defaults are 7,200 seconds, four concurrent turns, no permission bypass, renewal after 40 turns or three compactions, 30 agent messages, and `decisions` set to `apply`. `engine.lock` (`hammer engine lock`) records PID, host and start. |
 | `agents/NAME/` | `agent.json` (`hammer agent`) holds profile or role and pair set, counters, status, running and blocked records, session identity, provider, history and renewal. `stop.json` (`hammer stop request`) names a turn. Keep `ledger.md`, `guide.md`, optional `method.md` and `inbox/NNN.md`. |
 | Agent's `turns/NNN/` | Preserve moved `input/NNN.md`, `brief.md`, `command.json` (`hammer turn command`), raw `output.jsonl`, `stderr.txt`, `result.json` (`hammer turn result`) and `requests.json` (`hammer turn requests`). A refused turn may lack command and output. Preserve requested and reported values separately. |
-| Campaign work | `requests/NNN.json` (`hammer request`) holds sender, turn, block index, fields, decision and notification state. `requests/state.json` (`hammer requests state`) holds the passed count and held messages. `tasks/NAME.json` (`hammer task`) tracks assignment, current holder, tag, reports, positions, reminders and rounds. |
+| Campaign work | `requests/NNN.json` (`hammer request`) holds sender, turn, block index, fields, decision and notification state, and for a request SysQ was asked about the block as written and how it was read. `requests/state.json` (`hammer requests state`) holds the passed count and held messages. `tasks/NAME.json` (`hammer task`) tracks assignment, current holder, tag, reports, positions, reminders and rounds. |
 
 Refuse unknown formats or versions without changing the file. Specify
 legacy defaults for missing limits, input counts, roles and session
@@ -621,6 +629,153 @@ inbox and the agent's last five turns. Interrupt each write deliberately,
 agree the recovery behavior, and hold both implementations to the same
 cases before qualifying interchange.
 
+### hammer's own agent, SysQ
+
+SysQ was built after this study was written, and this section and the
+counts above were added for it. **It adds no new demand on the operating
+system.** SysQ's turns are ordinary turns, so the locks, the process tree
+and the server need nothing more. The cost is in the request channel,
+where it roughly doubles the rules a port must reproduce exactly:
+`requests.py` grew from 879 to 1,383 lines and its tests from 35 to 60.
+
+What it does: when a request block's form is wrong, or a completed turn
+owed a report and made none, hammer asks an agent of its own what the
+sender meant, and takes the answer only if it passes fixed checks.
+[How hammer works](how-it-works.md#when-hammer-cannot-read-a-request)
+walks through it with real records. A Node program must match the
+following, and each item needs shared cases.
+
+**Names and the setting.**
+
+- The agent's name and its role are both `sys-q`. Prose, the page and
+  messages call it `SysQ`. Keep the two constants apart: `sys-q` is the
+  folder `agents/sys-q/`, the argument in commands and the TOML table
+  `[roles.sys-q]`; `SysQ` never appears in a path or a key.
+- Refuse `sys-q` as the name of an operator's agent and as its role, in
+  `agent add`, in the page's form and in an `add-agent` request. Offer
+  the other five roles only. An agent is hammer's own only when its name
+  **and** its role are `sys-q`. A campaign that already holds an
+  operator's agent of that name keeps it, and hammer then asks nothing
+  there and says why.
+- `campaign.json` gains the setting `decisions`: `off`, `suggest` or
+  `apply`. A campaign written before it has none and reads as `apply`.
+  `campaign new --decisions` and `campaign decisions NAME VALUE` set it.
+  No page action does.
+- The configuration template gains `[roles.sys-q]` under a comment line.
+  The TOML editor must keep that comment and accept the hyphenated bare
+  key, as it already must for `coordinator-reviewer`.
+
+**Two kinds of refusal.** Python raises `Unclear`, a subclass of the
+store's error, for a fault of form, and the plain error for a request
+the sender may not make. In TypeScript return a tagged result or throw
+two classes, and never decide by matching message text. Which fault is
+which is part of the contract. Unclear: an unreadable block, a missing
+or unknown kind, a header the kind lacks or does not have, missing text,
+an unknown role, a malformed task name, both or neither of `to` and
+`pair`, an agent or task that does not exist, an outcome the task does
+not take, and an answer to what is not a question put to the sender.
+Everything else is refused at once. The messages are contract too: each
+goes into SysQ's brief and into the agent's next brief word for word.
+
+**Records.** The format number of a request stays 1, so pin these in
+the schema both programs validate against.
+
+| Where | What is new |
+| --- | --- |
+| `requests/NNN.json` | States `deciding` (SysQ is asked), `suggested` (a reading waits for the operator) and `nothing` (a report was looked for and not found). `written` holds the block as the agent wrote it. `missing` names the task of a report that was owed; such a request has `index` null, because no block stands for it. `interpreted` holds `by`, `turn`, `taken`, `why`, the `original` kind, fields and text, a `reading` that was set aside, and `applied_by` when the operator applied it. |
+| A turn's `requests.json` | `looked_for`, the numbers of the requests made for reports the turn owed. SysQ's own turns write an empty list of requests. |
+| `agents/sys-q/` | An ordinary agent directory. Its inbox holds one input for each agent's turn hammer could not read, which begins `[hammer decision, AGENT turn N]`. |
+| `request list --json`, the page's state | `suggested`, `deciding` and `decisions`; each agent has `system`; the state names `sys-q` and `SysQ`. |
+
+A program that predates SysQ does not know these states and fields, and
+the format number does not tell it so. Build the port from this tree, and put a campaign with a
+request in each new state into the interchange tests.
+
+**What hammer sends.** The input queued for SysQ, and the brief of its
+turn, are built from fixed sentences, the sender's allowed kinds, the
+campaign's names and the sender's whole reply. Both programs should
+produce the same bytes for the same campaign, because the brief is the
+whole of what the model is told and a difference is a difference in
+behavior. Two details are easy to lose:
+
+- The reply and the block are quoted inside a fence one backtick longer
+  than the longest run of backticks in them, and never shorter than
+  three.
+- The brief is whole at every turn. It includes the operator's notes
+  from SysQ's ledger under their own heading, and no guide or skill
+  file is written for SysQ.
+
+**How the engine runs it.** For hammer's own agent the engine starts the
+tool in the agent's directory and not in the workspace, never resumes,
+never renews, grants no extra directory and never passes the option that
+lets tools act without asking, whatever the campaign says. An engine
+limited to some agents, as `ask` uses, asks SysQ only if `sys-q` is
+among them. The operator cannot queue input for it; a note is allowed.
+
+**Reading the answer.** SysQ answers with fenced blocks tagged
+`hammer-decision`. Use one block reader for both tags. Apply the checks
+in Python's order, since the first that fails supplies the recorded
+reason: an answer exists for the request's number; it can be read; the
+verdict is `repair`; the request it gives passes the sender's own
+checks; for an owed report it is a report on that task or a question;
+otherwise it keeps the written kind where that was a known kind; each
+name in `to`, `pair`, `task`, `name`, `set`, `tool`, `model` and
+`question` is written in the sender's reply; and each non-empty line of
+its text is in the reply.
+
+The last two checks compare normalized text, and JavaScript's defaults
+differ from Python's in every function they use. Write each by hand and
+pin it with shared cases:
+
+| Python | What it does | Where JavaScript differs |
+| --- | --- | --- |
+| `str.lower()` then `re.sub(r"[^a-z0-9]+", " ", ...)` | Reduces a name and the reply to lower-case ASCII words | `toLowerCase()` agrees on ASCII; test letters whose lower case is or contains an ASCII letter, such as the Kelvin sign and dotted capital I |
+| `str.split()` with no argument | Collapses whitespace | Python also splits on U+001C to U+001F and not on U+FEFF; `\s` is the reverse |
+| `str.splitlines()` | Splits SysQ's text into lines | It also splits on vertical tab, form feed, U+001C to U+001E, U+0085, U+2028 and U+2029; `split(/\r?\n/)` does not |
+| `str.isascii()` and `str.isdigit()` on the number of a request or a question | Accepts plain digits only | Use `/^[0-9]+$/`. `isdigit` alone accepts a superscript two, which then fails to convert; that stopped the Python engine until this section was written, and `NumberTests` now holds it |
+
+**Order of writes.** These steps extend
+[What happens after a restart](#what-happens-after-a-restart), and each
+must be repeatable:
+
+1. Record the request as `deciding`, then queue SysQ's input once for
+   that agent's turn, found again by its tag.
+2. Hold back the check of what the turn owed, and hammer's answer to the
+   agent, until none of the turn's requests is `deciding` or
+   `suggested`.
+3. When SysQ's turn ends, record the reading in the request before
+   carrying it out. A request found `accepted` with a reading when the
+   turn is read again is finished, not read again.
+4. A turn of SysQ that did not complete, a blocked SysQ and a campaign
+   switched to `off` meanwhile end every request that waited as it would
+   have ended without SysQ: refused with the first reason, or `nothing`
+   followed by the usual reminder.
+5. A reading of new work is `suggested` in every setting. `request
+   apply` checks the reading again before acting, and `request keep`
+   ends the request as written. Both then run the held-back check.
+6. A task reminded in a turn is not marked silent when that same turn is
+   read again. Python had this wrong until SysQ's tests found it.
+
+**Commands and the page.** The command table gains `campaign decisions`,
+`request apply` and `request keep`, which makes 32 actions in the six
+groups, and `--decisions` on `campaign new`. The page gains the actions
+`apply` and `keep`, 15 in all, each mapped to its command. `status`,
+`request list` and `request show` print the reading, its reason and the
+block as written. The shared page already holds SysQ's label, cards and
+steering, and needs only the state fields above.
+
+**Tests and live checks.** Turn the 25 tests of `SysQTests`,
+`KeptNameTests`, `SysQCommandTests`, `OwedTwiceTests` and `NumberTests`
+into shared cases first: they script the agents' replies and SysQ's answers, so the
+same JSON can drive both programs. The Node stand-in tool needs the same
+rule as Python's, that `sys-q` says only what its script gives it. The
+live scenario `decisions` adds one campaign for each tool and one with
+mixed tools, 12 or 13 turns each.
+
+Allow **1,000 to 1,500 more lines** for all of this, most of it in stage
+5 of [the work in order](#the-work-in-order). Python took 1,384: 649 in
+the program, 152 in the live check and 583 in tests.
+
 ## How to keep the two the same
 
 Make a change to behavior one change to the repository. Start with a
@@ -662,8 +817,8 @@ either writer uses it.
 
 ### Cost of live checks
 
-Budget **about 108 to 114 real turns per implementation**, or **216 to
-228 for both**, for one successful pass with all five tools. These are
+Budget **about 180 to 192 real turns per implementation**, or **360 to
+384 for both**, for one successful pass with all five tools. These are
 estimates from the intended exchanges in [live_check.py](../tools/live_check.py).
 
 | Scenario | Calculation | Turns |
@@ -673,6 +828,7 @@ estimates from the intended exchanges in [live_check.py](../tools/live_check.py)
 | Relay | Each of five handoffs uses a writer and a reviewer. The script carries the reply. | 10 |
 | Requests | Each tool runs its own campaign with a coordinator, checker, writer, reviewer and approved helper. Allow 13 or 14 turns per campaign. | 65–70 |
 | Mixed | The same request sequence runs once more with the five seats on different tools. | 13–14 |
+| Decisions | Each tool runs a campaign with a coordinator, three agents told to make one mistake each, and SysQ; one more campaign puts the seats on different tools. Allow 12 or 13 turns for each of the six. | 72–78 |
 
 The first run of each request campaign takes one coordinator turn,
 one checker turn for two reports, four turns for two pair rounds and
@@ -680,6 +836,12 @@ one or two coordinator turns to receive the results, depending on
 batching. Approval and an operator answer lead to three more turns
 to assign, report and receive the helper's task. A question between
 agents takes three turns to ask, answer and record the answer.
+
+A decisions campaign takes five coordinator turns, five turns of the
+three agents and two or three turns of SysQ, which reads two agents'
+replies in one turn when they end together. The six campaigns of the
+Python run recorded in the [compatibility record](compatibility.rst)
+took 61 to 181 seconds each.
 
 Unready tools and failures can shorten the run. Extra requests, reminders,
 model coverage and retries can increase it. The script defaults to ten
@@ -708,7 +870,7 @@ Decide whether to proceed after the first stage. The estimates count new
 handwritten program, tool and test lines together, excluding copied assets,
 generated JavaScript and documentation. They assume five current adapters,
 one shared page and bundle, a reader covering hammer's accepted TOML, one
-local home and no new features. The 13,948 existing Python lines are the
+local home and no new features. The 15,332 existing Python lines are the
 baseline. The extra work is chiefly the OS bindings, parser, packaging
 and comparisons between runtimes.
 
@@ -718,9 +880,9 @@ and comparisons between runtimes.
 | 2. Ship a small independent command. | Build the single file with version, resources, home lookup and a shared case runner. Run it outside the checkout, compare bytes and check an old interpreter's refusal. | 1,000–2,000 |
 | 3. Open a home safely. | Deliver TOML reading and editing, campaigns, roles, inboxes, guards and skill installation. Pass byte comparisons, old-file, conflict, junction, rollback and concurrent writer cases. | 4,000–6,000 |
 | 4. Run one turn. | Deliver the probes, listings, command builders, child runner and both record readers. Replay every fixture and test arguments, partial records and failed starts with the stand-in. | 2,000–3,000 |
-| 5. Continue a campaign. | Deliver scheduling, renewal, recovery, request decisions, limits and pairs. Pass interruption and interchange cases with both programs starting the work in turn. | 3,000–5,000 |
-| 6. Complete the operator commands and server. | Deliver all help, short and explicit commands, plan monitoring, browser launch and page APIs. Pass CLI, HTTP, browser and action-to-command checks. | 3,000–5,000 |
-| 7. Qualify both releases. | Finish the live driver, clean-machine checks and release comparisons. Run the suites and live matrix, update the guides and record evidence for each build. | 1,000 |
+| 5. Continue a campaign. | Deliver scheduling, renewal, recovery, request decisions, limits, pairs and SysQ with its checks. Pass interruption and interchange cases with both programs starting the work in turn, a request in each state among them. | 3,800–6,000 |
+| 6. Complete the operator commands and server. | Deliver all help, short and explicit commands, plan monitoring, browser launch and page APIs. Pass CLI, HTTP, browser and action-to-command checks. | 3,100–5,200 |
+| 7. Qualify both releases. | Finish the live driver, clean-machine checks and release comparisons. Run the suites and live matrix, update the guides and record evidence for each build. | 1,100–1,300 |
 
 ## Decisions before starting
 
@@ -740,6 +902,9 @@ All 362 Python tests of the tree this study read passed on Windows with
 a helper running and its output file open. The cause was not isolated.
 One repeat also stalled waiting for another engine in an `ask` test before
 a complete rerun passed. Include both cases in the target trial.
+
+The tree has since grown to 389 tests with SysQ. They pass on Windows
+with 3.12.10 and 3.13.12.
 
 Python 3.14, Node 26 execution, managed-machine policy, POSIX behavior,
 cross-runtime recovery, browser behavior and real AI turns through Node

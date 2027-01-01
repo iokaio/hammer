@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant A as checker (an agent)
+    participant H as hammer
+    participant S as SysQ (hammer's own agent)
+    participant O as You
+    participant L as lead (gave the task)
+
+    A->>H: reply ends the turn: a report block with the header result where outcome belongs
+    H->>H: check the block by the rules: it does not fit
+    Note over H: request 6 is recorded as "deciding", with the reason and the block as written. Nothing is refused or reminded yet.
+    H->>S: input [hammer decision, checker turn 1]: what hammer found, what checker may ask, the campaign's names, the whole reply
+    S->>H: reply: a hammer-decision block for request 6, verdict repair, with the request as it should have been written
+    H->>H: the same checks as checker's own request, the same kind, only names checker wrote, only text from checker's reply
+
+    alt the reading passes, and the campaign applies readings
+        H->>L: [hammer request 6] checker reports the task as done
+        Note over H: request 6 is "done" and says SysQ read it
+    else the reading passes, but it is new work or the campaign says "suggest"
+        H->>O: request 6 is "suggested": Apply or Keep as written
+        O->>H: hammer request apply, or hammer request keep
+    else SysQ answers none, breaks a rule, or its turn fails
+        H->>A: [hammer reply to your turn 1] refused, with the reason hammer first found
+        Note over H: request 6 is "refused", as it would have been without SysQ
+    end

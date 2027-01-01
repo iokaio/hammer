@@ -886,7 +886,7 @@ class SettingsTests(ServerCase):
         writer = self.role(answer, "peer-writer", "default")
         self.assertEqual((writer["table"], writer["agents"], writer["in_use"]["model"]), ("pairs.default.writer", ["writer"], "model-a"))
         self.assertEqual(answer["profile_agents"], ["alpha"])
-        self.assertEqual([(item["role"], item["set"]) for item in answer["roles"]][3:], [("peer-writer", "default"), ("peer-reviewer", "default")])
+        self.assertEqual([(item["role"], item["set"], item["title"]) for item in answer["roles"]][3:], [("sys-q", None, "SysQ, hammer's own agent"), ("peer-writer", "default", "Peer writer"), ("peer-reviewer", "default", "Peer reviewer")])
 
     def test_a_saved_change_is_written_to_the_chosen_file_keeps_its_comments_and_shows_on_the_agent(self):
         status, _kind, answer = self.save("home", {"roles.coordinator.model": "model-bigger", "roles.coordinator.effort": "", "pairs.planning.writer.model": "model-plan"})

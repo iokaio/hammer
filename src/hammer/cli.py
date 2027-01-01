@@ -111,6 +111,19 @@ when agents work together:
   hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
+when hammer cannot read a request by its rules:
+  hammer asks its own agent, SysQ, what the agent meant, and takes the answer only if it passes the same
+  checks as the agent's own request. SysQ is an agent like the others, and its name in commands is sys-q:
+  hammer agent show NAME sys-q prints what hammer sent it and what it answered. No agent of yours can
+  have that name.
+  hammer campaign decisions NAME apply           take a reading of SysQ that passes the checks (the default)
+  hammer campaign decisions NAME suggest         hold every reading of SysQ for you to apply or keep
+  hammer campaign decisions NAME off             never ask SysQ: what does not fit the rules is refused
+  hammer request apply NAME N                    take a reading of SysQ that waits for you
+  hammer request keep NAME N                     set it aside: the request ends as it would have without SysQ
+  hammer config set roles.sys-q.model MODEL      the model SysQ asks for; roles.sys-q.provider chooses its tool
+  hammer agent note NAME sys-q "how to read ..." tell SysQ how you want unclear requests read
+
 the words used here:
   campaign  a project: one directory, its workspace, with the agents that work on it
   agent     a named worker in a campaign; everything it does is done in turns
@@ -148,6 +161,15 @@ SENT_NOTE = "That is all hammer gave the tool for this turn. The tool adds its o
 
 
 MESSAGE_LIMIT_HELP = "How many messages agents may pass each other, as tasks, reports, questions and answers, before hammer holds the next ones until you let them carry on; 0 holds every one"
+DECISIONS_HELP = (
+    f"What hammer does with a request it cannot read by its rules. apply: ask its own agent, {store.SYSQ}, what was meant and take a reading that passes the checks. "
+    f"suggest: ask {store.SYSQ} and hold every reading for you. off: refuse the request and tell its agent why"
+)
+DECISIONS_SAID = {
+    "apply": f"read by {store.SYSQ}, and a reading that passes hammer's checks is taken",
+    "suggest": f"read by {store.SYSQ}, and every reading waits for you",
+    "off": f"refused, and {store.SYSQ} is not asked",
+}
 ALLOW_TOOLS_HELP = (
     "Let the tools of a campaign's turns run commands and change files without asking, or stop letting them. "
     "Nobody can answer a tool's question during a turn, so a tool that must ask refuses the step or gives up the turn. "
@@ -273,10 +295,14 @@ def _parser():
     new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
     new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
     new.add_argument("--message-limit", type=_count, default=store.DEFAULT_AGENT_MESSAGE_LIMIT, metavar="N", help=f"{MESSAGE_LIMIT_HELP} (default: {store.DEFAULT_AGENT_MESSAGE_LIMIT}).")
+    new.add_argument("--decisions", choices=store.DECISIONS, default=store.DEFAULT_DECISIONS, help=f"{DECISIONS_HELP} (default: {store.DEFAULT_DECISIONS}).")
     _add(actions, "list", "List the campaigns in the hammer home.")
     limit = _add(actions, "limit", "Change how many messages agents may pass each other before hammer holds the next ones for you.")
     limit.add_argument("campaign", help="Campaign name.")
     limit.add_argument("number", type=_count, metavar="N", help=f"{MESSAGE_LIMIT_HELP}.")
+    decisions = _add(actions, "decisions", f"Choose what hammer does with a request it cannot read by its rules: ask its own agent, {store.SYSQ}, and take or hold its reading, or refuse the request.")
+    decisions.add_argument("campaign", help="Campaign name.")
+    decisions.add_argument("setting", choices=store.DECISIONS, help=f"{DECISIONS_HELP}.")
     allow = _add(actions, "allow-tools", ALLOW_TOOLS_HELP)
     allow.add_argument("campaign", help="Campaign name.")
     allow.add_argument("setting", choices=("on", "off"), help="on: tools act without asking. off: each tool keeps its own rules, and a tool that must ask cannot in a turn.")
@@ -290,11 +316,11 @@ def _parser():
     actions = agent.add_subparsers(dest="action")
     add = _add(actions, "add", "Add an agent to a campaign.")
     add.add_argument("campaign", help="Campaign name.")
-    add.add_argument("name", help="Agent name: lower-case words joined by hyphens.")
+    add.add_argument("name", help=f"Agent name: lower-case words joined by hyphens. The name {store.SYS} is kept for hammer's own agent, {store.SYSQ}.")
     chosen = add.add_mutually_exclusive_group()
     chosen.add_argument(
         "--role",
-        choices=store.ALL_ROLES,
+        choices=store.AGENT_ROLES,
         help="What the agent is for. Today a role decides only which tool and model its turns ask for, as config.toml sets them; what the agent does comes from the input you send it.",
     )
     chosen.add_argument("--profile", help="Or a profile from config.toml that names a tool and model.")
@@ -340,7 +366,7 @@ def _parser():
     request = parser.groups["request"] = _add(
         commands,
         "request",
-        "See what agents asked hammer for in their replies, and decide what waits for you: approve or decline a new agent, answer a question, or let the agents carry on.",
+        f"See what agents asked hammer for in their replies, and decide what waits for you: approve or decline a new agent, answer a question, apply or keep a reading of {store.SYSQ}, or let the agents carry on.",
     )
     actions = request.add_subparsers(dest="action")
     listed = _add(actions, "list", "List the requests that wait for you, and how many messages between agents have passed and how many are held.")
@@ -366,6 +392,12 @@ def _parser():
     answer.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
     answer.add_argument("text", nargs="?", help="The answer. Use --file for anything longer than a line.")
     answer.add_argument("--file", help="Read the answer from this UTF-8 file.")
+    applied = _add(actions, "apply", f"Take a reading of {store.SYSQ} that waits for you: the request is acted on as {store.SYSQ} read it, after hammer checks it once more.")
+    applied.add_argument("campaign", help="Campaign name.")
+    applied.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
+    kept = _add(actions, "keep", f"Set aside a reading of {store.SYSQ} that waits for you: the request ends as it would have without {store.SYSQ}.")
+    kept.add_argument("campaign", help="Campaign name.")
+    kept.add_argument("number", type=_positive_count, metavar="N", help="The request's number.")
     carry = _add(actions, "carry-on", "Deliver the messages between agents that hammer held at the limit, and start the count again.")
     carry.add_argument("campaign", help="Campaign name.")
 
@@ -541,7 +573,11 @@ def _print_status(campaign):
     for agent in agents:
         sessions = len(agent.get("sessions") or [])
         session = f", {agent.get('session_turns', 0)} of them in its current session, its {_nth(sessions)}" if sessions > 1 else ""
-        print(f"  {agent['name']}: {store.status(campaign, agent)}, {store.assigned(agent)}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
+        if store.is_system(agent):
+            # Every turn of hammer's own agent is a session of its own, so its sessions are not counted out.
+            session = ""
+        assigned = f"{store.SYSQ}, hammer's own agent" if store.is_system(agent) else store.assigned(agent)
+        print(f"  {agent['name']}: {store.status(campaign, agent)}, {assigned}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
             print(f"    to give it that input again: hammer agent retry {campaign.name} {agent['name']}   to drop that input: hammer agent release {campaign.name} {agent['name']}")
@@ -554,8 +590,14 @@ def _print_status(campaign):
             f"{found['held']} message{' between agents is' if found['held'] == 1 else 's between agents are'} held, because {found['passed']} of {found['limit']} have passed: "
             f"hammer request carry-on {campaign.name}"
         )
+    reading = len(found["suggested"])
+    if reading:
+        print(f"{reading} reading{'' if reading == 1 else 's'} of {store.SYSQ} wait{'s' if reading == 1 else ''} for you: hammer request list {campaign.name}")
+    if found["deciding"]:
+        print(f"{store.SYSQ} is asked how to read {len(found['deciding'])} request{'' if len(found['deciding']) == 1 else 's'}.")
     allowed = store.open_campaign(campaign.home, campaign.name).allow_all_tools
     print(f"Tools act without asking: {'yes' if allowed else 'no'}   (hammer campaign allow-tools {campaign.name} {'off' if allowed else 'on'})")
+    print(f"Requests hammer cannot read by its rules: {DECISIONS_SAID[found['decisions']]}   (hammer campaign decisions {campaign.name} {' | '.join(store.DECISIONS)})")
     if any(agent["turns"] for agent in agents):
         print(f"Read a turn and its reply: hammer agent show {campaign.name} AGENT")
 
@@ -641,7 +683,7 @@ def _campaign(args):
     home = store.home()
     if args.action == "new":
         campaign = store.create_campaign(
-            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions, args.message_limit
+            home, args.name, args.workspace, args.time_limit, args.concurrency, args.allow_all_tools, args.renew_turns, args.renew_compactions, args.message_limit, args.decisions
         )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
         print(f"Its agents work in {campaign.workspace}")
@@ -667,6 +709,15 @@ def _campaign(args):
         if found["held"]:
             print(f"{found['held']} {'is' if found['held'] == 1 else 'are'} held now. Deliver them and start the count again: hammer request carry-on {campaign.name}")
         return 0
+    if args.action == "decisions":
+        store.change_campaign(campaign, decisions=args.setting)
+        print(f"Campaign {campaign.name}: a request hammer cannot read by its rules is now {DECISIONS_SAID[args.setting]}.")
+        if args.setting != "off":
+            try:
+                print(f"{store.SYSQ} runs on {_chosen(store.settle_role(store.configuration_files(home, campaign), store.SYS))}. Change it: hammer config set roles.{store.SYS}.model MODEL")
+            except store.StoreError as exc:
+                print(f"{store.SYSQ} cannot be asked yet: {exc}")
+        return 0
     if args.action == "allow-tools":
         allowed = args.setting == "on"
         store.change_campaign(campaign, allow_all_tools=allowed)
@@ -689,11 +740,23 @@ def _became(campaign, request):
     if state == requests.WAITING:
         return f'waits for you: hammer request approve {campaign.name} {number}   or: hammer request decline {campaign.name} {number} "why"'
     if state == requests.DONE:
-        return f"done: {request['result']}"
+        read_by = request.get("interpreted") or {}
+        applied = ", and you applied it" if read_by.get("applied_by") else ""
+        return f"done: {request['result']}" + (f"\n    as {store.SYSQ} read it in its turn {read_by['turn']}{applied}: {read_by['why']}" if read_by.get("taken") else "")
     if state == requests.DECLINED:
         return "you declined it" + (f": {request['reason']}" if request["reason"] else "")
+    read_by = request.get("interpreted") or {}
+    if state == requests.SUGGESTED:
+        return (
+            f"{store.SYSQ} read it so, and it waits for you: hammer request apply {campaign.name} {number}   or: hammer request keep {campaign.name} {number}\n"
+            f"    as written, hammer could not read it: {request['reason']}"
+        )
+    if state == requests.DECIDING:
+        return f"hammer asks {store.SYSQ} how to read it: {request['reason']}"
+    if state == requests.NOTHING:
+        return f"no report was found in the reply, and the agent was reminded as usual. {request['result']}"
     if state == requests.REFUSED:
-        return f"hammer refused it: {request['reason']}"
+        return f"hammer refused it: {request['reason']}" + (f"\n    {store.SYSQ} was asked in its turn {read_by['turn']}: {read_by['why']}" if read_by else "")
     return str(state)
 
 
@@ -703,15 +766,15 @@ def _request(args):
         found = requests.summary(campaign)
         every = [requests.card(campaign, request) for request in requests.listing(campaign)]
         if args.json:
-            print(json.dumps({**{key: found[key] for key in ("waiting", "held", "holding", "passed", "limit")}, **({"requests": every} if args.all else {})}, indent=2))
+            print(json.dumps({**{key: found[key] for key in ("waiting", "suggested", "deciding", "decisions", "held", "holding", "passed", "limit")}, **({"requests": every} if args.all else {})}, indent=2))
             return 0
-        listed = every if args.all else found["waiting"]
+        listed = every if args.all else sorted(found["waiting"] + found["suggested"], key=lambda request: request["number"])
         if not every:
             print(f"Campaign {campaign.name}: no agent has asked hammer for anything yet.")
         elif not listed:
             print(f"Campaign {campaign.name}: nothing waits for you. Every request: hammer request list {campaign.name} --all")
         else:
-            waiting = len(found["waiting"])
+            waiting = len(found["waiting"]) + len(found["suggested"])
             print(f"Campaign {campaign.name}: {waiting} request{' waits' if waiting == 1 else 's wait'} for you" + (f", of {len(every)}" if args.all else ""))
         for request in listed:
             print(f"  request {request['number']} from {request['from']}, turn {request['turn']}: {request['title']}: {request['line']}")
@@ -739,6 +802,12 @@ def _request(args):
             print(f"\n{request['text']}\n")
         if request.get("answer"):
             print(f"Your answer:\n\n{request['answer']}\n")
+        read_by = request.get("interpreted") or {}
+        if request.get("written") and (read_by.get("taken") or request["state"] in requests.UNREAD):
+            print(f"As {request['from']} wrote it:\n\n{request['written']}\n")
+        if read_by.get("reading"):
+            reading = read_by["reading"]
+            print(f"{store.SYSQ} read it as {requests.TITLES[reading['kind']]} ({', '.join(f'{key} {value}' for key, value in reading['fields'].items())}), which was set aside.\n")
         became = _became(campaign, request)
         print(became[0].upper() + became[1:])
         return 0
@@ -753,6 +822,11 @@ def _request(args):
         return 0
     if args.action == "answer":
         print(requests.answer(campaign, args.number, _given_text(args, "answer", f"hammer request answer {campaign.name} {args.number}")))
+        return 0
+    if args.action in ("apply", "keep"):
+        print((requests.apply if args.action == "apply" else requests.keep)(campaign, args.number))
+        if not engine.holder(campaign) or not engine.holder(campaign)["running"]:
+            print(_engine_note(campaign))
         return 0
     print(requests.carry_on(campaign))
     return 0
@@ -953,7 +1027,7 @@ def _agent(args):
     if args.action == "add":
         if not args.role and not args.profile:
             raise store.StoreError(
-                f"give the agent a role with --role: one of {', '.join(store.ALL_ROLES)}. A role decides which tool and model its turns ask for",
+                f"give the agent a role with --role: one of {', '.join(store.AGENT_ROLES)}. A role decides which tool and model its turns ask for",
                 hint=f"hammer agent add {campaign.name} {args.name} --role {store.ROLES[0]}",
             )
         agent = store.add_agent(campaign, args.name, args.profile, args.role, args.pair_set)

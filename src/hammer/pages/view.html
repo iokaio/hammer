@@ -86,11 +86,12 @@
   .pill.blocked, .pill.failed, .pill.timed-out, .pill.interrupted, .pill.refused, .pill.unrecorded, .pill.unreadable { color: var(--bad); background: var(--bad-bg); }
   .pill.idle, .pill.declined { color: var(--rest); background: var(--rest-bg); }
   .pill.done { color: var(--ok); background: var(--ok-bg); }
-  .pill.waiting, .pill.open { color: var(--wait); background: var(--wait-bg); }
+  .pill.waiting, .pill.open, .pill.deciding, .pill.suggested { color: var(--wait); background: var(--wait-bg); }
+  .pill.nothing { color: var(--rest); background: var(--rest-bg); }
   .pill.silent, .pill.disagreed { color: var(--bad); background: var(--bad-bg); }
   /* What a reply asked hammer for: one box for each request, under the reply it came in. */
   .request { border: 1px solid var(--edge); border-left: 4px solid var(--wait); border-radius: .4rem; background: var(--bg); padding: .45rem .7rem .6rem; margin-top: .5rem; display: flex; flex-direction: column; gap: .4rem; }
-  .request.done { border-left-color: var(--ok); } .request.refused { border-left-color: var(--bad); } .request.declined { border-left-color: var(--rest); }
+  .request.done { border-left-color: var(--ok); } .request.refused { border-left-color: var(--bad); } .request.declined, .request.nothing { border-left-color: var(--rest); }
   .request .head { margin: 0; display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; overflow-wrap: anywhere; }
   .request .bar, .request .label { margin: .1rem 0 0; }
   .request > .field { flex: none; }
@@ -227,6 +228,7 @@
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
   <span class="meta" id="tools"></span>
+  <span class="meta" id="decisions"></span>
   <span class="engine" id="engine" role="status"></span>
   <span class="meta" id="updated"></span>
   <span class="meta" id="version"></span>
@@ -379,6 +381,7 @@
       <h3>When agents work together</h3>
       <p>An agent cannot run hammer. It asks in its reply, in a block that hammer reads when the turn ends: to add an agent, to give another agent a task, to report on a task, to ask a question or to answer one. Each request is shown under the reply it came in, with what became of it. <code data-command="request list NAME"></code> lists them in a terminal.</p>
       <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer carries out every other request itself, by queueing input for the agent it names, and refuses one that is malformed or not that agent's to make. The agent is told what was refused, declined and decided in a later turn.</p>
+      <p>A request that does not fit hammer's rules need not be lost. hammer has an agent of its own, <strong>SysQ</strong>, and asks it what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. An agent that ends a turn without one is reminded once; after that the task is marked silent and whoever gave it is told. <strong>Work</strong>, under Agents, lists the tasks. So that agents never spend turns on each other without end, hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
       <p>The top of the page says whether this campaign's tools may run commands and change files without asking. Nobody can answer a tool during a turn, so a tool that must ask refuses the step or gives up the turn. This page never changes that setting: only <code data-command="campaign allow-tools NAME on"></code> does, in a terminal, and with it an agent can do on this machine whatever you can.</p>
       <h3>The words used here</h3>
@@ -558,7 +561,9 @@
   const pending = new Set(); // agents with a change on its way to hammer
   const deciding = new Set();        // requests with a decision on its way to hammer
   const requestDrafts = new Map();   // request/field -> what was typed or chosen there and not sent
-  const NO_REQUESTS = { waiting: [], held: 0, holding: [], passed: 0, limit: 0, tasks: [], questions: [], stamp: "" };
+  const NO_REQUESTS = { waiting: [], suggested: [], deciding: [], decisions: "", held: 0, holding: [], passed: 0, limit: 0, tasks: [], questions: [], stamp: "" };
+  // What the top of the page says hammer does with a request it cannot read by its rules.
+  const DECISIONS = { apply: "SysQ reads unclear requests", suggest: "SysQ reads unclear requests, and you decide", off: "unclear requests are refused" };
   const requestsNow = () => (campaign && campaign.requests) || NO_REQUESTS;
   const problems = { state: "", turns: "", output: "" };
   const shown = { agent: null, turn: null, offset: 0, pinned: false, busy: false, lines: 0, plain: 0, dropped: 0, unseen: 0, explained: false };
@@ -588,6 +593,8 @@
     return seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min " + String(seconds % 60).padStart(2, "0") + " s";
   };
   const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
+  // hammer's own agent is called SysQ on the page; its name, which commands take, is sys-q.
+  const called = (agent) => agent.system ? campaign.system_title : agent.name;
   const agentNamed = (name) => campaign && campaign.agents.find((agent) => agent.name === name);
   const cardOf = (name) => Array.from(document.querySelectorAll("#agents button.agent")).find((button) => button.dataset.name === name);
   const newestTurn = () => (turns.length ? turns[turns.length - 1] : null);
@@ -625,6 +632,7 @@
     setText($("engine"), on ? "Engine running, process " + engine.pid : "No engine running");
     $("updated").textContent = "updated " + clock(campaign.time);
     setText($("tools"), campaign.allow_all_tools ? "tools act without asking" : "tools ask before they act");
+    setText($("decisions"), DECISIONS[requestsNow().decisions] || "");
     setText($("version"), campaign.version);
     setText($("help-version"), campaign.version);
     setText($("help-data"), campaign.data);
@@ -639,7 +647,7 @@
     const on = !!(engine && engine.running);
     const elsewhere = !on && engine && !engine.here ? engine.pid + " on " + engine.host : "";
     const asked = requestsNow();
-    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit]);
+    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.suggested.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit]);
     if (region.dataset.drawn === wanted) return;
     region.dataset.drawn = wanted;
     const active = document.activeElement;
@@ -665,7 +673,7 @@
     blocked.forEach((agent) => {
       const item = make("div", "item");
       const text = make("span", "text");
-      text.append(make("strong", "", agent.name + " is blocked and waits for you"), document.createTextNode(": turn " + agent.blocked.turn + " " + agent.blocked.outcome + ", " + (agent.blocked.reason || "no reason recorded")));
+      text.append(make("strong", "", called(agent) + " is blocked and waits for you"), document.createTextNode(": turn " + agent.blocked.turn + " " + agent.blocked.outcome + ", " + (agent.blocked.reason || "no reason recorded")));
       item.append(text);
       const add = (action, label, press) => {
         const button = make("button", "", label);
@@ -691,6 +699,20 @@
         make("strong", "", request.from + (question ? " asks you a question and waits for your answer" : " asks to " + request.title + " and waits for you")),
         document.createTextNode(": " + request.line.replace(/^to you: /, "") + " (request " + request.number + ")"));
       const go = make("button", "", (question ? "Answer request " : "Decide request ") + request.number);
+      go.dataset.agent = request.from;
+      go.dataset.action = "request-" + request.number;
+      go.addEventListener("click", () => revealRequest(request));
+      item.append(text, go);
+      region.append(item);
+    });
+    // What hammer could not read and its own agent read for it, where the reading waits for the operator.
+    asked.suggested.forEach((request) => {
+      const item = make("div", "item");
+      const text = make("span", "text");
+      text.append(
+        make("strong", "", campaign.system_title + " read a request of " + request.from + " that hammer could not, and the reading waits for you"),
+        document.createTextNode(": " + request.title + ": " + request.line + " (request " + request.number + ")"));
+      const go = make("button", "", "Decide request " + request.number);
       go.dataset.agent = request.from;
       go.dataset.action = "request-" + request.number;
       go.addEventListener("click", () => revealRequest(request));
@@ -797,7 +819,7 @@
         const button = make("button", "agent");
         button.dataset.name = agent.name;
         const first = make("span", "first");
-        first.append(make("span", "name", agent.name), make("span", "pill"));
+        first.append(make("span", "name", called(agent)), make("span", "pill"));
         button.append(first, make("span", "second"), make("span", "third"));
         button.addEventListener("click", () => select(agent.name, true));
         list.append(button);
@@ -993,14 +1015,15 @@
     const busy = !!agent && pending.has(agent.name);
     const running = agent && agent.status === "running" && agent.running ? agent.running.turn : null;
     const blocked = agent && agent.blocked ? agent.blocked.turn : null;
-    setText($("steer-title"), agent ? "Steer " + agent.name : "Steer");
-    setText($("words-label"), agent ? "Text to send, or a note to save" : "Select or add an agent to write to it");
-    $("words").placeholder = agent ? "What " + agent.name + " should do next" : "";
+    setText($("steer-title"), agent ? "Steer " + called(agent) : "Steer");
+    const own = !!agent && agent.system;
+    setText($("words-label"), own ? "A note on how to read unclear requests" : agent ? "Text to send, or a note to save" : "Select or add an agent to write to it");
+    $("words").placeholder = own ? "How you want " + called(agent) + " to read unclear requests" : agent ? "What " + agent.name + " should do next" : "";
     $("words").disabled = !agent;
     const limits = campaign ? campaign.limits : null;
     // The names are short, so each button says in a hint what it does and which command does the same.
     const labels = {
-      send: agent ? "Send to " + agent.name : "Send",
+      send: agent ? "Send to " + called(agent) : "Send",
       note: "Save Note",
       renew: "New Session",
       stop: running ? "Stop turn " + running : "Stop",
@@ -1009,9 +1032,10 @@
     // its hint, and a press says why: a button that could not be reached could not explain itself.
     const none = "Select or add an agent first.";
     const off = {
-      send: agent ? "" : none,
+      send: own ? called(agent) + " is hammer's own agent and takes its input from hammer alone. Save a note to tell it how you want unclear requests read." : agent ? "" : none,
       note: agent ? "" : none,
       renew: !agent ? none
+        : own ? "Every turn of " + called(agent) + " starts a fresh session, so there is none to replace."
         : agent.renewal_due ? "The next turn of " + agent.name + " already starts a fresh session, because " + agent.renewal_due + "."
           : agent.has_session ? "" : agent.name + " has no session yet, so there is none to replace: its first turn starts one.",
       stop: running && agent.stop_requested ? "The engine has already been asked to end turn " + running + " of " + agent.name + "." : "",
@@ -1021,7 +1045,8 @@
     const to = agent ? campaign.campaign + " " + agent.name : "";
     const hints = !agent ? {} : {
       send: ["Give this text to " + agent.name + " as the input of its next turn." + waits, "hammer agent send " + to + " \"...\""],
-      note: ["Keep this text as a note in the ledger of " + agent.name + ", which every fresh session of " + agent.name + " is given. Use it for a decision and its reason.", "hammer agent note " + to + " \"...\""],
+      note: [own ? "Keep this text as a note for " + called(agent) + ". hammer gives it every note at each of its turns, as what you want of it when it reads a request hammer could not."
+        : "Keep this text as a note in the ledger of " + agent.name + ", which every fresh session of " + agent.name + " is given. Use it for a decision and its reason.", "hammer agent note " + to + " \"...\""],
       renew: [
         (agent.has_session && !agent.renewal_due ? "Start the next turn of " + agent.name + " in a fresh session, built from its records and ledger, so nothing on record is lost." : off.renew)
           + " hammer starts a fresh session itself after " + limits.renew_after_turns + " turns or " + limits.renew_after_compactions + " compactions in one session.",
@@ -1047,7 +1072,7 @@
     });
     if (dropped) ($("said").textContent ? $("said") : $("words")).focus();
     syncHint();
-    setText($("session"), !agent ? "" : agent.renewal_due
+    setText($("session"), !agent ? "" : own ? "A fresh session at every turn" : agent.renewal_due
       ? "Next turn: a fresh session, because " + agent.renewal_due
       : agent.has_session
         ? "Session " + agent.sessions + " \u00B7 " + agent.session_turns + " of " + limits.renew_after_turns + " turns \u00B7 " + agent.session_compactions + " of " + limits.renew_after_compactions + " compactions"
@@ -1342,7 +1367,7 @@
     return label;
   };
 
-  const BECAME = { waiting: "waits for you", done: "done", declined: "declined", refused: "refused" };
+  const BECAME = { waiting: "waits for you", done: "done", declined: "declined", refused: "refused", deciding: "being read", suggested: "a reading waits for you", nothing: "no report found" };
   // One request of a reply: what it asks, what became of it, and for one that waits the means to decide it.
   function requestNode(request, key, whole) {
     const number = request.number;
@@ -1354,7 +1379,7 @@
     const head = make("p", "head");
     // A question, an answer and a note are their text, which follows; the others are named by what they ask for.
     const fields = request.fields || {};
-    const what = request.state === "refused" || !["ask", "answer", "note"].includes(request.kind) ? request.title + (request.line ? ": " + request.line : "")
+    const what = ["refused", "deciding", "nothing"].includes(request.state) || !["ask", "answer", "note"].includes(request.kind) ? request.title + (request.line ? ": " + request.line : "")
       : request.kind === "ask" ? "a question for " + (fields.to === "operator" ? "you" : fields.to)
       : request.kind === "answer" ? "an answer to request " + fields.question : request.title;
     head.append(make("strong", "", "Request " + number), make("span", "", what), make("span", "pill " + request.state, BECAME[request.state] || request.state));
@@ -1367,6 +1392,42 @@
       });
     }
     const name = campaign.campaign;
+    // What hammer's own agent made of a request hammer could not read by its rules, with the way to what it was sent and answered.
+    const read = request.interpreted;
+    const own = campaign.system_title;
+    // A reason is given as its writer ended it, and is followed by a full stop here.
+    const ended = (words) => String(words || "").replace(/[.\s]+$/, "");
+    const sent = (words) => {
+      const line = make("p", "text", words + " ");
+      if (read && read.turn) {
+        const go = make("button", "link", "Show turn " + read.turn + " of " + own);
+        go.addEventListener("click", () => reveal(campaign.system, read.turn));
+        line.append(go);
+      }
+      return line;
+    };
+    if (request.state === "deciding") box.append(make("p", "text", "hammer could not read it by its rules: " + request.reason + ". Its own agent, " + own + ", is asked what " + request.from + " meant. Nothing is done for it until " + own + " has answered."));
+    else if (request.state === "nothing") box.append(sent(own + " was asked whether the reply reports on the task in plain words, and hammer took no reading: " + ended(request.result) + ". " + request.from + " is reminded as usual."));
+    else if (read && read.taken) {
+      box.append(sent((request.missing ? "The reply held no block for this: " : "hammer could not read it as it was written: ") + request.reason + ". " + own + " read it as shown here" + (read.why ? ", and says: " + ended(read.why) : "") + "."));
+      if (request.written) foldText(box, key + "/written/" + number, "As " + request.from + " wrote it", request.written, "");
+    } else if (read && request.state === "refused") box.append(sent(own + " was asked what " + request.from + " meant, and hammer took no reading: " + ended(read.why) + "."));
+    if (request.state === "suggested") {
+      const failed = make("p", "said");
+      failed.setAttribute("role", "status");
+      const row = make("div", "row");
+      const apply = make("button", "primary", "Apply: treat it as " + own + " read it");
+      apply.disabled = deciding.has(number);
+      apply.addEventListener("click", () => decide("apply", number, {}, apply, failed));
+      const keep = make("button", "", "Keep as written");
+      keep.disabled = deciding.has(number);
+      keep.addEventListener("click", () => decide("keep", number, {}, keep, failed));
+      row.append(apply, keep);
+      box.append(row, failed, make("p", "facts", "Apply acts on the request as shown here, after hammer checks it once more. Keep as written ends it as it would have ended without " + own + ": "
+        + (request.missing ? request.from + " is reminded that the task owes a report." : "it is refused and " + request.from + " is told why.")
+        + " The same in a terminal: hammer request apply " + name + " " + number + ", or hammer request keep " + name + " " + number));
+      return box;
+    }
     if (request.state === "refused") box.append(make("p", "text", "hammer refused it: " + request.reason + ". Nothing was done for it, and " + request.from + " is told in its next turn."));
     else if (request.state === "declined") box.append(make("p", "text", "You declined it" + (request.reason ? ": " + request.reason : ".")));
     else if (request.state === "done") {
@@ -1551,7 +1612,7 @@
     turns = view.turns;
     if (box.dataset.agent !== agent.name) { box.replaceChildren(); drawn.clear(); box.dataset.agent = agent.name; }
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || !box.childElementCount;
-    setText($("turns-title"), agent.name + " · " + plural(turns.length, "turn") + ", oldest first");
+    setText($("turns-title"), called(agent) + " · " + plural(turns.length, "turn") + ", oldest first");
     const items = [];
     if (!turns.length) {
       const none = view.queued.length

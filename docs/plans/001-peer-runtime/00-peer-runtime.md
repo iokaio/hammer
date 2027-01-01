@@ -219,6 +219,16 @@ The sequence is provisional; split, combine or reorder as the work teaches.
      the refusal and name the profile change that would lift it.
    - A failure of the troubleshooter itself goes to the operator.
 
+   Not built. What is built beside it is narrower and is not this
+   increment: hammer's own agent, SysQ (named `sys-q`), is asked what an
+   agent meant by a request that does not fit hammer's rules, or by a
+   reply that owed a report and made none. hammer takes its answer only
+   if it passes the rules an agent's own request passes, keeps the kind
+   the agent wrote and uses only the agent's own names and lines, so it
+   stays inside constraints 4 and 6 in the same way. It is never given a
+   failed turn. [How hammer works](../../how-it-works.md#when-hammer-cannot-read-a-request)
+   describes it.
+
 ## Whole-plan acceptance outcomes
 
 | ID | Outcome | How it is shown |

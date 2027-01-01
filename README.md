@@ -160,6 +160,10 @@ hammer runs agents turn by turn and passes work between them. hammer can:
 - keep the decisions yours: a new agent and a question put to you wait
   until you approve, decline or answer, and after 30 messages between
   agents the next ones wait until you let the agents carry on;
+- recover a request it cannot read: when a request does not fit its rules,
+  or a reply that owed a report holds none, hammer asks its own agent,
+  SysQ, what the agent meant, and takes the answer only if it passes the
+  same checks as the agent's own request;
 - give an agent a fresh session, built from the records of its turns and the
   decisions you noted, after 40 turns or 3 compactions or when you ask;
 - take the tool and model of each role (coordinator, coordinator reviewer,
@@ -210,11 +214,23 @@ same ran in one campaign with each agent on a different tool.
 the table. The agents passed words, not work: none of those turns changed
 a file.
 
+SysQ has run on each of the five tools as well, at those versions. Agents
+were told to make a mistake: a report with a wrongly named header, a
+report in plain words with no block, a turn that reports nothing, and a
+task given under a name that is not a task name. On every tool SysQ read
+the first two and hammer carried them out, found nothing in the third so
+that the agent was reminded as usual, and read the fourth, which waited
+until it was applied. The same ran in one campaign with SysQ on another
+tool than the agents it read. Not seen on a real tool: a mistake an agent
+made without being told to, and an answer of SysQ that hammer's checks
+set aside. The suite drives those checks with scripted agents.
+
 Not yet built: a worktree for each pair, so all agents of a campaign work
 in the one directory; the independent positions a pair takes before its
 members see each other's; the adapted peer skills; the console; and the
-troubleshooting agent. No pair of two models has yet done real work that
-changes files through hammer.
+troubleshooting agent for a turn that fails. SysQ reads requests and does
+nothing else. No pair of two models has yet done real work that changes
+files through hammer.
 
 ## Put it on a locked-down machine
 
@@ -367,10 +383,53 @@ read and cannot change files or run every command.
 asking, and `off` takes it back. Only that command changes it: the page
 shows the setting and cannot.
 
+### When hammer cannot read a request
+
+hammer reads a request by fixed rules. A block whose header is misspelled,
+or a reply that says "the task is done" with no block at all, does not fit
+them. hammer then asks its own agent, SysQ, what the agent meant. SysQ is
+an agent like the others: hammer adds it to the campaign the first time it
+is needed, and the page and `hammer agent show NAME sys-q` show everything
+hammer sent it and everything it answered.
+
+SysQ decides nothing. It answers with the request as it should have been
+written, and hammer takes that only if all of these hold:
+
+- it passes every check the agent's own request would have had to pass;
+- it is the kind of request the agent wrote, where the agent wrote a kind;
+- every agent, task and pair set it names is one the agent wrote in its
+  reply;
+- every line of its text is in the agent's reply.
+
+Anything else ends as it would have without SysQ: the block is refused and
+the agent is told why, or the agent is reminded that its task owes a
+report. New work is never given on a reading alone, and a new agent still
+waits for your approval.
+
+```sh
+hammer campaign decisions demo suggest   # every reading waits for you
+hammer request list demo                 # the readings that wait
+hammer request apply demo 7              # act on request 7 as SysQ read it
+hammer request keep demo 7               # or end it as it was written
+hammer campaign decisions demo off       # never ask SysQ
+hammer config set roles.sys-q.model MODEL          # the model SysQ asks for
+hammer agent note demo sys-q "Read result as outcome."   # how you want requests read
+```
+
+A new campaign uses `apply`: a reading that passes the checks is acted on
+at once, except one that gives an agent new work, which waits for
+`hammer request apply`. In commands and in `config.toml` the agent's name is `sys-q`, and
+no agent of yours can have that name or that role. SysQ runs in a folder
+of its own with a fresh session at every turn, and never with leave to use
+every tool, whatever `allow-tools` says. You cannot send it input; a note
+tells it how you want unclear requests read.
+
 [How to use hammer](docs/how-to-use.md#7-let-agents-work-together) has a
 real transcript, and
 [How hammer works](docs/how-it-works.md#how-agents-work-together) follows
-one task through every file hammer writes.
+one task through every file hammer writes, and under
+[When hammer cannot read a request](docs/how-it-works.md#when-hammer-cannot-read-a-request)
+shows what hammer sends SysQ and what SysQ answers.
 
 ## Commands
 
@@ -414,10 +473,12 @@ hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.m
 hammer config unset KEY [--campaign NAME]
 hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N] [--message-limit N]
+                                               #   [--decisions off|suggest|apply]
 hammer campaign list
 hammer campaign status NAME [--json]           # each agent's status, turns and block reason; whether an engine runs
 hammer campaign limit NAME N                   # how many messages agents may pass each other before hammer holds them
 hammer campaign allow-tools NAME on|off        # let the campaign's tools act without asking, or stop
+hammer campaign decisions NAME off|suggest|apply   # what hammer does with a request it cannot read by its rules
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent show CAMPAIGN NAME [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
@@ -432,6 +493,8 @@ hammer request show CAMPAIGN N [--json]        # one request in full
 hammer request approve CAMPAIGN N [--tool TOOL] [--model MODEL]   # add the agent a request asks for
 hammer request decline CAMPAIGN N [TEXT]       # turn a request down, with a reason; or --file PATH
 hammer request answer CAMPAIGN N TEXT          # answer an agent's question; or --file PATH
+hammer request apply CAMPAIGN N                # act on a request as SysQ read it
+hammer request keep CAMPAIGN N                 # set SysQ's reading aside; the request ends as written
 hammer request carry-on CAMPAIGN               # deliver the messages held at the limit
 hammer task list CAMPAIGN [--json]             # the tasks agents gave each other
 hammer run CAMPAIGN [--watch] [--view]         # run turns; --watch waits for more input

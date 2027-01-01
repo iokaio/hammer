@@ -15,7 +15,9 @@ The transcripts in this guide are from real runs on Windows 11 with Python
 3.12.10 and Codex 0.180.0, in scratch directories under `D:\hammer-demo`.
 Only the file paths differ on your machine. The examples of interruptions
 were recorded before some messages were reworded, and are shown as hammer
-words them now.
+words them now. The status in "Let agents work together" was recorded
+before hammer had an agent of its own, and has the line hammer now prints
+about it. The run that shows that agent, SysQ, was on Claude Code 2.1.358.
 
 hammer has been run on Windows only. On a Mac it is experimental: see
 [On a Mac](#on-a-mac-experimental).
@@ -371,6 +373,11 @@ before the first real task:
   each other before hammer holds the next ones for you (30 by default;
   `hammer campaign limit NAME N` changes it).
 
+A third choice can wait until agents work together: `--decisions` says
+what hammer does with a request it cannot read by its rules. By default it
+asks its own agent, SysQ, and acts on a reading that passes its checks.
+[Let agents work together](#7-let-agents-work-together) explains it.
+
 ### 4. Run it
 
 ```sh
@@ -480,6 +487,10 @@ while the engine runs:
 | Turn a request down, with a reason | `hammer request decline notes N "..."` |
 | Answer an agent's question | `hammer request answer notes N "..."` |
 | Deliver the messages hammer held at the limit | `hammer request carry-on notes` |
+| Act on a request as SysQ read it | `hammer request apply notes N` |
+| Set SysQ's reading aside | `hammer request keep notes N` |
+| Choose what hammer does with a request it cannot read | `hammer campaign decisions notes off`, `suggest` or `apply` |
+| Tell SysQ how you want unclear requests read | `hammer agent note notes sys-q "..."` |
 | See the tasks agents gave each other | `hammer task list notes` |
 
 ### 7. Let agents work together
@@ -573,6 +584,7 @@ Campaign notes: workspace D:\hammer-demo\notes
   lead: idle, coordinator, 2 turns
 1 request waits for you: hammer request list notes
 Tools act without asking: no   (hammer campaign allow-tools notes on)
+Requests hammer cannot read by its rules: read by SysQ, and a reading that passes hammer's checks is taken   (hammer campaign decisions notes off | suggest | apply)
 Read a turn and its reply: hammer agent show notes AGENT
 `````
 
@@ -664,8 +676,139 @@ suite, with a limit of 5 so that a message is held.
 without asking, another agent's tool or model, or the limits, and none
 stops, retries or releases a turn. Those stay yours. hammer counts only
 the blocks in an agent's final reply, never text in a file or in a tool's
-output, and it refuses a block it does not understand and tells the agent
-why in its next turn.
+output. A block that is not the agent's to make is refused, and the agent
+is told why in its next turn.
+
+**When hammer cannot read a request.** hammer reads a request by fixed
+rules, and an agent sometimes misses them: it misspells a header, or says
+in a sentence that a task is done and writes no block. hammer then asks
+its own agent, SysQ, what the agent meant. hammer adds SysQ to the
+campaign the first time it needs it. In commands its name is `sys-q`.
+
+SysQ decides nothing. It answers with the request as it should have been
+written, and hammer acts on that only if it passes every check the agent's
+own request would have had to pass, is the kind of request the agent
+wrote, names only agents, tasks and pair sets the agent wrote, and holds
+no line of text that is not in the agent's reply. Otherwise the request
+ends as it would have without SysQ: a block is refused and the agent is
+told why, and an agent that made no report is reminded.
+
+In this run on Claude Code 2.1.358 with `claude-haiku-5-5`, three agents
+were told to make one mistake each. `checker` wrote `result: done` where
+the header is `outcome`, `fixer` wrote a sentence and no block, and
+`waiter` wrote that it had nothing to report yet:
+
+```sh
+hammer request list decisions-claude --all
+```
+
+```text
+  request 4 from waiter, turn 1: a report on a task: no report on the task still-working in the reply of turn 1
+    no report was found in the reply, and the agent was reminded as usual. SysQ found nothing it could be sure of: The reply says waiter is still reading and has nothing to report yet. It does not say task still-working is finished, failed or blocked, and it asks no question.
+  request 5 from fixer, turn 1: a report on a task: task plain-words: done
+    done: task plain-words is done, and lead was told
+    as SysQ read it in its turn 2: fixer's reply says in plain words that the task plain-words is done, so I read it as a report of done.
+  request 6 from checker, turn 1: a report on a task: task wrong-header: done
+    done: task wrong-header is done, and lead was told
+    as SysQ read it in its turn 2: checker wrote its outcome under the header result, which the report kind does not take; the header it meant is outcome, and its value is done.
+```
+
+`hammer request show` prints what the agent wrote beside what hammer acted
+on:
+
+```sh
+hammer request show decisions-claude 6
+```
+
+````text
+Request 6 of campaign decisions-claude: a report on a task
+From checker, in its turn 1, at 2027-01-01T04:39:15+00:00
+  task: wrong-header
+  outcome: done
+
+walnut
+
+As checker wrote it:
+
+```hammer-request
+kind: report
+task: wrong-header
+result: done
+
+walnut
+```
+
+Done: task wrong-header is done, and lead was told
+    as SysQ read it in its turn 2: checker wrote its outcome under the header result, which the report kind does not take; the header it meant is outcome, and its value is done.
+````
+
+`hammer agent show decisions-claude sys-q --turn 2` prints what hammer sent
+SysQ for that turn and what SysQ answered, and `--sent` adds the brief
+that tells SysQ its rules.
+[How hammer works](how-it-works.md#when-hammer-cannot-read-a-request)
+shows both in full.
+
+New work is never given on a reading alone. In the same run the
+coordinator was told to name a task `Say The Word`, which is not a task
+name. SysQ read it as `say-the-word`, and the request waited:
+
+```sh
+hammer request list decisions-claude
+hammer request apply decisions-claude 8
+```
+
+```text
+Applied request 8 as SysQ read it, work for an agent: given to checker as task say-the-word.
+```
+
+`hammer request keep decisions-claude 8` would have set the reading aside
+instead: the request is then refused, and the agent is told why. A new
+agent that SysQ reads out of a malformed request still waits for
+`hammer request approve`.
+
+You choose how much SysQ does, for each campaign:
+
+```sh
+hammer campaign decisions notes apply     # act on a reading that passes the checks (the default)
+hammer campaign decisions notes suggest   # hold every reading for you to apply or keep
+hammer campaign decisions notes off       # never ask SysQ
+```
+
+SysQ takes its tool and model from the role `sys-q`, and uses the default
+tool and that tool's model when the role names none. Reading one reply is
+a small job, so a small, fast model suits it:
+
+```sh
+hammer config set roles.sys-q.provider claude
+hammer config set roles.sys-q.model claude-haiku-5-5
+```
+
+You cannot send SysQ input; it takes that from hammer alone. A note is how
+you tell it what you want, and hammer gives it every note at each of its
+turns:
+
+```sh
+hammer agent note notes sys-q "Read a header named result as outcome."
+```
+
+On the page SysQ is listed under Agents. A request it read says so, shows
+what the agent wrote and links to SysQ's turn, and a reading that waits
+has **Apply** and **Keep as written**:
+
+![The page with two readings by SysQ waiting: the strip names them, and the request under the reply shows what the agent wrote, how SysQ read it and the buttons Apply and Keep as written](diagrams/29-sysq-reading-waits.png)
+
+![SysQ selected on the page: the input hammer sent it, with the block hammer refused and the agent's whole reply, and the decision blocks it answered with](diagrams/30-sysq-turn.png)
+
+The two pictures are of a campaign run on the stand-in tool of the test
+suite, in `suggest` mode so that the readings wait.
+
+SysQ runs in a folder of its own, not in the workspace, with a fresh
+session at every turn, and never with leave to use every tool, whatever
+`hammer campaign allow-tools` says. No agent of yours can be named
+`sys-q` or have that role, and no agent can give SysQ work or ask it a
+question. If SysQ's own turn fails it is blocked like any agent: hammer
+then goes by its rules alone and says so, until you release it with
+`hammer agent release NAME sys-q`.
 
 ## Carry on after an interruption
 
@@ -916,7 +1059,9 @@ should:
   for one turn in full, what hammer gave the tool included as `sent`, with
   `--list` for the agent's turns, queued input and ledger, and with
   `--ledger` for the ledger alone, `hammer request list NAME --json` for
-  the requests, which of them wait and how many messages were held, and
+  the requests, which of them wait as `waiting`, which readings of SysQ
+  wait as `suggested`, what SysQ is being asked as `deciding`, and how
+  many messages were held, and
   `hammer task list NAME --json` for the tasks. An agent with no
   turn yet has no turn to print, and `--json` cannot carry `--output`:
   both are refused rather than answered with something else;
@@ -974,6 +1119,8 @@ campaigns/notes/
       output.jsonl                everything the tool printed
       result.json                 the outcome, the reply and the session
       requests.json               the requests hammer read in the reply
+  agents/sys-q/                   SysQ, once hammer has needed it: the same files,
+                                  with your notes to it in ledger.md
 ```
 
 **If you used an earlier copy of hammer**, from before it kept its data
