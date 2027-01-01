@@ -409,9 +409,10 @@ turn, a task that owes a report, the message limit and replay. They also
 check all three decisions settings and campaigns where SysQ has no tool
 or is blocked.
 
-The live check ran before agents had tools, on Windows 11 with Python 3.12.10, on Codex 0.180.0,
+The live check ran on Windows 11 with Python 3.12.10, on Codex 0.180.0,
 Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122,
-with the models named above. On every tool the promise led to one
+with the models named above, first with request blocks and later with agent
+tools. On every tool the promise led to one
 follow-up, the agent then asked for ``helper``, and the request waited
 for approval. The ordinary answer led to no further turn on any of them.
 Two earlier runs each failed one line on Grok, because the check was too
@@ -424,6 +425,17 @@ had left in live runs, these included. Of the 140 without a block it found
 a promise in 16, each the sentence this check had asked for. No
 real tool has yet been seen to make the mistake unasked under this rule,
 or to repeat it after a follow-up.
+
+All kinds together
+~~~~~~~~~~~~~~~~~~
+
+Once agent tools and the follow-up on promises were one program, every kind
+of ``tools/live_check.py`` ran on the five tools and models named above, on
+Windows 11 with Python 3.12.10. ``promises``, ``requests``, ``mixed``,
+``pair`` and ``tools`` ran with agent tools on and passed 89 checks of 89.
+``alone``, ``together``, ``relay`` and ``decisions`` ran with agent tools
+off and passed 41 of 41. All 251 turns completed. With agent tools on,
+every request was made with a tool and none was refused when its turn ended.
 
 A pair asked for in plain words
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

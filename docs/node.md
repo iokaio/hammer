@@ -927,7 +927,7 @@ Decide whether to proceed after the first stage. The estimates count new
 handwritten program, tool and test lines together, excluding copied assets,
 generated JavaScript and documentation. They assume five current adapters,
 one shared page and bundle, a reader covering hammer's accepted TOML, one
-local home and no new features. The 15,646 existing Python lines are the
+local home and no new features. The 17,877 existing Python lines are the
 baseline. The extra work is chiefly the OS bindings, parser, packaging
 and comparisons between runtimes.
 
