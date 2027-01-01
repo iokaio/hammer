@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -357,6 +358,29 @@ class SharedTests(RequestCase):
         self.assertEqual(events[:2], ["a: turn 1 started", "b: turn 1 started"])
         self.assertEqual(events[-4:], ["a: turn 2 started", "a: turn 2 completed", "a: turn 3 started", "a: turn 3 completed"])
         self.assertEqual(requests.summary(self.campaign)["passed"], 8)
+
+    def test_an_engine_waits_out_a_busy_lock_and_keeps_its_running_turns(self):
+        """Another hammer process may hold the campaign's requests for longer than the engine waits."""
+        held, real = [3, 3], store.requests_lock
+
+        @contextlib.contextmanager
+        def busy(campaign):
+            caller = sys._getframe(2).f_code.co_name
+            at = {"turn_lock": 0, "dispatch": 1}.get(caller)
+            if at is not None and held[at]:
+                held[at] -= 1
+                raise store.Busy("the requests are being changed by another hammer process; nothing was changed, try again")
+            with real(campaign):
+                yield
+
+        self.worker("a", "peer-writer")
+        self.script("a", block("report", "Checked.", task="first", outcome="done"))
+        with mock.patch.object(store, "requests_lock", busy):
+            self.send(says(shared("first")))
+        self.assertEqual(held, [0, 0])
+        self.assertEqual(self.task("first")["state"], "done")
+        self.assertEqual(store.turn_numbers(self.campaign, "a"), [1])
+        self.assertEqual(sum("waits for another hammer process" in line for line in self.said), 2, self.said)
 
     def test_waits_for_a_writer_and_for_the_limit_without_holding_an_input(self):
         self.send(says(shared("first")))

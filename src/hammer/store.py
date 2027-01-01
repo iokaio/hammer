@@ -83,6 +83,10 @@ class StoreError(ValueError):
         self.hint = hint
 
 
+class Busy(StoreError):
+    """Another hammer process held a lock for longer than this one waits. Nothing was changed."""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -217,7 +221,7 @@ def _held(path, what):
         if handle is not None:
             break
         if time.monotonic() >= deadline:
-            raise StoreError(f"{what} is being changed by another hammer process; nothing was changed, try again")
+            raise Busy(f"{what} is being changed by another hammer process; nothing was changed, try again")
         time.sleep(_GUARD_PAUSE_SECONDS)
     try:
         yield

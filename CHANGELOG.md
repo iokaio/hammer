@@ -59,6 +59,9 @@ stays `9000.42.N` for good: each release adds one to the last number.
   `hammer task list` show why tasks wait and who owes each answer.
   Withdraw waiting work or a task with an idle writer there or with
   `hammer task withdraw NAME N`.
+- An engine that cannot start a turn because another hammer process holds
+  a campaign's or an agent's records says so and tries again. Running
+  turns go on.
 - The coordinator's guide to request blocks lists tools and models so it
   can request a pair without running a lookup that needs approval and can
   end the turn. You still approve each agent and can change either choice.

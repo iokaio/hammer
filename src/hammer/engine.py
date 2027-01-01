@@ -10,6 +10,7 @@ permission to make a turn succeed.
 """
 
 import concurrent.futures
+import contextlib
 import os
 import queue
 import socket
@@ -344,6 +345,7 @@ class Engine:
         self._stopped_by_operator = set()
         self._unread = {}
         self._waiting = None
+        self._busy = self._said_busy = False
 
     def run(self, watch=False, until=None):
         """Run turns until no agent has input left; with ``watch``, keep waiting for more.
@@ -366,7 +368,7 @@ class Engine:
                     if until is not None and not self._running and until():
                         break
                     started = self._schedule()
-                    if not self._running and not started and not watch:
+                    if not self._running and not started and not watch and not self._busy:
                         break
                     self._collect(wait=True)
             except KeyboardInterrupt:
@@ -426,10 +428,10 @@ class Engine:
 
     def _schedule(self):
         """Start a turn for each agent that has input and none running, within the concurrency limit."""
-        started = 0
+        started, self._busy = 0, False
         for agent in store.agents(self.campaign):
             name = agent["name"]
-            if len(self._running) >= self.campaign.concurrency:
+            if self._busy or len(self._running) >= self.campaign.concurrency:
                 break
             if self._only is not None and name not in self._only:
                 continue
@@ -449,15 +451,27 @@ class Engine:
                     self._offers = dict(zip(keys, pool.map(self._models, keys)))
             started += self._start(name)
         # Earlier input takes priority. Assign only as many shared tasks as can start now.
-        while len(self._running) < self.campaign.concurrency:
+        while not self._busy and len(self._running) < self.campaign.concurrency:
             name = self._shared()
             if not name:
                 break
             started += self._start(name)
+        self._said_busy = self._busy
         return started
 
+    def _postpone(self, exc):
+        """Leave new turns to the next scan: a lock held for long by another hammer process ends no running turn."""
+        self._busy = True
+        if not self._said_busy:
+            self._report(f"No new turn starts yet. hammer waits for another hammer process: {exc}")
+            self._said_busy = True
+        return False
+
     def _shared(self, stopping=False):
-        name, reason = requests.dispatch(self.campaign, limited=self._only is not None, stopping=stopping)
+        try:
+            name, reason = requests.dispatch(self.campaign, limited=self._only is not None, stopping=stopping)
+        except store.Busy as exc:
+            return self._postpone(exc)
         if reason and reason != self._waiting:
             self._report(reason)
         self._waiting = reason
@@ -492,7 +506,11 @@ class Engine:
 
     def _start(self, name):
         """Start the agent's next turn; return whether a turn was begun."""
-        with requests.turn_lock(self.campaign, name):
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(requests.turn_lock(self.campaign, name))
+            except store.Busy as exc:
+                return self._postpone(exc)
             # Read again under the lock: a command may have changed the agent.
             agent = store.read_agent(self.campaign, name)
             if agent["status"] != "idle" or not store.inbox(self.campaign, name):

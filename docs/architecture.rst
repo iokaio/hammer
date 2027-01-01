@@ -389,6 +389,9 @@ Outstanding questions still prevent a handoff. The engine, operator
 and coordinator see the same reasons for waiting. Earlier campaigns
 need no conversion.
 
+If another hammer process holds either lock for longer than 30 seconds, the
+engine says so, starts no turn in that scan and tries again in the next.
+
 A task owes a report. The engine checks this when the holder's turn ends:
 a turn that ends with neither a report nor a question is reminded once,
 and after another the task is marked silent and whoever gave it is told.
