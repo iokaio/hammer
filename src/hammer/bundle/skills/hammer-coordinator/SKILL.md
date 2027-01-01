@@ -63,10 +63,12 @@ Ask with a request of kind add-agent. Name the agent, give its role, and for a
 peer role its pair set. The text says what the agent is for, so the operator
 can decide.
 
-- A pair is one agent with role peer-writer and one with role peer-reviewer in
-  the same pair set. Ask for both. Several pairs need several set names.
-- Suggest a tool or model only when the operator told you which to use. The
-  operator chooses them in any case.
+- For a pair, put two add-agent blocks in the same reply. Give one agent
+  the role peer-writer and the other peer-reviewer. Use the same set for
+  both and a different set for each pair.
+- When the operator names a tool or model, use the names in the request
+  guide in your brief or in `guide.md`. Follow its instructions for variants
+  and unlisted names. Run no command to check them.
 - Every add-agent request waits for the operator. End your turn after asking.
   You are told what was approved and on which tool and model.
 - Do not give a task to an agent that has not been added yet: hammer refuses

@@ -359,6 +359,8 @@ class AskTests(CommandCase):
         self.assertTrue(output.endswith("turn 1: say: hello\n"))
         self.assertIn("# hammer configuration.", (self.home / "config.toml").read_text(encoding="utf-8"))
         self.assertEqual(store.campaign_for(self.home, self.workspace), ["orders-service"])
+        self.assertTrue(store.open_campaign(self.home, "orders-service").allow_all_tools)
+        self.assertIn("Full access", errors)
 
 
 class ReadingTests(CommandCase):
@@ -484,14 +486,21 @@ class ReadingTests(CommandCase):
         request_actions = set(parser.groups["request"]._subparsers._group_actions[0].choices)
         for action in view.ACTIONS:
             with self.subTest(action=action):
+                if action == "allow-tools":
+                    self.assertIn(action, parser.groups["campaign"]._subparsers._group_actions[0].choices)
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)
         self.assertIn("--new-session", parser.groups["agent"]._subparsers._group_actions[0].choices["retry"].format_help())
 
-    def test_the_page_cannot_let_tools_act_without_asking(self):
-        # Only the command changes what a campaign's tools may do; the page shows the setting.
-        self.assertFalse([action for action in view.ACTIONS if "allow" in action or "tools" in action or "limit" in action])
+    def test_access_is_visible_at_creation_opening_and_in_the_campaign(self):
+        self.assertIn("allow-tools", view.ACTIONS)
+        self.assertNotIn("limit", view.ACTIONS)
+        page = view.page()
+        for part in ('id="place-access"', "project.allow_all_tools", 'action: "allow-tools"', "Full access", "Restricted", "outside the project"):
+            with self.subTest(part=part):
+                self.assertIn(part, page)
 
 
 class RequestCommandTests(CommandCase):
@@ -510,7 +519,7 @@ class RequestCommandTests(CommandCase):
         )
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("2 requests wait for you: hammer request list orders\n", said)
-        self.assertIn("Tools act without asking: no   (hammer campaign allow-tools orders on)\n", said)
+        self.assertIn("Tools act without asking: yes   (hammer campaign allow-tools orders off)\n", said)
 
         status, said, _ = self.run_cli("request", "list", "orders")
         self.assertEqual(status, 0)
@@ -619,8 +628,19 @@ class RequestCommandTests(CommandCase):
 
         self.assertEqual(store.open_campaign(self.home, "orders").agent_message_limit, 0)
 
-    def test_only_the_command_lets_tools_act_without_asking_and_the_next_turn_is_started_that_way(self):
-        self.run_cli("campaign", "new", "orders")
+    def test_campaign_new_defaults_to_full_access_and_accepts_both_explicit_choices(self):
+        for name, flags, allowed in (("orders", [], True), ("old-script", ["--allow-all-tools"], True), ("limited", ["--restricted"], False)):
+            with self.subTest(name=name):
+                status, said, errors = self.run_cli("campaign", "new", name, *flags)
+                self.assertEqual(status, 0, errors)
+                self.assertIs(store.open_campaign(self.home, name).allow_all_tools, allowed)
+                self.assertIn("Full access" if allowed else "Restricted", said)
+        with self.assertRaises(SystemExit):
+            self.run_cli("campaign", "new", "both", "--restricted", "--allow-all-tools")
+        self.assertNotIn("both", store.campaigns(self.home))
+
+    def test_the_access_command_changes_the_next_turn(self):
+        self.run_cli("campaign", "new", "orders", "--restricted")
         self.run_cli("agent", "add", "orders", "lead", "--role", "coordinator")
         campaign = store.open_campaign(self.home, "orders")
         self.run_cli("ask", "say: one", "--campaign", "orders")
@@ -722,7 +742,7 @@ class StartTests(CommandCase):
         self.assertEqual(view.state(store.open_campaign(self.home, "billing"))["version"], state["version"])
         self.assertEqual(
             state["projects"],
-            [{"name": "billing", "workspace": str(self.other), "agents": ["lead"], "engine": False, "here": False, "problem": None}],
+            [{"name": "billing", "workspace": str(self.other), "agents": ["lead"], "engine": False, "here": False, "allow_all_tools": True, "problem": None}],
         )
         status, place = self.request("/api/places")
         self.assertEqual((status, place["path"], place["directories"], place["suggested"]), (200, str(self.workspace), ["api", "web"], "orders-service"))
@@ -749,7 +769,7 @@ class StartTests(CommandCase):
         self.assertEqual((status, answer), (200, {"message": f"Created campaign orders. Its agents work in {self.workspace / 'api'}."}))
         self.assertTrue(self.viewer.chosen.is_set())
         made = store.open_campaign(self.home, "orders")
-        self.assertEqual((made.workspace, made.allow_all_tools), (str(self.workspace / "api"), False))
+        self.assertEqual((made.workspace, made.allow_all_tools), (str(self.workspace / "api"), True))
         status, state = self.request("/api/state")
         self.assertEqual((state["campaign"], state["agents"], [role["role"] for role in state["roles"]]), ("orders", [], list(store.AGENT_ROLES)))
         # Chosen once: the folder listing closes and no other campaign can be opened or made from this page.
@@ -757,10 +777,30 @@ class StartTests(CommandCase):
         status, answer = self.request("/api/campaign", {"name": "billing"})
         self.assertEqual((status, answer["error"]), (400, "this page already shows campaign orders; run hammer again to open another"))
 
+    def test_access_can_be_restricted_at_creation_and_changed_while_open(self):
+        creating = {"name": "limited", "workspace": str(self.workspace)}
+        for bad in ("false", 0, None):
+            self.assertEqual(self.request("/api/campaign", dict(creating, allow_all_tools=bad))[0], 400)
+        self.assertEqual(self.request("/api/campaign", dict(creating, allow_all_tools=False))[0], 200)
+        self.assertFalse(self.request("/api/state")[1]["allow_all_tools"])
+        for allowed in (True, False):
+            self.assertEqual(self.request("/api/action", {"action": "allow-tools", "allow_all_tools": allowed})[0], 200)
+            self.assertIs(store.open_campaign(self.home, "limited").allow_all_tools, allowed)
+            self.assertIs(self.request("/api/state")[1]["allow_all_tools"], allowed)
+
+    def test_access_can_be_changed_before_the_engine_starts_on_open(self):
+        store.change_campaign(store.open_campaign(self.home, "billing"), allow_all_tools=False)
+        self.assertEqual(self.request("/api/campaign", {"name": "billing", "allow_all_tools": True})[0], 200)
+        self.assertTrue(self.viewer.campaign.allow_all_tools)
+        self.assertTrue(store.open_campaign(self.home, "billing").allow_all_tools)
+
     def test_an_existing_campaign_is_opened_and_a_viewer_started_for_one_campaign_has_no_chooser(self):
+        store.change_campaign(store.open_campaign(self.home, "billing"), allow_all_tools=False)
+        self.assertFalse(self.request("/api/state")[1]["projects"][0]["allow_all_tools"])
         self.assertEqual(self.request("/api/campaign", {"name": "missing"})[0], 400)
         self.assertEqual(self.request("/api/campaign", {"name": "billing"}), (200, {"message": "Opened campaign billing."}))
         self.assertEqual(self.request("/api/state")[1]["campaign"], "billing")
+        self.assertFalse(self.request("/api/state")[1]["allow_all_tools"])
 
         bound = view.Viewer(store.open_campaign(self.home, "billing")).start()
         self.addCleanup(bound.close)
@@ -777,6 +817,8 @@ class StartTests(CommandCase):
         self.assertIn(f"Everything it keeps is in {self.home}.", said)
         self.assertIn("Tool and model: copilot, model model-a", said)
         self.assertIn(f"Campaign orders: its agents work in {self.workspace}\n", said)
+        self.assertIn("Full access", said)
+        self.assertTrue(store.open_campaign(self.home, "orders").allow_all_tools)
         self.assertIn("The command for this campaign alone: hammer run orders --view\n", said)
         self.assertIn("To carry on: hammer   (and open orders on the page), or hammer run orders --view\n", said)
 

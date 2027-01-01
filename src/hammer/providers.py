@@ -65,6 +65,8 @@ class Provider:
     # turn asks for the model the operator set, whatever this holds.
     known_models: tuple[str, ...] = ()
     known_models_from: str | None = None
+    # A command needing approval can end the whole headless turn before the agent can answer.
+    approval_ends_turn: bool = False
 
     @property
     def executable(self):
@@ -238,6 +240,8 @@ PROVIDERS = (
         models_args=("models",),
         known_models=("grok-4.7", "grok-4.7-build-fast", "grok-4.6"),
         known_models_from="Grok 1.0.122",
+        # On 1.0.122 even a directory listing that needed approval ended the turn with stopReason "cancelled".
+        approval_ends_turn=True,
     ),
 )
 

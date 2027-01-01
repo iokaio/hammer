@@ -54,6 +54,8 @@
   .project.here { border: 3px solid var(--accent); padding: calc(.55rem - 2px) calc(.75rem - 2px); }
   .project .what { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
   .project .what strong { font-size: 1.05rem; }
+  .project .field { flex: 0 1 11rem; }
+  #access { width: min(35rem, calc(100vw - 2rem)); }
   #place-list { display: flex; flex-wrap: wrap; gap: .35rem; max-height: 16rem; overflow: auto; margin: .5rem 0; padding: .1rem; }
   #place-list button { font-weight: 400; }
   #place-shortcuts { margin: .5rem 0 0; }
@@ -227,7 +229,7 @@
   <h1 id="title">hammer</h1>
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
-  <span class="meta" id="tools"></span>
+  <button id="tools" aria-haspopup="dialog" hidden></button>
   <span class="meta" id="decisions"></span>
   <span class="engine" id="engine" role="status"></span>
   <span class="meta" id="updated"></span>
@@ -248,6 +250,10 @@
   <h2 id="choose-title" tabindex="-1">Choose where to work</h2>
   <p>A campaign is a project: one directory and the agents that work in it. Open one to carry on where it stopped, or start a new one in any directory, whether a single repository or a folder that holds several.</p>
   <p id="choose-tutorial"><strong>New to hammer?</strong> <a href="/tutorial" target="_blank" rel="noopener">Read the tutorial</a>. It opens in a tab of its own, walks you through your first project and shows how to get the most from hammer.</p>
+  <div id="access-meaning">
+    <p><strong>Full access</strong> lets agents run commands and change files as you, even outside the project, without asking and with the Codex sandbox off.</p>
+    <p><strong>Restricted</strong> keeps each tool's own rules, so a step that needs approval can fail or end the turn.</p>
+  </div>
   <h3 id="projects-title">Your campaigns</h3>
   <div id="projects" role="group" aria-labelledby="projects-title"></div>
   <h3>A new campaign</h3>
@@ -261,6 +267,10 @@
     <div id="place-list" role="group" aria-label="Folders inside this directory"></div>
     <div class="fields">
       <label class="field short"><span>Name of the campaign: lower-case words joined by hyphens</span><input type="text" id="place-name" autocomplete="off" spellcheck="false"></label>
+      <label class="field short"><span>Agent access</span><select id="place-access" aria-describedby="access-meaning">
+        <option value="full" selected>Full access</option>
+        <option value="restricted">Restricted</option>
+      </select></label>
     </div>
     <p class="row"><button class="primary" id="place-create">Start a campaign in this directory</button></p>
     <p id="choose-said" role="status"></p>
@@ -359,6 +369,21 @@
     </div>
   </div>
 </dialog>
+<dialog id="access" aria-labelledby="access-title">
+  <div class="sheet">
+    <div class="top"><h2 id="access-title">Agent access</h2></div>
+    <div class="middle">
+      <div id="access-explanation"></div>
+      <p>Changes apply to all your agents in this campaign from their next turn. SysQ always stays restricted.</p>
+      <p class="soft">In a terminal, use <code data-command="campaign allow-tools NAME on"></code> for full access or <code data-command="campaign allow-tools NAME off"></code> for restricted access.</p>
+      <p id="access-error" role="alert"></p>
+    </div>
+    <div class="foot">
+      <button id="access-cancel" autofocus>Cancel</button>
+      <button id="access-change"></button>
+    </div>
+  </div>
+</dialog>
 <dialog id="help" aria-labelledby="help-title">
   <div class="sheet">
     <div class="top">
@@ -383,7 +408,7 @@
       <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer carries out every other request itself, by queueing input for the agent it names, and refuses one that is malformed or not that agent's to make. The agent is told what was refused, declined and decided in a later turn.</p>
       <p>A request that does not fit hammer's rules need not be lost. hammer has an agent of its own, <strong>SysQ</strong>, and asks it what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. An agent that ends a turn without one is reminded once; after that the task is marked silent and whoever gave it is told. <strong>Work</strong>, under Agents, lists the tasks. So that agents never spend turns on each other without end, hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
-      <p>The top of the page says whether this campaign's tools may run commands and change files without asking. Nobody can answer a tool during a turn, so a tool that must ask refuses the step or gives up the turn. This page never changes that setting: only <code data-command="campaign allow-tools NAME on"></code> does, in a terminal, and with it an agent can do on this machine whatever you can.</p>
+      <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
       <h3>The words used here</h3>
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
@@ -444,6 +469,7 @@
 
   // Before a campaign is chosen: the campaigns there are, and a directory to start a new one in.
   const chooser = { path: null, named: false, busy: false, drawn: "", asked: 0, pending: null };
+  const accessChoices = new Map();
   const chooseSaid = (text, bad) => { $("choose-said").className = bad ? "bad" : ""; $("choose-said").textContent = text || ""; };
   // Only the answer to the newest request is shown: an older one that arrives late is dropped,
   // and a directory that is already being asked for is not asked for twice.
@@ -523,15 +549,36 @@
         }
         item.append(what);
         if (!project.problem) {
+          const label = make("label", "field", "Agent access");
+          const access = $("place-access").cloneNode(true);
+          access.removeAttribute("id");
+          access.setAttribute("aria-label", "Agent access for " + project.name);
+          access.dataset.name = project.name;
+          // Once an edit matches the saved setting, forget it so a later
+          // change from the terminal is never undone on Open.
+          const saved = project.allow_all_tools ? "full" : "restricted";
+          access.value = accessChoices.get(project.name) || saved;
+          const remember = () => {
+            if (access.value === saved) accessChoices.delete(project.name);
+            else accessChoices.set(project.name, access.value);
+          };
+          remember();
+          access.addEventListener("change", remember);
+          label.append(access);
           const open = make("button", project.here ? "primary" : "", "Open " + project.name);
           open.dataset.name = project.name;
-          open.addEventListener("click", () => chooseCampaign({ name: project.name }, open));
-          item.append(open);
+          open.addEventListener("click", () => {
+            const change = { name: project.name };
+            const full = access.value === "full";
+            if (full !== project.allow_all_tools) change.allow_all_tools = full;
+            chooseCampaign(change, open);
+          });
+          item.append(label, open);
         }
         $("projects").append(item);
       });
       if (held) {
-        const again = Array.from($("projects").querySelectorAll("button")).find((button) => button.dataset.name === held);
+        const again = Array.from($("projects").querySelectorAll(active.tagName)).find((node) => node.dataset.name === held);
         (again || $("choose-title")).focus();
       }
     }
@@ -546,7 +593,7 @@
     if (typed !== chooser.path && !(await browse(typed))) return;
     const name = $("place-name").value.trim();
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) { chooseSaid("A campaign's name is lower-case words joined by single hyphens, for example " + ($("place-name").placeholder || "orders-service") + ".", true); $("place-name").focus(); return; }
-    chooseCampaign({ name: name, workspace: chooser.path }, $("place-create"));
+    chooseCampaign({ name: name, workspace: chooser.path, allow_all_tools: $("place-access").value === "full" }, $("place-create"));
   });
 
   let campaign = null;       // the latest /api/state
@@ -618,6 +665,27 @@
     $("said").textContent = text || "";
   }
 
+  $("access-explanation").append(...Array.from($("access-meaning").children, (child) => child.cloneNode(true)));
+  $("tools").addEventListener("click", () => {
+    const full = !campaign.allow_all_tools;
+    const change = $("access-change");
+    setText($("access-title"), "Agent access for " + campaign.campaign);
+    setText($("access-error"), "");
+    setText(change, full ? "Grant full access" : "Restrict access");
+    change.className = full ? "danger" : "primary";
+    change.onclick = async () => {
+      change.disabled = true;
+      try {
+        await ask("/api/action", { action: "allow-tools", allow_all_tools: full });
+        $("access").close();
+        await refresh();
+      } catch (error) { setText($("access-error"), error.message); }
+      finally { change.disabled = false; }
+    };
+    $("access").showModal();
+  });
+  $("access-cancel").addEventListener("click", () => $("access").close());
+
   function drawHeader() {
     document.title = "hammer · " + campaign.campaign;
     setText($("title"), "hammer · " + campaign.campaign);
@@ -631,7 +699,8 @@
     // Only a change of state is written here, so it is announced once. The clock is kept apart.
     setText($("engine"), on ? "Engine running, process " + engine.pid : "No engine running");
     $("updated").textContent = "updated " + clock(campaign.time);
-    setText($("tools"), campaign.allow_all_tools ? "tools act without asking" : "tools ask before they act");
+    $("tools").hidden = false;
+    setText($("tools"), campaign.allow_all_tools ? "Full access · Change" : "Restricted · Change");
     setText($("decisions"), DECISIONS[requestsNow().decisions] || "");
     setText($("version"), campaign.version);
     setText($("help-version"), campaign.version);
@@ -1463,7 +1532,7 @@
       why.type = "text";
       why.autocomplete = "off";
       box.append(fields, make("p", "facts", "These are what the request asks for, and otherwise what the role uses. Change either before you approve: the choice is saved for this campaign's " + request.fields.role + " role."));
-      if (!campaign.allow_all_tools) box.append(make("p", "warn", "This campaign's tools ask before they run a command or change a file, and nobody can answer during a turn, so a new agent may be unable to do its work. To let them act, type in a terminal: hammer campaign allow-tools " + name + " on"));
+      if (!campaign.allow_all_tools) box.append(make("p", "warn", "Access is restricted. A step that needs approval can fail or end the turn. You can change access at the top of this page."));
       const approve = make("button", "primary", "Approve: add " + request.fields.name);
       approve.disabled = off;
       approve.addEventListener("click", () => decide("approve", number, { tool: tool.value, model: model.value.trim() }, approve, failed));

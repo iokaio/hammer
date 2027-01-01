@@ -137,6 +137,12 @@ start a new one. The directory you ran `hammer` in is already filled in;
 choose folders to go to another, or type a path. The directory can be one
 repository or a folder that holds several.
 
+Choose **Agent access** before you press Start or Open. New campaigns
+default to **Full access**, which lets agents run commands and change or
+delete files as you, even outside the project. Codex runs without its
+sandbox. Choose **Restricted** to keep each tool's own rules. An existing
+campaign shows its saved choice. If the record has none, it opens restricted.
+
 ![The page hammer opens on: the campaigns there are, and a directory to start a new one in](diagrams/22-choose-campaign.png)
 
 Once you choose, the same `hammer` command runs that campaign's turns, and
@@ -353,22 +359,25 @@ back.
 Two choices are made when the campaign is created and are worth knowing
 before the first real task:
 
-- **Permissions.** By default a turn may use only what its tool allows
-  without asking, which for most tools means it can read and cannot change
-  files or run every command. `hammer campaign new NAME --allow-all-tools`
-  lets every turn of the campaign use every tool without confirmation, and
-  `hammer campaign allow-tools NAME on` or `off` changes that for a
-  campaign that exists, from the next turn that starts. Use it only for a
-  workspace you are willing to let an agent change: with it an agent can
-  run any command and change any file that you can. A campaign started
-  from the page never has it, and the page shows the setting and cannot
-  change it. What an AI tool does when a turn calls something it will not
-  run without asking is the tool's own affair, and was observed on one:
-  Grok 1.0.122 gave the turn up, and hammer recorded it as failed with
-  Grok's words in the reason, `permission required: ... was not run, as a
-  headless run cannot ask for approval`. If the work needs that call,
-  allow it in the AI tool's own settings, where it has such a setting, or
-  run `hammer campaign allow-tools NAME on`, and retry the turn.
+- **Permissions.** `hammer campaign new NAME` and a first `hammer ask`
+  that creates a campaign grant your agents full access without asking.
+  Agents can run any command and change any file your account can reach.
+  To keep each tool's own rules, run `hammer campaign new NAME --restricted`
+  before sending work. The explicit `--allow-all-tools` still works.
+  To change access, press **Change** beside the current setting in the page
+  header or use `hammer campaign allow-tools NAME on` for full access and
+  `off` for restricted access. Each agent uses the new setting from its
+  next turn. SysQ always stays restricted.
+
+  **Grok.** On 1.0.122 a shell command that needed approval ended the
+  turn before the agent could reply. With restricted access hammer
+  tells your agents on Grok to avoid shell commands, use file tools and
+  name any command it still needs. If you decide to grant the whole
+  campaign the access described above, run
+  `hammer campaign allow-tools NAME on`. Send the work again if the agent
+  replied, or retry the turn if it failed. Run
+  `hammer campaign allow-tools NAME off` to restrict access for
+  subsequent turns.
 - **Limits.** `--time-limit MINUTES` is the longest a turn may run (120 by
   default), `--concurrency N` is how many turns may run at once (4 by
   default), and `--message-limit N` is how many messages agents may pass
@@ -522,6 +531,12 @@ are six kinds:
 | `ask` | A question for an agent or for you | Any agent | Queues it for the agent, or waits for your answer |
 | `answer` | The answer to another agent's question | Any agent | Queues it for the agent that asked |
 | `note` | A decision and its reason | Any agent | Adds it to the agent's own ledger |
+
+When asking for a pair, you can name the tools and models in ordinary
+words. The coordinator's guide lists the installed tools and their model
+names. If several variants fit, the guide tells the coordinator to suggest
+one and say which. You can change the tool or model when you approve each
+of the two requests. You can also name a model outside the list.
 
 Here a coordinator, `lead`, is asked to get a third agent and to give the
 second one a task:

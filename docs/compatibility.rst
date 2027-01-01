@@ -80,9 +80,9 @@ Grok          1.0.122   Verified through ``hammer ask`` on 1.0.122: a new turn
                         the error and the failure.
 ============  ========  ======================================================
 
-Not verified on any tool: the options that let a turn use every tool without
-confirmation. hammer passes them only where the help text documents them, and
-no live turn has used them. The option that grants another directory has been
+All five tools ran with full access in the file check below. hammer passes
+the options only where the help text documents them.
+The option that grants another directory has been
 used live by the engine on new and resumed turns of Copilot 1.0.125, Claude
 Code 2.1.358 and Antigravity 1.6.7, and on a new Codex 0.180.0 turn. Grok
 has no such option that a headless turn accepts; see the notes below.
@@ -119,8 +119,9 @@ Copilot notes
 - Copilot echoes a requested model when a session starts even if that model is
   unavailable. hammer takes the model from an assistant message instead.
 - A non-interactive Copilot turn cannot ask for permission; it denies any tool
-  request that no allow rule covers. Which permissions hammer grants agent
-  turns is an open operator decision in the plan.
+  request that no allow rule covers. A new campaign therefore gives its
+  agents full access, and one made with ``--restricted`` leaves Copilot its
+  own rules.
 - Copilot has no command for its models, but ``copilot help config`` lists
   the names its ``model`` setting takes, and hammer reads them from there:
   35 names on 1.0.125 and 32 on 1.0.129, among them ``mai-code-2``,
@@ -317,6 +318,11 @@ coordinator asked for, approved with ``hammer request approve --tool grok``.
 All nine checks passed in 214 seconds, with 18 requests read and none
 refused. Every request in it passed from one tool to another.
 
+The check was repeated on each tool alone after the coordinator's guide
+began to list tools and models and the briefs for restricted Grok turns
+began to warn against shell commands. All 45 lines passed again, with
+18 to 21 requests read on each tool and none refused.
+
 An earlier, smaller form of the check, with the guide worded less
 exactly, found one refusal. Claude Code 2.1.358 wrote a request of kind
 ``note`` with two headers of its own. hammer refused that request, carried
@@ -330,10 +336,54 @@ agents were told what to ask for, passed words and changed no file. Not
 observed on a real tool: a coordinator that plans work from a goal alone;
 a pair that writes and reviews a change to files; an agent that stays
 silent after its reminder; a pair that does not agree in three rounds;
-messages held at the limit; and a campaign whose tools act without asking
-(``hammer campaign allow-tools NAME on``). The suite drives the silence,
+and messages held at the limit. The suite drives the silence,
 the disagreement, the limit and each refusal with scripted agents, in
 ``tests/test_requests.py``.
+
+A pair asked for in plain words
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A coordinator on Grok 1.0.122, with its default permissions, was asked for
+a writer and a reviewer "using Opus 5.6 and Antigravity Neon". It tried to
+run a command to find out which names hammer takes. Grok cancelled the turn
+because the command needed approval, and no request was made. A later run
+showed that any such command does this, a plain directory listing included.
+So the coordinator's guide now lists the tools and the models they offer,
+and every brief of a restricted Grok turn says to run no shell command.
+
+``tools/live_check.py --only pair`` gives a coordinator that sentence, in
+one campaign as its first input and in another in a session that has had a
+turn. Both campaigns are restricted. The turn has to complete with two
+requests that wait for the operator: a ``peer-writer`` on ``claude`` with an
+Opus 5.6 model and a ``peer-reviewer`` on ``antigravity`` with a Neon model,
+in one pair set. On Windows 11 with Python 3.12.10 and the tools and models
+named above:
+
+- With the code before the change, Grok failed the second campaign: its
+  turn was cancelled at a directory listing. It passed the first, so a pass
+  there alone shows little.
+- With the change, Codex, Copilot, Claude Code and Antigravity passed both
+  campaigns, and Grok passed both in four runs of four. Every run suggested
+  ``claude-opus-5-6`` and ``gemini-4-neon-high``.
+- The session the earlier code had broken was retried with the new code. It
+  completed, and then made both requests when given the sentence.
+
+In two runs Claude Code also wrote a malformed ``note``, once in a first
+turn and once in a continued session. With SysQ off, hammer refused each
+note and kept both requests for approval. The reason for refusal goes
+in the agent's next brief.
+
+Full access
+~~~~~~~~~~~
+
+A new campaign gives its agents full access. On Windows 11 a coordinator on
+each of the five tools, at the versions above, was told in such a campaign
+to list a directory with a shell command, write a file, and print it with
+another. All five turns completed with the file written. Claude Code and
+Grok wrote it beside their brief, in hammer's own records, because the input
+said only "this directory". The brief now names the workspace for every
+agent except SysQ. Given the same input again, Claude Code and Grok both
+wrote the file in the workspace.
 
 What SysQ makes of a request hammer cannot read
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -391,19 +441,18 @@ the same 30 checks.
 
 These runs show what hammer and SysQ do with each of four mistakes on
 each tool. The agents were told which mistake to make. Not observed on a
-real tool: an unclear request an agent wrote without being told to; an
+real tool: SysQ reading a mistake an agent made without being told to; an
 answer of SysQ that hammer's checks set aside; a turn of SysQ that
 failed, and a blocked SysQ; a reply written to mislead SysQ; the setting
 ``suggest`` on a real tool, which the page check below and the suite
 cover with scripted agents; and SysQ in a campaign whose other agents
 change files. The suite drives each of these but the first and the last
-in ``tests/test_requests.py``, 28 tests.
+in ``tests/test_requests.py``, 29 tests.
 
-Whether an agent reads the skill of its role is known for one tool. The
-brief of a coordinator or of a pair's member names a file, ``method.md``,
-and tells the agent to read it. Codex 0.180.0's record of a coordinator's
-turn holds the command that read the file. The records of the other four
-tools were not examined for it.
+The brief of a coordinator or of a pair's member names a file,
+``method.md``, and tells the agent to read it. In the full access check
+above, the record of each of the five coordinators shows a call to read
+that file. The turns of pair members were not checked for this.
 
 The suite runs the engine's other behavior against a stand-in tool that is a
 real child process: failure, silence, a tool that cannot start, a time limit,
@@ -419,12 +468,10 @@ wrote on the development machine. Whether either appears in headless output
 has not been observed, and no record of the kind is known for Codex,
 Antigravity or Grok, so on those the turn count alone decides.
 
-Not observed: a turn that
-changes files; a turn that needs a permission the tool's defaults deny; the
-first turn of a fresh session completing on a real tool; an engine stopped
-with Ctrl+C during a live turn, which the suite checks against the stand-in
-tool; the engine on Linux or macOS, where ending a
-tool's process tree and the file locks are written and have never run; and
+The first turn of a renewed session has yet to complete on a real tool.
+Only the stand-in tool has run through an engine stopped with Ctrl+C.
+Other untested cases include running the engine on Linux or macOS, where
+the process tree and file lock code has never run, and
 starting a tool suspended on a machine whose security software watches for
 it. A review of the code raised one point about that untried part: on
 Linux and macOS hammer signals a tool's process group once more after the

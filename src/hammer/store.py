@@ -37,6 +37,7 @@ AGENT_FORMAT = "hammer agent"
 STOP_FORMAT = "hammer stop request"
 DEFAULT_TIME_LIMIT_MINUTES = 120.0
 DEFAULT_CONCURRENCY = 4
+DEFAULT_ALLOW_ALL_TOOLS = True
 DEFAULT_RENEW_AFTER_TURNS = 40
 DEFAULT_RENEW_AFTER_COMPACTIONS = 3
 DEFAULT_AGENT_MESSAGE_LIMIT = 30
@@ -168,6 +169,15 @@ def write_state(path, kind, data):
     temporary = _temporary(path)
     temporary.write_text(json.dumps({"format": kind, "version": VERSION, **data}, indent=2) + "\n", encoding="utf-8")
     _retrying(lambda: os.replace(temporary, path))
+
+
+def try_remove(path):
+    """Remove a file that may safely be left behind. Return whether it is gone."""
+    try:
+        _retrying(lambda: path.unlink(missing_ok=True))
+    except OSError:
+        return False
+    return True
 
 
 def _temporary(path):
@@ -315,7 +325,7 @@ def create_campaign(
     workspace,
     time_limit_minutes=DEFAULT_TIME_LIMIT_MINUTES,
     concurrency=DEFAULT_CONCURRENCY,
-    allow_all_tools=False,
+    allow_all_tools=DEFAULT_ALLOW_ALL_TOOLS,
     renew_after_turns=DEFAULT_RENEW_AFTER_TURNS,
     renew_after_compactions=DEFAULT_RENEW_AFTER_COMPACTIONS,
     agent_message_limit=DEFAULT_AGENT_MESSAGE_LIMIT,
@@ -455,7 +465,8 @@ def open_campaign(home_directory, name):
             )
         ),
         _setting(path, settings, "concurrency", _whole, "a whole number of at least 1"),
-        _setting(path, settings, "allow_all_tools", lambda value: type(value) is bool, "true or false"),
+        # Only a new campaign defaults to full access. Never grant it to an older record by omission.
+        _setting(path, settings, "allow_all_tools", lambda value: type(value) is bool, "true or false", default=False),
         # A campaign made before sessions were renewed has neither of these.
         _setting(path, settings, "renew_after_turns", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_TURNS),
         _setting(path, settings, "renew_after_compactions", _whole, "a whole number of at least 1", DEFAULT_RENEW_AFTER_COMPACTIONS),
@@ -1274,11 +1285,7 @@ def clear_stop(campaign, name):
     A request that cannot be removed now, because another program has the
     file open, does no harm: it names a turn that is over.
     """
-    try:
-        _retrying(lambda: stop_request(campaign, name).unlink(missing_ok=True))
-    except OSError:
-        return False
-    return True
+    return try_remove(stop_request(campaign, name))
 
 
 def ledger(campaign, name):

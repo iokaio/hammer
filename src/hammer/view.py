@@ -40,7 +40,7 @@ DRAIN_LIMIT_BYTES = 16_000_000
 EXCERPT_CHARACTERS = 600
 # The most folders of one directory the chooser lists.
 PLACES_LIMIT = 2000
-ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on")
+ACTIONS = ("send", "note", "retry", "retry-fresh", "release", "renew", "stop", "add", "withdraw", "approve", "decline", "answer", "apply", "keep", "carry-on", "allow-tools")
 # The actions that decide what agents asked for: each is the hammer request command of the same name.
 REQUEST_ACTIONS = ("approve", "decline", "answer", "apply", "keep", "carry-on")
 # Where a change to the configuration is written: the file for every campaign
@@ -146,7 +146,7 @@ def state(campaign):
         "agents": agents,
         # What agents asked for that waits for the operator, the messages held at the limit, and the work they gave each other.
         "requests": requests.summary(campaign),
-        # Shown, never changed, by the page: only hammer campaign allow-tools changes it.
+        # A command or another page may have changed access since this viewer opened.
         "allow_all_tools": store.open_campaign(campaign.home, campaign.name).allow_all_tools,
         # What the page offers when an agent is added.
         "roles": [{"role": role, "title": ROLE_TITLES[role], "pair": role in store.PAIR_ROLES} for role in store.AGENT_ROLES],
@@ -175,6 +175,7 @@ def projects(home, here=None):
                 {
                     "name": name,
                     "workspace": campaign.workspace,
+                    "allow_all_tools": campaign.allow_all_tools,
                     "agents": [agent["name"] for agent in store.agents(campaign)],
                     "engine": bool(holder and holder["running"]),
                     "here": store.place(campaign.workspace) == wanted,
@@ -727,16 +728,19 @@ class Viewer:
             self._thread = None
         self._server.server_close()
 
-    def choose(self, name, workspace=None):
+    def choose(self, name, workspace=None, allow_all_tools=None):
         """Bind this viewer to a campaign: an existing one, or a new one for ``workspace``. Done once."""
         with self._choice:
             if self.campaign is not None:
                 raise store.StoreError(f"this page already shows campaign {self.campaign.name}; run hammer again to open another")
             if workspace:
-                campaign = store.create_campaign(self.home, name, whole_path(workspace))
+                allowed = store.DEFAULT_ALLOW_ALL_TOOLS if allow_all_tools is None else allow_all_tools
+                campaign = store.create_campaign(self.home, name, whole_path(workspace), allow_all_tools=allowed)
                 message = f"Created campaign {name}. Its agents work in {campaign.workspace}."
             else:
                 campaign = store.open_campaign(self.home, name)
+                if allow_all_tools is not None:
+                    campaign = store.change_campaign(campaign, allow_all_tools=allow_all_tools)
                 message = f"Opened campaign {name}."
             self.campaign = campaign
             self.chosen.set()
@@ -896,10 +900,13 @@ class Viewer:
             raise Refused(400, "the change is not readable JSON") from None
         if not isinstance(asked, dict):
             raise Refused(400, "a change is a JSON object")
+        if "allow_all_tools" in asked and type(asked["allow_all_tools"]) is not bool:
+            raise Refused(400, "allow_all_tools must be true or false")
         if path == "/api/campaign":
             if not isinstance(asked.get("name"), str) or not isinstance(asked.get("workspace", ""), str):
                 raise Refused(400, "choosing a campaign names it, and a new one also names its directory")
-            return 200, "application/json", json.dumps({"message": self.choose(asked["name"], asked.get("workspace") or None)}).encode("utf-8"), {}
+            message = self.choose(asked["name"], asked.get("workspace") or None, asked.get("allow_all_tools"))
+            return 200, "application/json", json.dumps({"message": message}).encode("utf-8"), {}
         if self.campaign is None:
             raise Refused(409, "no campaign is chosen yet; choose one on this page first")
         if path == "/api/settings":
@@ -914,7 +921,14 @@ class Viewer:
             if not all(isinstance(asked.get(key, ""), str) for key in ("action", "agent", "text", "role", "set", "tool", "model")) or not counts:
                 raise Refused(400, "a change names an action and an agent, and may carry text, a role, a pair set, a tool, a model, the number of a request and the number of the turn or queued input it is about")
             action, name = asked.get("action", ""), asked.get("agent", "")
-            if action == "add":
+            if action == "allow-tools":
+                allowed = asked.get("allow_all_tools")
+                if allowed is None:
+                    raise Refused(400, "choose full or restricted access")
+                store.change_campaign(self.campaign, allow_all_tools=allowed)
+                message = "Full access" if allowed else "Restricted access"
+                message += " from each agent's next turn."
+            elif action == "add":
                 message = add(self.campaign, name, asked.get("role", ""), asked.get("set", ""), asked.get("tool", ""), asked.get("model", ""))
             elif action == "withdraw":
                 return 200, "application/json", json.dumps(withdraw(self.campaign, name, queued_input)).encode("utf-8"), {}

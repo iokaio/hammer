@@ -283,7 +283,7 @@ class FailureTests(EngineCase):
         script = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read()); sys.stdout.flush(); print('Hooks loaded with 1 error.', file=sys.stderr); print(sys.argv[2], file=sys.stderr)"
         command = lambda probe, request: launch.TurnCommand((sys.executable, "-c", script, str(fixture), cause), request.cwd, {})
 
-        engine.Engine(campaign, probe=stand_in.probe, command=command, report=lambda _line: None, poll_seconds=0.05).run()
+        engine.Engine(campaign, models=stand_in.no_models, probe=stand_in.probe, command=command, report=lambda _line: None, poll_seconds=0.05).run()
 
         result = self.result(campaign, 1)
         self.assertEqual((result["outcome"], result["exit_status"], result["reply"]), ("failed", 0, "I'll read the brief."))
@@ -324,7 +324,7 @@ class FailureTests(EngineCase):
         for argv, expected in (((sys.executable, "-c", "pass", "bad\0argument"), "could not be started: ValueError"), ((str(self.state / "no-such-tool"),), "could not be started")):
             with self.subTest(argv=argv):
                 broken = lambda _probe, request, argv=argv: launch.TurnCommand(argv, request.cwd, {})
-                engine.Engine(campaign, probe=stand_in.probe, command=broken, report=lambda _line: None, poll_seconds=0.05).run()
+                engine.Engine(campaign, models=stand_in.no_models, probe=stand_in.probe, command=broken, report=lambda _line: None, poll_seconds=0.05).run()
                 self.assertEqual(self.blocked(campaign)["outcome"], "failed")
                 self.assertIn(expected, self.blocked(campaign)["reason"])
                 store.retry(campaign, "alpha")
@@ -382,7 +382,7 @@ class FailureTests(EngineCase):
         store.queue(campaign, "alpha", "say: hi")
         lacking = lambda key: stand_in.probe(key, without=("effort",))
 
-        engine.Engine(campaign, probe=lacking, report=lambda _line: None, poll_seconds=0.05).run()
+        engine.Engine(campaign, models=stand_in.no_models, probe=lacking, report=lambda _line: None, poll_seconds=0.05).run()
 
         blocked = self.blocked(campaign)
         self.assertEqual(blocked["outcome"], "refused")
@@ -426,7 +426,7 @@ class FailureTests(EngineCase):
         def interrupted(_key):
             raise KeyboardInterrupt
 
-        engine.Engine(campaign, probe=interrupted, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
+        engine.Engine(campaign, models=stand_in.no_models, probe=interrupted, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
 
         blocked = self.blocked(campaign)
         self.assertEqual((blocked["turn"], blocked["outcome"]), (1, "interrupted"))
@@ -594,7 +594,7 @@ class ProbeTests(EngineCase):
             asked.append(key)
             return stand_in.probe(key)
 
-        running = engine.Engine(campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
+        running = engine.Engine(campaign, models=stand_in.no_models, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
         for text in ("say: one", "say: two", "say: three"):
             store.queue(campaign, "alpha", text)
             running.run()
@@ -607,7 +607,7 @@ class ProbeTests(EngineCase):
         store.add_agent(campaign, "alpha", "main")
         store.queue(campaign, "alpha", "say: hi")
         answers = [providers.Probe(providers.provider("copilot")), stand_in.probe()]
-        running = engine.Engine(campaign, probe=lambda _key: answers.pop(0), command=launch.turn_command, report=lambda _line: None, poll_seconds=0.05)
+        running = engine.Engine(campaign, models=stand_in.no_models, probe=lambda _key: answers.pop(0), command=launch.turn_command, report=lambda _line: None, poll_seconds=0.05)
 
         self.assertEqual(running.run(), ["alpha"])
         self.assertEqual(self.agent(campaign)["blocked"]["reason"], "Copilot is not installed")
@@ -630,7 +630,7 @@ class ProbeTests(EngineCase):
             found = stand_in.probe(key)
             return providers.Probe(found.provider, str(tool), found.version_text, found.version, found.capabilities)
 
-        running = engine.Engine(campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
+        running = engine.Engine(campaign, models=stand_in.no_models, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05)
         store.queue(campaign, "alpha", "say: one")
         running.run()
         tool.write_text("a newer version", encoding="utf-8")
@@ -769,6 +769,39 @@ class LockTests(EngineCase):
 
         store.write_state(campaign.directory / "engine.lock", engine.LOCK_FORMAT, {"pid": pid, "host": host or socket.gethostname(), "started": store.now()})
 
+    def test_an_engine_that_cannot_remove_its_record_lets_go_of_the_campaign_all_the_same(self):
+        campaign = self.campaign()
+        refused = PermissionError("another program has the file open")
+        # A page reads the record as the engine ends: for a moment, and then for as long as the engine tries.
+        for failures in (3, None):
+            with self.subTest(failures=failures):
+                left, remove = [failures], Path.unlink
+
+                def unlink(path, *arguments, **named):
+                    if path.name == "engine.lock" and left[0] != 0:
+                        left[0] = left[0] and left[0] - 1
+                        raise refused
+                    return remove(path, *arguments, **named)
+
+                lock = engine.Lock(campaign)
+                self.addCleanup(lambda lock=lock: lock._handle and store.drop_guard(lock._handle))
+                with unittest.mock.patch.object(Path, "unlink", unlink):
+                    with lock:
+                        self.assertTrue(engine.holder(campaign)["running"])
+                self.assertEqual(lock.path.exists(), failures is None)
+                self.assertFalse((engine.holder(campaign) or {}).get("running"))
+                with engine.Lock(campaign):
+                    pass
+
+        # A failed cleanup must not hide why the engine stopped.
+        problem = RuntimeError("turn failed")
+        with self.assertRaises(RuntimeError) as caught:
+            with unittest.mock.patch.object(Path, "unlink", side_effect=OSError("record is busy")):
+                with engine.Lock(campaign):
+                    raise problem
+        self.assertIs(caught.exception, problem)
+        self.assertFalse(engine.holder(campaign)["running"])
+
     def test_a_second_engine_refuses_and_names_the_holder(self):
         campaign = self.campaign()
         with engine.Lock(campaign):
@@ -859,7 +892,7 @@ class GrantTests(EngineCase):
 
         for text in ("say: one", "say: two"):
             store.queue(campaign, "alpha", text)
-            engine.Engine(campaign, probe=lambda key: stand_in.probe(key, without), command=command, report=lambda _line: None, poll_seconds=0.05).run()
+            engine.Engine(campaign, models=stand_in.no_models, probe=lambda key: stand_in.probe(key, without), command=command, report=lambda _line: None, poll_seconds=0.05).run()
         return campaign, requests
 
     def test_new_and_resumed_turns_are_granted_the_agents_directory_and_the_record_says_so(self):

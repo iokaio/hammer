@@ -46,6 +46,12 @@ stays `9000.42.N` for good: each release adds one to the last number.
   operator a question, answer one, and record a decision in its own ledger.
   hammer queues each as input for the agent it names and tells an agent
   what it refused, and why.
+- The coordinator's guide now lists tool names and suggested models so it
+  can request a pair without running a lookup that needs approval and can
+  end the turn. You still approve each agent and can change either choice.
+- With restricted access every Grok brief warns against shell commands.
+  Grok 1.0.122 cancelled a turn when a command needed approval. The brief
+  tells the agent to use file tools and report any command it still needs.
 - A new agent and a question put to you wait for you. `hammer request
   list`, `show`, `approve`, `decline` and `answer` read and decide them,
   and the page shows each as a card under the reply that made it and in
@@ -62,9 +68,13 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - After 30 messages between agents, hammer holds the next ones until
   `hammer request carry-on` or the button on the page. `hammer campaign
   new --message-limit N` and `hammer campaign limit NAME N` set the number.
-- `hammer campaign allow-tools NAME on` lets a campaign's tools act without
-  asking, and `off` takes it back, from the next turn that starts. The page
-  and `hammer campaign status` show the setting; the page cannot change it.
+- **New campaigns start with full access.** Agents can run commands and
+  change files as you outside the project without confirmation. Codex runs
+  without its sandbox. Choose Restricted or use `hammer campaign new NAME
+  --restricted` to keep each tool's rules. Existing campaigns keep their
+  setting. You can change it when opening a campaign, from the page header
+  or with `hammer campaign allow-tools NAME on|off`. Changes apply from
+  each agent's next turn. SysQ stays restricted.
 - hammer carries two skills written for it, `hammer-coordinator` and
   `hammer-pair`, and gives an agent the one for its role with each turn, as
   a file its brief points to. A coordinator's brief lists the campaign's
@@ -127,6 +137,8 @@ stays `9000.42.N` for good: each release adds one to the last number.
 - Whether an engine is running is read from the lock it holds, so the
   record an engine that was killed leaves behind no longer keeps `hammer`
   and `hammer ask` waiting for an engine that is gone.
+- An engine now releases the campaign even if a reader on Windows keeps
+  its record open while it stops.
 - `hammer ask` for one agent leaves the unread replies of the others for
   an engine that runs them all.
 - Two commands that create a campaign or add an agent of one name at the

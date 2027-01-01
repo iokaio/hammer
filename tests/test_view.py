@@ -581,7 +581,7 @@ class ActionTests(ServerCase):
             asked.append(store.request_stop(self.campaign, "alpha"))
             return stand_in.probe(key)
 
-        engine.Engine(self.campaign, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
+        engine.Engine(self.campaign, models=stand_in.no_models, probe=probe, command=stand_in.command(self.state), report=lambda _line: None, poll_seconds=0.05).run()
 
         self.assertEqual(asked, [1])
         result = engine.read_result(self.campaign, "alpha", 1)

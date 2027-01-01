@@ -32,10 +32,15 @@ hold, and a way through any of them is a vulnerability:
   campaign, no file path is taken from a request.
 - **The choice of a campaign.** Started with no command, hammer's page can
   list the names of the folders inside a directory and start a campaign in
-  one. It is given folder names only and no file's name or contents, it
-  never creates a campaign whose turns may use every tool without
-  confirmation, and both requests are refused once a campaign is chosen. A
-  page opened for one campaign never has them.
+  one. It is given folder names only and no file's name or contents. Both
+  requests are refused once a campaign is chosen. A page opened for one
+  campaign never has them.
+- **Agent access.** An operator can set access when creating or opening
+  a campaign and change it on the page or with `hammer campaign allow-tools`.
+  The page checks the host, origin and token for access changes just as
+  for other actions. Agent request blocks cannot change access. SysQ always runs
+  restricted. Opening a campaign preserves its setting unless the operator
+  changes it. A record without an access setting opens restricted.
 - **The models a tool offers.** The page can ask hammer which models an AI
   tool lists and whether the tool can run turns. hammer then runs that
   tool's own listing and help commands. The request names one of the tools
@@ -61,10 +66,16 @@ it:
 - **The address hammer prints for its page.** It is a key for as long as the
   command runs. Anyone who has the whole address and can run a program on
   the machine can read the campaign and steer its agents. Do not share it.
-- **What an agent does.** An AI tool acts with the permissions you give it.
-  A campaign created with `--allow-all-tools` lets every turn use every
-  tool without confirmation, so an agent can change or delete files and run
-  commands in the workspace and beyond it.
+- **What an agent does.** New campaigns default to **full access**, including
+  those created by `hammer ask`. Your agents can run commands and read,
+  change or delete files anywhere your account can, without confirmation.
+  The workspace is only the starting directory. Codex runs without its
+  sandbox. The checks on request blocks cannot prevent a process running
+  as you from editing hammer's files directly. Use only tools, inputs and
+  projects you trust with that access.
+  Choose **Restricted** or create the campaign with `--restricted` to keep
+  each tool's own rules. Those rules can still permit commands and writes.
+  Changes apply to future turns. They do not revoke a running turn's access.
 - **The AI tools themselves** and the services they talk to. Report those
   problems to their makers.
 

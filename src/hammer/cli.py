@@ -93,6 +93,7 @@ the same, command by command:
   hammer models TOOL                             list model names the tool offers; any other it accepts works too
   hammer config set models.TOOL MODEL            choose the model that tool is asked for
   hammer campaign new NAME --workspace DIR       create a campaign for a directory
+  hammer campaign new NAME --restricted          use the tools' own permissions instead of full access
   hammer agent add NAME AGENT --role coordinator add an agent with a role
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
@@ -173,8 +174,15 @@ DECISIONS_SAID = {
 ALLOW_TOOLS_HELP = (
     "Let the tools of a campaign's turns run commands and change files without asking, or stop letting them. "
     "Nobody can answer a tool's question during a turn, so a tool that must ask refuses the step or gives up the turn. "
-    "With this on, an agent can do on this machine whatever you can. Only this command changes it: the page shows the setting and cannot change it."
+    "Full access is the default for new campaigns. Agents can act as you outside the project and Codex runs without its sandbox. "
+    "Change access here or on the campaign page. SysQ always stays restricted."
 )
+
+
+def _access(campaign):
+    if campaign.allow_all_tools:
+        return f"Full access. Agents can run commands and change files as you outside the project. Codex runs without its sandbox. To restrict: hammer campaign allow-tools {campaign.name} off"
+    return "Restricted. Each tool keeps its own permissions."
 
 
 def _add_show_options(parser):
@@ -215,7 +223,7 @@ def _parser():
         "Open hammer in your browser: choose a campaign or start one in any directory there, and its turns run from here. hammer with no command does the same in a terminal.",
     )
     _add_view_options(start)
-    ask = _add(commands, "ask", "Give an agent input, run its turn and print the reply. In a terminal, a first use asks for what is missing.")
+    ask = _add(commands, "ask", "Give an agent input, run its turn and print the reply. A first use in a terminal can create a campaign with full access. To restrict it, run hammer campaign new NAME --restricted first.")
     ask.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
     ask.add_argument("--file", help="Read the input from this UTF-8 file.")
     ask.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
@@ -291,7 +299,10 @@ def _parser():
     new.add_argument("--workspace", default=".", help="Directory the agents work in (default: the current directory).")
     new.add_argument("--time-limit", type=_positive_number, default=store.DEFAULT_TIME_LIMIT_MINUTES, metavar="MINUTES", help="Longest a turn may run (default: 120).")
     new.add_argument("--concurrency", type=_positive_count, default=store.DEFAULT_CONCURRENCY, help="Most turns running at once (default: 4).")
-    new.add_argument("--allow-all-tools", action="store_true", help="Let turns use every tool without confirmation.")
+    access = new.add_mutually_exclusive_group()
+    access.add_argument("--allow-all-tools", action="store_true", help="Full access (default). Agents can run commands and change files as you outside the project. Codex runs without its sandbox.")
+    access.add_argument("--restricted", dest="allow_all_tools", action="store_false", help="Keep each tool's own permission rules.")
+    new.set_defaults(allow_all_tools=store.DEFAULT_ALLOW_ALL_TOOLS)
     new.add_argument("--renew-turns", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_TURNS, metavar="N", help="Give an agent a fresh session after this many turns (default: 40).")
     new.add_argument("--renew-compactions", type=_positive_count, default=store.DEFAULT_RENEW_AFTER_COMPACTIONS, metavar="N", help="Or after its tool compacted the session this many times (default: 3).")
     new.add_argument("--message-limit", type=_count, default=store.DEFAULT_AGENT_MESSAGE_LIMIT, metavar="N", help=f"{MESSAGE_LIMIT_HELP} (default: {store.DEFAULT_AGENT_MESSAGE_LIMIT}).")
@@ -692,6 +703,7 @@ def _campaign(args):
         )
         print(f"Created campaign {campaign.name} in {campaign.directory}")
         print(f"Its agents work in {campaign.workspace}")
+        print(_access(campaign))
         try:
             store.settle_role(store.configuration_files(home, campaign), store.ROLES[0])
         except store.StoreError as exc:
@@ -1231,6 +1243,7 @@ def _start(args):
             pass
         campaign = viewer.campaign
         print(f"Campaign {campaign.name}: its agents work in {campaign.workspace}")
+        print(_access(campaign))
         holder = engine.holder(campaign)
         if holder and holder["running"]:
             print(f"An engine is already running this campaign (process {holder['pid']}), so this serves the page alone.", flush=True)
@@ -1406,6 +1419,7 @@ def _ask(args):
         _choose_tool_and_model(home, say=say)
         here = Path.cwd().resolve()
         say(f"A campaign is a project: one directory and the agents that work in it. This one is for {here}.")
+        say("New campaigns start with Full access. Agents can run commands and change files as you outside the project. Codex runs without its sandbox. For restricted access, press Ctrl+C and use hammer campaign new NAME --restricted.")
         name = _answer("Name for the campaign", store.suggest_name(here, store.campaigns(home)), lambda value: _problem_of(store.check_name, "campaign", value))
         campaign = store.create_campaign(home, name, str(here))
         say(f"  Created. The command for this: hammer campaign new {name} --workspace {here}")
@@ -1414,6 +1428,7 @@ def _ask(args):
         agent = store.add_agent(campaign, "lead", None, store.ROLES[0])
         say(f"Added the campaign's first agent, lead, as {store.assigned(agent)}: {_chosen(store.assignment(campaign, agent))}. The command for this: hammer agent add {campaign.name} lead --role {store.ROLES[0]}")
     name = _only_agent(campaign, args.to)
+    say(_access(campaign))
     record = store.read_agent(campaign, name)
     if record["status"] == "blocked":
         raise store.StoreError(

@@ -74,9 +74,20 @@ class CampaignTests(StoreCase):
         self.assertEqual((campaign.time_limit_seconds, campaign.concurrency, campaign.allow_all_tools), (1800, 2, True))
         self.assertEqual(store.campaigns(self.home), ["work"])
 
-    def test_defaults_are_two_hours_four_turns_and_no_unconfirmed_tools(self):
+    def test_new_campaigns_default_to_two_hours_four_turns_and_full_access(self):
         campaign = self.campaign()
-        self.assertEqual((campaign.time_limit_seconds, campaign.concurrency, campaign.allow_all_tools), (7200, 4, False))
+        self.assertEqual((campaign.time_limit_seconds, campaign.concurrency, campaign.allow_all_tools), (7200, 4, True))
+        self.assertTrue(store.open_campaign(self.home, "work").allow_all_tools)
+
+    def test_existing_campaigns_keep_restricted_access_even_with_no_recorded_setting(self):
+        campaign = store.create_campaign(self.home, "old", self.workspace, allow_all_tools=False)
+        self.assertFalse(store.open_campaign(self.home, "old").allow_all_tools)
+        path = campaign.directory / "campaign.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        del record["settings"]["allow_all_tools"]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertFalse(store.open_campaign(self.home, "old").allow_all_tools)
+        self.assertNotIn("allow_all_tools", path.read_text(encoding="utf-8"))
 
     def test_names_that_are_not_plain_hyphenated_words_are_refused(self):
         for name in ("Work", "two words", "-lead", "trail-", "a--b", "../up", "", "x" * 65):
@@ -165,7 +176,7 @@ class CampaignTests(StoreCase):
                     with self.assertRaisesRegex(store.StoreError, f"settings.{key} is .* but must be .*left unchanged"):
                         store.open_campaign(self.home, "work")
                     self.assertEqual(path.read_text(encoding="utf-8"), text)
-        for key in ("allow_all_tools", "concurrency", "turn_time_limit_seconds"):
+        for key in ("concurrency", "turn_time_limit_seconds"):
             with self.subTest(missing=key):
                 settings = {name: value for name, value in valid["settings"].items() if name != key}
                 path.write_text(json.dumps({**valid, "settings": settings}), encoding="utf-8")

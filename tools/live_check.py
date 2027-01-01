@@ -7,7 +7,7 @@ commands an operator or a script would type, in a hammer home of its own.
     python tools/live_check.py --model copilot=MODEL --model codex=MODEL ...
 
 Give each tool to check with the model to ask it for, named as the tool
-itself accepts it. Six kinds of check run:
+itself accepts it. Seven kinds of check run:
 
 alone     One campaign for each tool. ``hammer ask`` twice: the second turn
           must recall a word from the first, which shows the session was
@@ -41,6 +41,15 @@ decisions One campaign for each tool, with every agent on it and hammer's own
           reminded as usual, and the fourth waits until the operator applies
           it. The campaigns of the other kinds never ask SysQ, so that they
           check hammer's rules alone.
+pair      Two campaigns for each tool, each with a coordinator alone that may
+          use only the tools its own tool allows without asking. In the
+          words an operator would type, naming a model and a tool and no
+          form, it is asked for a writer and a reviewer: in one campaign as
+          its first input, in the other in a session that has already had a
+          turn. The turn must complete, and both requests must wait for the
+          operator, each with the tool and the model the words name. Claude
+          Code and Antigravity must be installed, and are given no turn
+          unless they are named.
 
 Record what this prints, with each tool's version, in docs/compatibility.rst.
 """
@@ -70,7 +79,7 @@ SEATS = (
 )
 # The agents of the campaign that checks requests; helper is the one the coordinator asks for.
 REQUEST_SEATS = ("lead", "checker", "writer", "reviewer", "helper")
-KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions")
+KINDS = ("alone", "together", "relay", "requests", "mixed", "decisions", "pair")
 WORDS = ("walnut", "copper", "meadow", "lantern", "harbor", "pebble", "violet", "thistle", "ember", "quartz")
 
 
@@ -103,7 +112,7 @@ class Check:
         """Start a campaign in a new empty directory; return that directory. Only a check of SysQ has hammer ask it."""
         workspace = self.home.parent / "work" / name
         workspace.mkdir(parents=True)
-        self.hammer("campaign", "new", name, "--workspace", str(workspace), "--time-limit", str(self.minutes), "--decisions", decisions)
+        self.hammer("campaign", "new", name, "--workspace", str(workspace), "--restricted", "--time-limit", str(self.minutes), "--decisions", decisions)
         return workspace
 
     def turn(self, campaign, agent):
@@ -385,7 +394,7 @@ def requests(check, name, seats, models, words, label):
     detail = f"{time.monotonic() - started:.0f} s; {len(found)} requests read, {len(refused)} refused"
     line("every turn completed", problems, detail)
     for item in refused:
-        print(f"          refused, and the agent was told: request {item['number']} from {item['from']}: {item['reason']}", flush=True)
+        print(f"          refused: request {item['number']} from {item['from']}: {item['reason']}", flush=True)
 
 
 MISTAKES = (
@@ -515,13 +524,78 @@ def decisions(check, name, seats, words, label):
     line("every turn completed", problems, detail)
     for item in found:
         if item["state"] == "refused":
-            print(f"          refused, and the agent was told: {said_of(item)}", flush=True)
+            print(f"          refused: {said_of(item)}", flush=True)
+
+
+PAIR = "Can you add a code writing and review pair of agents using Opus 5.6 and Antigravity Neon to this hammer project to work on the improvements you have recommended?"
+RECOMMEND = "Read the files in this directory and recommend two improvements to them. Change no files."
+PROGRAM = """import sys
+
+
+def total(path):
+    amount = 0
+    for line in open(path):
+        amount = amount + float(line.split(",")[1])
+    return amount
+
+
+print(total(sys.argv[1]))
+"""
+# For each role of the pair, the tool and the part of the model's name that the operator's words name.
+PAIR_WANTED = {"peer-writer": ("claude", "opus-5-6"), "peer-reviewer": ("antigravity", "neon")}
+
+
+def pair(check, tool, model, resumed):
+    """A coordinator asked in an operator's own words for a pair on named models asks hammer for it in that turn."""
+    name = f"pair-{'resumed' if resumed else 'fresh'}-{tool}"
+    workspace = check.campaign(name)
+    (workspace / "totals.py").write_text(PROGRAM, encoding="utf-8", newline="\n")
+    (workspace / "README.md").write_text("# totals\n\nAdds up the second column of a file of comma-separated values.\n", encoding="utf-8", newline="\n")
+    check.hammer("config", "set", "--campaign", name, "roles.coordinator.provider", tool)
+    check.hammer("agent", "add", name, "lead", "--role", "coordinator")
+    problems = []
+    started = time.monotonic()
+    for text in (RECOMMEND, PAIR) if resumed else (PAIR,):
+        check.hammer("agent", "send", name, "lead", text)
+        status, _out, err = check.hammer("run", name, check=False)
+        if status:
+            problems.append(f"hammer run ended with {status}: {_why(err)}")
+            break
+    turn = check.turn(name, "lead")
+    if turn["number"] != (2 if resumed else 1):
+        problems.append(f"lead has had {turn['number']} turns")
+    if turn["outcome"] != "completed":
+        problems.append(f"turn {turn['number']} {turn['outcome']}: {turn['reason'] or 'no reason on record'}")
+    if resumed and check.agent(name, "lead")["sessions"] != 1:
+        problems.append("the second turn did not continue the session of the first")
+    found = json.loads(check.hammer("request", "list", name, "--all", "--json")[1]).get("requests", [])
+    adding = [item for item in found if item["kind"] == "add-agent" and item["turn"] == (2 if resumed else 1)]
+    asked = {}
+    for role, (wanted, part) in PAIR_WANTED.items():
+        mine = [item for item in adding if item["fields"].get("role") == role]
+        if len(mine) != 1:
+            problems.append(f"{len(mine)} requests to add a {role}, not 1")
+            continue
+        asked[role] = mine[0]["fields"]
+        if mine[0]["state"] != "waiting":
+            problems.append(f"the request to add a {role} is {mine[0]['state']}, not waiting: {mine[0].get('reason')}")
+        if asked[role].get("tool") != wanted or part not in (asked[role].get("model") or ""):
+            problems.append(f"the request to add a {role} names {asked[role].get('tool')} with model {asked[role].get('model')}, not {wanted} with {part}")
+    if len(asked) == len(PAIR_WANTED) and len({fields.get("set") or "default" for fields in asked.values()}) != 1:
+        problems.append("the writer and the reviewer are not in one pair set")
+    if len(asked) == len(PAIR_WANTED) and len({fields.get("name") for fields in asked.values()}) != len(asked):
+        problems.append("the writer and the reviewer have one name")
+    detail = "; ".join([f"{time.monotonic() - started:.0f} s", *(f"{role} on {fields.get('tool')} {fields.get('model')}" for role, fields in asked.items())])
+    check.record("pair", f"{tool} ({model}): asked in plain words for a pair on named models, {'in a session that has had a turn' if resumed else 'in its first turn'}", problems, detail)
+    for item in found:
+        if item["state"] == "refused":
+            print(f"          refused: request {item['number']}, of kind {item['kind']}: {item['reason']}", flush=True)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog="Example: python tools/live_check.py --model copilot=claude-sonnet-5.5 --model codex=gpt-6.3-astra")
     parser.add_argument("--model", action="append", default=[], metavar="TOOL=MODEL", help="A tool to check and the model to ask it for. Repeat for each tool.")
-    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all six).")
+    parser.add_argument("--only", choices=KINDS, action="append", help="Run only this kind of check. Repeat for more than one (default: all seven).")
     parser.add_argument("--minutes", type=int, default=10, help="Longest a turn may run (default: 10).")
     parser.add_argument("--home", help="Directory for this check's hammer home and workspaces, kept afterwards (default: a temporary one, removed when every check passes).")
     arguments = parser.parse_args(argv)
@@ -593,6 +667,16 @@ def main(argv=None):
             seats = {agent: working[place % len(working)] for agent, place in order.items()}
             print("  " + ", ".join(f"{agent} on {tool}" for agent, tool in seats.items()))
             decisions(check, "decisions-mixed", seats, [next(words) for _word in range(4)], "mixed")
+
+    if "pair" in kinds:
+        print("A coordinator asked in plain words for a pair on named models")
+        absent = [wanted for wanted, _part in PAIR_WANTED.values() if not providers.locate(known[wanted])]
+        if absent:
+            print(f"Left out, as the words name a tool that is not installed here: {', '.join(absent)}")
+        else:
+            for tool in working:
+                for resumed in (False, True):
+                    pair(check, tool, models[tool], resumed)
 
     failed = [what for _kind, what, problems, _detail in check.results if problems]
     print(f"{len(check.results) - len(failed)} of {len(check.results)} checks passed.")

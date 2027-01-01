@@ -35,8 +35,13 @@ def command(state):
     return build
 
 
-def make_engine(campaign, state, report=None, only=None):
-    return engine.Engine(campaign, probe=probe, command=command(state), report=report or (lambda _line: None), poll_seconds=0.05, only=only)
+def no_models(_key):
+    """Stand in for a machine with no tools installed."""
+    return None
+
+
+def make_engine(campaign, state, report=None, only=None, models=no_models):
+    return engine.Engine(campaign, probe=probe, models=models, command=command(state), report=report or (lambda _line: None), poll_seconds=0.05, only=only)
 
 
 if __name__ == "__main__":

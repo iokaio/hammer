@@ -79,6 +79,7 @@ hammer config set models.TOOL MODEL</pre>
     <h3>1. Choose where to work</h3>
     <p class="where">On the first page, under "A new campaign".</p>
     <p>A campaign is a project: one directory and the agents that work in it. Choose the directory the agents should work in. Pick one repository when the work is in one, or the folder that holds several when the work crosses them. Give the campaign a short name in lower-case words joined by hyphens, and press <strong>Start a campaign</strong>.</p>
+    <p>Check <strong>Agent access</strong> before starting. New campaigns default to full access, including outside the project. Choose <strong>Restricted</strong> to keep each tool's permission rules.</p>
     <p>The page becomes that campaign's page and its header says "Engine running". The engine is what starts turns. It runs for as long as the <code>hammer</code> command does.</p>
   </div>
 
@@ -169,12 +170,9 @@ hammer config set models.TOOL MODEL</pre>
   <p>When an agent repeats itself, forgets a decision or works from an old plan, do not wait for the limit: press <strong>New Session</strong>, which starts a fresh session at the agent's next turn.</p>
 
   <h2 id="permission">What a turn may do</h2>
-  <p>A turn runs with nobody at the tool's keyboard, so the tool cannot stop and ask your permission. What it may do unasked is the tool's own setting, and some tools then refuse to change files or run commands. A turn that was refused something says so in its reply or its output.</p>
-  <p>When turns must change files, you have two choices:</p>
-  <ul>
-    <li>Allow what is needed in the tool's own settings for that directory. This is the narrower choice.</li>
-    <li>Let the campaign's turns use every tool without confirmation: <code>hammer campaign allow-tools NAME on</code> for a campaign that exists, or <code>hammer campaign new NAME --allow-all-tools</code> for a new one. An agent can then do on this machine whatever you can, so do this only in a directory you can restore, such as a repository whose work is committed. <code>hammer campaign allow-tools NAME off</code> takes it back. The hammer page shows the setting at the top and never changes it.</li>
-  </ul>
+  <p><strong>Full access</strong> lets agents run commands and change or delete files wherever your account can, without asking. Codex runs without its sandbox. This is the default for a new campaign.</p>
+  <p><strong>Restricted</strong> leaves each tool's own rules in place. Nobody can answer a permission prompt during a turn, so a step that needs approval can fail or end the turn. Use <code>hammer campaign new NAME --restricted</code> to start this way in a terminal.</p>
+  <p>Existing campaigns keep their setting. Choose access when you open one or press the access button in its header. The commands are <code>hammer campaign allow-tools NAME on</code> for full access and <code>hammer campaign allow-tools NAME off</code> for restricted access. A change applies from each agent's next turn. SysQ always stays restricted.</p>
   <p>A turn may run for 120 minutes unless the campaign was created with another limit. If an agent's card shows that its tool has printed nothing for a long time, press <strong>Stop</strong>, then retry or release the agent.</p>
 
   <h2 id="terminal">From the terminal and from scripts</h2>

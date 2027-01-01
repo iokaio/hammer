@@ -9,6 +9,7 @@ acts. The engine never retries by itself and never changes a model, effort or
 permission to make a turn succeed.
 """
 
+import concurrent.futures
 import os
 import queue
 import socket
@@ -92,9 +93,13 @@ class Lock:
 
     def __exit__(self, *_exception):
         if self._handle is not None:
-            self.path.unlink(missing_ok=True)
-            store.drop_guard(self._handle)
-            self._handle = None
+            try:
+                # A reader can keep the record open on Windows. Once the guard
+                # is free, a record from this host is known to be stale.
+                store.try_remove(self.path)
+            finally:
+                store.drop_guard(self._handle)
+                self._handle = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,11 @@ def reply_lines(campaign, name, number, reply):
 
 def _default_probe(key):
     return providers.probe(providers.provider(key))
+
+
+def _default_models(key):
+    item = providers.provider(key)
+    return providers.offered(item) if providers.locate(item) else None
 
 
 def _excerpt(text):
@@ -186,7 +196,13 @@ def renewal_context(campaign, name, before):
     return "\n".join(lines)
 
 
-def _brief(campaign, name, number, items, context="", guide="", standing=""):
+SHELL_WARNING = (
+    "Run no shell command in this turn. Nobody can approve one here. A command that needs approval ends the turn "
+    "before you can send a reply or make a request."
+)
+
+
+def _brief(campaign, name, number, items, context="", guide="", standing="", warning=""):
     """Return a turn's brief: who the agent is, how it asks hammer for things, what it should know, and its input.
 
     ``guide`` is how the agent asks hammer for something: whole at the
@@ -197,7 +213,16 @@ def _brief(campaign, name, number, items, context="", guide="", standing=""):
         f"# Turn {number} for agent {name} in campaign {campaign.name}",
         "",
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
+        "",
+        f'Work in {campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
+        "The folder containing this brief holds hammer's records, so change nothing there.",
     ]
+    if warning:
+        lines += [
+            "",
+            warning + " Use your file tools to read, search and edit as the task allows. "
+            "If you cannot finish without a command, say which command you need in your reply or report.",
+        ]
     for part in (guide, context, standing):
         if part:
             lines += ["", part]
@@ -298,13 +323,14 @@ def _said(exit_code):
 
 
 class Engine:
-    """Runs one campaign. ``probe``, ``command`` and ``read`` are replaceable for a stand-in tool."""
+    """Runs one campaign. ``probe``, ``models``, ``command`` and ``read`` are replaceable for a stand-in tool."""
 
-    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=_say, poll_seconds=0.2, only=None):
+    def __init__(self, campaign, probe=_default_probe, command=launch.turn_command, read=launch.read_turn, report=_say, poll_seconds=0.2, only=None, models=_default_models):
         self.campaign = campaign
         # The agents whose turns this engine starts; None is every agent.
         self._only = None if only is None else frozenset(only)
         self._probe = probe
+        self._models = models
         self._command = command
         self._read = read
         self._report = report
@@ -325,6 +351,7 @@ class Engine:
         """
         with Lock(self.campaign):
             self._stop.clear()
+            self._offers = None
             self._recover()
             try:
                 while True:
@@ -401,6 +428,12 @@ class Engine:
                 continue
             if name in self._running or agent["status"] != "idle" or not store.inbox(self.campaign, name):
                 continue
+            # Only a coordinator can ask for an agent. Ask the tools together, once per run,
+            # before taking the agent lock so the operator can still withdraw input.
+            if agent.get("role") == "coordinator" and self._offers is None:
+                keys = [item.key for item in providers.PROVIDERS]
+                with concurrent.futures.ThreadPoolExecutor(len(keys)) as pool:
+                    self._offers = dict(zip(keys, pool.map(self._models, keys)))
             started += self._start(name)
         return started
 
@@ -414,15 +447,16 @@ class Engine:
             number = max(store.turn_numbers(self.campaign, name), default=0) + 1
             directory = store.turn_directory(self.campaign, name, number)
             items = store.take_inbox(self.campaign, name, directory / "input")
-            # The configuration is read at each turn, so a change to a role's
-            # tool or model applies from the agent's next turn.
+            # Read both settings once for the brief and the command. The operator can change them between turns.
+            own = store.is_system(agent)
             try:
                 profile, unusable = store.assignment(self.campaign, agent), None
+                allow_all_tools = not own and store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools
             except store.StoreError as exc:
-                profile, unusable = None, str(exc)
+                profile, unusable, allow_all_tools = None, str(exc), False
+            warning = SHELL_WARNING if profile and not allow_all_tools and providers.provider(profile.provider).approval_ends_turn else ""
             # hammer's own agent reads one thing at a time and remembers nothing: every turn of it is a
             # fresh session, in its own directory and never with leave to use every tool.
-            own = store.is_system(agent)
             renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None)
             resume = bool(agent.get("session")) and not renewing and not own
             brief = directory / "brief.md"
@@ -430,7 +464,7 @@ class Engine:
             # How to ask hammer for things is kept beside the agent's turns, and
             # given whole whenever a session starts; a continued session is told where it is.
             guide_file = store.agent_directory(self.campaign, name) / "guide.md"
-            guide = requests.guide(self.campaign, agent)
+            guide = requests.guide(self.campaign, agent, self._offers)
             if not own:
                 store.publish(guide_file, (guide + "\n").encode("utf-8"))
             # How an agent of this role works is a bundled skill. It is written beside the guide, so that
@@ -442,9 +476,14 @@ class Engine:
                 guide = f"How to ask hammer for something, with a request block in your final reply, is in {guide_file}" + (
                     f", and how you work in your role in {method_file}. Read them again if you are not sure." if method else ". Read it again if you are not sure of the form."
                 )
+                if agent.get("role") == "coordinator":
+                    guide += " " + requests.ADD_AGENT_REMINDER
             elif method:
                 guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
-            text = requests.decision_brief(self.campaign, number, items) if own else _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent))
+            if own:
+                text = requests.decision_brief(self.campaign, number, items, warning)
+            else:
+                text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning)
             brief.write_text(text, encoding="utf-8", newline="\n")
             started = store.now()
             agent.update(status="running", turns=number, blocked=None, running={"turn": number, "started": started})
@@ -467,8 +506,7 @@ class Engine:
                 effort=profile.effort,
                 session=session,
                 resume=resume,
-                # Read at each turn: the operator may have changed it since this engine started.
-                allow_all_tools=not own and store.open_campaign(self.campaign.home, self.campaign.name).allow_all_tools,
+                allow_all_tools=allow_all_tools,
                 add_directories=(str(home),) if granted else (),
             )
             command = self._command(probe, request)

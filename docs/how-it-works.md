@@ -157,8 +157,15 @@ without confirmation, and access to further directories:
 
 hammer chooses no model. It offers names to choose from,
 [the tool's own list where it prints one](#which-models-are-offered), and
-uses none that was not chosen. Without a request for it, a turn runs with
-the tool's own default model and permissions.
+uses none that was not chosen. A turn with no model set uses the tool's
+default model.
+
+New campaigns start with **Full access**. For your agents hammer requests
+the option in the fourth column on every turn. They can run commands and
+change or delete files as you, even outside the project, without asking.
+Codex runs without its sandbox. **Restricted** leaves each tool's own rules
+in force. SysQ always runs restricted. An existing campaign keeps its saved
+value and an older record without that value opens restricted.
 
 ### What hammer refuses
 
@@ -202,6 +209,13 @@ stop reason `cancelled` on its `end` record said the turn did not finish.
 The cause was on standard error. hammer records an `end` with a stop reason
 other than `end_turn` as a failed turn. An `end` that names no stop reason
 is still read as finished, because none has been observed to judge it by.
+
+On Grok 1.0.122 even listing a directory from the shell could trigger this
+cancellation. With restricted access hammer tells Grok at the start of
+each turn to avoid shell commands, use its file tools and report any
+command it needs. The brief and the command that starts Grok use the same
+permission setting. SysQ always gets the warning on Grok and still may
+only read the brief and answer.
 
 When the tool ran and the turn failed, the reason quotes the last 400
 characters of what the tool printed to standard error, unless a recorded
@@ -361,7 +375,10 @@ hammer keeps the session's identity and resumes it by that.
 One turn takes everything queued for the agent at that moment, in order. The
 prompt on the command line is one line naming the brief file. The tool runs
 in the campaign's workspace and is granted the agent's directory where it
-documents a way to grant one.
+documents a way to grant one. Each brief names the workspace and tells
+the agent that "this directory" and "the project" mean that folder. It
+asks the agent to leave the records beside the brief alone. SysQ works
+outside the workspace and gets a separate brief.
 
 The engine is the only thing that waits, and it holds no state of its own
 between passes: it reads the files each time, so `hammer agent send` works
@@ -431,8 +448,8 @@ with `hammer agent renew` or `hammer agent retry --new-session`.
 `hammer campaign new` takes other limits with `--renew-turns` and
 `--renew-compactions`.
 
-The brief of that turn opens with what the agent needs to carry on, and no
-model wrote any of it:
+After the opening instructions, the brief gives the agent what it needs
+to carry on. hammer takes these details straight from the records.
 
 - **The original instructions**, word for word: the input of the agent's
   first turn.
@@ -494,6 +511,10 @@ outside its turn.
 The records below are of a real run on Codex 0.180.0 with the model
 `gpt-6.3-astra`. The campaign `notes` has a coordinator, `lead`, and a
 second agent, `checker`. Its workspace holds one file, `README.md`.
+The briefs below predate the workspace instructions and the list of tools
+and models in the coordinator's guide. Today the first brief includes
+that list. Later briefs point to it and warn the coordinator that a
+command to look up a name can end the turn before it makes a request.
 
 **1. You say what you want, in plain words.** You do not write a request:
 the coordinator does.
@@ -899,13 +920,16 @@ still needed." That input is queued once every request of the turn is
 decided, so a refusal in a reply that also asked for an agent reaches the
 agent together with your decision.
 
-This was seen once on a real tool. In an earlier run Claude Code 2.1.358
+In an earlier run Claude Code 2.1.358
 wrote a `note` with two headers of its own invention. hammer refused it
 and carried out the other requests of that reply, and in its next turn
 the agent wrote the note correctly. The guide was then reworded to say
 that a kind has only the headers listed for it, and the runs recorded
 under [What each tool was seen to do](#what-each-tool-was-seen-to-do)
-had no refusal.
+had no refusal. In a separate check of a continued session on Claude
+Code 2.1.358 with `claude-haiku-5-5`, the coordinator left out the empty
+line before the text of a `note`. With SysQ off, hammer refused the note
+and held both `add-agent` requests in the same reply for approval.
 
 ### A task owes a report
 
@@ -1621,8 +1645,8 @@ your own decision is not counted.
 - **Decide for you.** A new agent, and a question put to you, wait until
   you act.
 - **Change a permission, a model or a limit.** There is no kind for it.
-  Whether a campaign's tools act without asking is set only by
-  `hammer campaign allow-tools`, in a terminal.
+  Only the operator can set access, on the page or with
+  `hammer campaign allow-tools`.
 - **Stop, retry or release a turn, or withdraw input.** Those are yours.
 - **Reach hammer from anywhere but the agent's own final reply.** A file
   in the workspace that holds a request block, or a web page an agent
@@ -1715,11 +1739,9 @@ python tools/live_check.py --only requests --only mixed --only decisions --model
 ```
 
 Not seen on a real tool: an agent that stays silent after its reminder,
-a pair that does not agree in three rounds, a request hammer refuses
-since the guide was reworded, an answer of SysQ that hammer's checks set
-aside, a turn of SysQ that fails, a mistake an agent made without being
-told to, messages held at the limit, and any of this in a turn that
-changes files.
+a pair that does not agree in three rounds, an answer of SysQ that
+hammer's checks set aside, a turn of SysQ that fails, messages held at
+the limit, and any of this in a turn that changes files.
 
 ## Watching and steering a campaign
 
@@ -1799,13 +1821,14 @@ words the page uses, and what the page is. It ends with the version, as
 
 ### What the page shows
 
-- **The header** names the campaign, its workspace and its agents, and says
-  whether the campaign's tools ask before they act or act without asking.
-  The page shows that setting and cannot change it:
-  `hammer campaign allow-tools NAME on` or `off` does. Beside it the
+- **The header** names the campaign, its workspace and its agents. Press
+  **Full access · Change** or **Restricted · Change** to change access
+  from each agent's next turn. The same choice is available when starting
+  or opening the campaign and from `hammer campaign allow-tools NAME on`
+  or `off`. Beside it the
   header says what the campaign does with a request hammer cannot read:
   "SysQ reads unclear requests", "SysQ reads unclear requests, and you
-  decide" or "unclear requests are refused". That setting too is shown
+  decide" or "unclear requests are refused". That setting is shown
   and not changed here: `hammer campaign decisions NAME` changes it.
 - **The strip at the top** holds what needs you. When no engine is running
   it says so first, because nothing on the page starts a turn without one,
@@ -1981,7 +2004,8 @@ newest 3,000 lines of a turn and says where the rest are.
 
 A button does what the matching command does and nothing more. The server
 calls the same functions `hammer agent add`, `send`, `withdraw`, `note`,
-`stop`, `retry`, `release`, `renew` and `hammer config set` call, so the
+`stop`, `retry`, `release`, `renew`, `hammer campaign allow-tools` and
+`hammer config set` call, so the
 engine sees a file change exactly as if you had typed the command. The
 reverse holds too: every action of the page has a command, and a test fails
 if the page gains one that the command line lacks. Input sent to an agent that
@@ -2011,9 +2035,9 @@ says so at the top, with the command that starts one.
   carries. That picture is the one thing the server gives without the
   token, because a picture element cannot send one. It is one fixed file
   of the program, named by no request, and the host check still applies.
-- **The page cannot let tools act without asking.** Nothing the page sends
-  changes what a campaign's tools may do without confirmation. Only
-  `hammer campaign allow-tools`, typed in a terminal, does.
+- **The page can grant full access.** The same host, origin and token
+  checks apply as for other changes. Keep the address private. A person
+  who can use it can change access and queue work for your agents.
 - **An agent cannot decide for you.** A request for a new agent and a
   question put to you wait until you act, on the page or with a command.
   No request changes a permission, a model or a limit, and only the blocks
@@ -2032,8 +2056,9 @@ says so at the top, with the command that starts one.
 - **The choice of a campaign takes a directory, and only before a campaign
   is chosen.** Started by `hammer` with no command, the page can ask for the
   names of the folders inside a directory and can start a campaign in one.
-  It is given folder names only: no file is named or read. A campaign it
-  starts never lets turns use every tool without confirmation. Once a
+  The directory listing gives folder names only. Choose access before
+  opening or creating the campaign. New campaigns start with full access
+  unless you select Restricted. Once a
   campaign is chosen, both requests are refused for the rest of that run. A
   page opened by `hammer view` or `hammer run --view` never has them.
 
@@ -2131,7 +2156,10 @@ a tool cannot be asked, because it is not installed or its command fails,
 hammer offers a short list of its own for that tool and says so, with the
 version the names were read from and the reason.
 
-The names are suggestions and nothing else in hammer reads them:
+The coordinator's guide lists the same suggestions for installed tools
+and names the tools missing from this machine. This lets the coordinator
+write an `add-agent` request without running a command to check a name.
+You decide whether to accept or change each suggestion.
 
 - **Any other name can be typed**, and is saved and asked for like a listed
   one. At the terminal's question a plain number picks from the list.
@@ -2387,20 +2415,20 @@ Everything below ran on Windows 11.
 
 | Claim | Evidence |
 | --- | --- |
-| The suite passes | 402 tests on Python 3.12.10 and on Python 3.13.12 |
+| The suite passes | 412 tests on Python 3.12.10 and on Python 3.13.12 |
 | Agents on each of the five tools can ask hammer for everything it lets them | `tools/live_check.py --only requests`, which types hammer's own commands: on Codex 0.180.0, Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122, the nine checks listed under [What each tool was seen to do](#what-each-tool-was-seen-to-do) passed, 45 of 45, with 94 requests read and none refused |
 | A request passes from one tool to another | `tools/live_check.py --only mixed`: one campaign with the coordinator on Codex, the second agent on Copilot, the pair on Claude Code and Antigravity, and the agent the coordinator asked for on Grok; 9 of 9 checks passed |
 | SysQ reads what hammer cannot, on each of the five tools | `tools/live_check.py --only decisions`: on Codex 0.180.0, Copilot 1.0.125, Claude Code 2.1.358, Antigravity 1.6.7 and Grok 1.0.122, with SysQ on the same tool as the agents, the five checks listed under [What each tool was seen to do](#what-each-tool-was-seen-to-do) passed, 25 of 25, and 5 of 5 in a campaign whose agents and SysQ ran on four different tools. 15 readings of SysQ were taken on the single tools and 3 in the mixed campaign, and no request was refused |
-| hammer asks SysQ, checks its answer and falls back as described | `SysQTests`, `KeptNameTests`, `SysQCommandTests`, `OwedTwiceTests` and `NumberTests` in `tests/test_requests.py`, 28 tests with scripted agents: a wrong header and a report in plain words read and carried out, a reading that waits in `suggest` and is applied or kept, new work that waits in `apply`, each check on an answer failing in turn (no answer, verdict `none`, a changed kind, a name or a line the agent did not write, a request the agent may not make), a failed turn of SysQ, a blocked SysQ, the setting `off`, an engine stopped between the steps, a reminder not sent twice, a number written in other than plain digits, the name and the role refused for an agent of yours, and the commands |
+| hammer asks SysQ, checks its answer and falls back as described | `SysQTests`, `KeptNameTests`, `SysQCommandTests`, `OwedTwiceTests` and `NumberTests` in `tests/test_requests.py`, 29 tests with scripted agents: restricted access for SysQ on Grok, a wrong header and a report in plain words read and carried out, a reading that waits in `suggest` and is applied or kept, new work that waits in `apply`, each check on an answer failing in turn (no answer, verdict `none`, a changed kind, a name or a line the agent did not write, a request the agent may not make), a failed turn of SysQ, a blocked SysQ, the setting `off`, an engine stopped between the steps, a reminder not sent twice, a number written in other than plain digits, the name and the role refused for an agent of yours, and the commands |
 | The page shows SysQ and its readings | Driven in Chrome 159 against a campaign run by the stand-in tool and set to `suggest`, 23 checks, which `docs/compatibility.rst` lists: the strip, the header, the card of a reading with the block as written, Apply and Keep as written and their commands, the way to SysQ's turn, SysQ's steering with Send off, a note saved, and no script error |
-| hammer reads, checks, holds, carries out and refuses requests as described | `tests/test_requests.py`, 37 tests with scripted agents: every kind, the refusals, a block quoted as an example, a reply read twice, a report carried out twice, carrying on stopped partway, a task reminded and then silent, a failed turn told to whoever gave the task, a pair that agrees, one that is sent back and one that does not agree in three rounds, the limit and carrying on, approval with another tool, a decline and an answer. `RequestCommandTests` in `tests/test_commands.py` covers the commands and that each page action has one |
+| hammer reads, checks, holds, carries out and refuses requests as described | `tests/test_requests.py`, 41 tests covering the guide, the workspace named in each brief, access restrictions, every kind, the refusals, a block quoted as an example, a reply read twice, a report carried out twice, carrying on stopped partway, a task reminded and then silent, a failed turn told to whoever gave the task, a pair that agrees, one that is sent back and one that does not agree in three rounds, the limit and carrying on, approval with another tool, a decline and an answer. `RequestCommandTests` in `tests/test_commands.py` covers the commands and that each page action has one |
 | The page shows requests and decides them | Driven in Chrome 159 against a campaign run by the stand-in tool, 59 checks, which `docs/compatibility.rst` lists: the strip, the cards, approval, decline and answer by pointer and by keyboard, a refused decision said in the card, the tool and model of a new agent, held messages and "Let the agents carry on", the Work list, a pair finishing, the files a brief points to, 375 pixels and 400% zoom, no script error and no request leaving the machine |
 | A reply opens in full and closes again, and a turn's input opens on everything hammer sent | Driven in Chrome 159: 37 checks, which `docs/compatibility.rst` lists. `hammer agent show --sent` and what `/api/turn` carries are tested in `tests/test_commands.py` and `tests/test_view.py` |
 | What Grok says keeps its spaces, and its messages are set apart | `tests/test_launch.py` and `tests/test_view.py`, on records shaped as Grok 1.0.122 printed them in a turn of three messages. The corrected readers were run over that turn's record: the three messages read as three lines with their spaces, and the reply had a blank line between messages. Not repeated as a live turn |
 | The output has the right-hand column, and steering is three lines | Driven in Chrome 159: 52 checks, which `docs/compatibility.rst` lists |
 | A fifth review covered the given-up turn and the rebuilt column | Codex 0.180.0 on `gpt-6.3-astra`, run read-only on the change before the column was committed: 1 defect to fix first, in when a failed turn's reason quotes the tool's error output, 10 more and 3 suggestions. Thirteen were acted on, with tests in `tests/test_engine.py` and `tests/test_launch.py` and the browser checks above. The fourteenth, browser checks that repeat themselves, was left: they need a browser driver, which the repository does not carry |
 | A sixth review covered the whole repository, on another tool | Antigravity 1.6.7 on `gemini-4-neon-high`, as an agent of a hammer campaign whose workspace was this repository, in one read-only turn of nearly ten minutes: 25 findings. Each was checked against the code. 21 were acted on, with tests for each change to the program: one reminder for an agent with several tasks where the second was lost, a line that begins with inline code no longer hiding the request after it, the short commands no longer counting SysQ, SysQ's text held to whole lines of the reply, what is queued for a failed SysQ taken back, a session that is not text, a running engine read from its lock and not from a record a killed engine left, an engine for one agent leaving other agents' replies unread, two creations of one name, Ctrl+C at a question, `hammer start` keeping its page when another engine has the campaign, a NUL in a path, a message Grok is still printing, and eight passages of the documents and help. Four were not taken: a change to how a process group is ended on Linux and macOS, which cannot be run here; a lock for two skill installations at once; the questions of a first `hammer ask`, which are put only when standard output is a terminal; and a tidying of how roles are looked up |
-| A turn the tool gave up is recorded as failed, with the cause | `tests/fixtures/grok-1.0.122-cancelled-turn.jsonl`, recorded on Grok 1.0.122 from a turn whose tool call needed approval, read by `tests/test_launch.py` and `tests/test_view.py`; the engine's reason by `tests/test_engine.py` with the stand-in tool. Not repeated as a live turn through the engine |
+| A turn the tool gave up is recorded as failed, with the cause | `tests/test_launch.py` and `tests/test_view.py` read `tests/fixtures/grok-1.0.122-cancelled-turn.jsonl`. In a live check before the change to the brief, the engine recorded that Grok 1.0.122 cancelled a turn because a directory listing needed approval. |
 | An old interpreter is refused in one sentence | Run on Python 3.9 and 3.11, including from `hammer.pyz` |
 | The single file runs and carries the skills | `python dist/hammer.pyz doctor`; `SingleFileTests` installs skills from inside the archive |
 | A Copilot turn runs and resumes | Live on 1.0.125 through `launch`: the resumed turn kept the session and recalled the first turn |
@@ -2417,6 +2445,7 @@ Everything below ran on Windows 11.
 | The engine names every failure | A stand-in tool run as a real child process fails, prints nothing, hangs, cannot start, reports another model, reports another session and reports no session; each leaves the agent blocked with the reason (`tests/test_engine.py`) |
 | A tool that hangs, or whose engine is killed, is ended with everything it started | `FailureTests` in `tests/test_engine.py`, on Windows, with the job and with the job refused |
 | An engine that stops at any point loses no block, session or input | `RecoveryTests` in `tests/test_engine.py` put the files in the state each stopping point leaves |
+| An engine releases its campaign even if a reader keeps its record open | `LockTests` in `tests/test_engine.py` cover a short delay, a record that cannot be removed and an exception in the engine. A separate check on Windows held the file open for 120 ms while the engine stopped. |
 | Senders and the engine working at once never share an input number or lose an input | `AgentTests` in `tests/test_store.py`, six senders and a consumer |
 | A fresh session is given the records | `RenewalTests` in `tests/test_engine.py`, against the stand-in tool |
 | Each role's turns ask for the tool and model the file sets, and a change applies from the next turn | `tests/test_roles.py`: one tool with a model per role, a campaign's own values, a changed model in the same session, a changed tool in a fresh session, and a role with no model refused |
@@ -2441,19 +2470,18 @@ Everything below ran on Windows 11.
 | Copilot loads skills hammer installed | `copilot skill list` on 1.0.125 showed them enabled in a project |
 | Nothing shipped depends on Orca or Node.js | `tests/test_independence.py` scans every file under `src/hammer` |
 
-Each live check used a short prompt and the tool's default permissions.
+The request checks used each tool's own permissions. In a separate
+[full access check](compatibility.rst#full-access), a coordinator on
+each of the five tools ran commands and wrote a file. Claude Code and
+Grok first wrote it beside the brief. Once the brief named the workspace,
+both wrote it there. All five coordinators called a tool to read
+`method.md`.
 
 Not verified:
 
 - **Python 3.14.5.** It is not installed here. The suite has not run on it.
-- **Permissions.** No live turn used the option that runs every tool without
-  confirmation, so `hammer campaign allow-tools NAME on` has been seen only
-  in the command each tool is then started with, which the suite checks.
-  No live turn changed a file. Live Codex turns ran
-  commands that only read, which Codex allows by default. A real agent turn
-  that changes files needs more: a headless Copilot turn denies any tool use
-  that no rule allows. What Claude Code, Antigravity and Grok deny by
-  default in a headless turn has not been looked at.
+- **Restricted access.** The checks did not establish every command or
+  file operation that each tool allows under its own rules.
 - **Real work on three of the tools.** The live turns of Copilot, Claude
   Code and Grok were short: recall a word, repeat a word, pass a request.
   Codex and Antigravity have each done a long turn through hammer, and
@@ -2465,10 +2493,10 @@ Not verified:
 - **A pair doing real work.** The live pairs passed a word back and forth.
   No pair of two models has written and reviewed a change to files through
   hammer, and all agents share one directory.
-- **Silence, disagreement, the limit and a refusal on a real tool.** Each is
+- **Silence, disagreement and the limit on a real tool.** Each is
   driven in the suite with scripted agents. On real tools no agent stayed
-  silent after its reminder, no pair failed to agree, no message was held
-  at the limit, and since the guide was reworded no request was refused.
+  silent after its reminder, no pair failed to agree and no message was
+  held at the limit.
 - **SysQ on mistakes nobody asked for, and SysQ going wrong.** In the
   live check each agent was told which mistake to make. How often a real
   agent writes an unclear request, and how well SysQ reads one it was not
@@ -2476,10 +2504,8 @@ Not verified:
   the checks that set an answer aside, a failed turn of SysQ and a
   blocked SysQ have run only with scripted agents. A reply written to
   mislead SysQ has been tried only in the suite.
-- **Whether each tool's agent reads the skill of its role.** The brief
-  tells a coordinator to read `method.md`. Codex 0.180.0's record of the
-  turn shows the command that read it. The records of the other four were
-  not examined for it.
+- **Whether pair members read their method.** The check of calls to read
+  `method.md` covered coordinators only.
 - **The engine on other platforms.** It has run live on Windows only. Linux
   and macOS are not observed.
 - **The terminal questions of a first `hammer ask`.** It asks for a tool, a
@@ -2534,8 +2560,10 @@ python dist\hammer.pyz doctor             # the single file gives the same answe
 To run small real turns on the tools you have, alone and together, name each
 tool with a model it accepts. This uses each tool's account. `--only
 requests` and `--only mixed` run only the checks of what agents ask hammer
-for, and `--only decisions` only the check of what SysQ makes of a
-request hammer cannot read:
+for. Use `--only decisions` to check what SysQ makes of a request hammer
+cannot read. With Claude Code and Antigravity installed, `--only pair`
+checks whether a coordinator asks for both members of a pair on the
+specified models, in a new session and in a continued one.
 
 ```powershell
 python tools/live_check.py --model copilot=THE-MODEL-NAME --model codex=THE-MODEL-NAME

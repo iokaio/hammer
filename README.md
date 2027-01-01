@@ -6,6 +6,12 @@ command-line tool that is already there, such as GitHub Copilot CLI. It uses
 only the Python standard library and depends on no other orchestration
 product: it does not use, call or require Orca or Node.js.
 
+**New campaigns start with full access.** Agents can run commands and
+change or delete files anywhere your account can, including outside the
+project, without asking. Codex runs without its sandbox. To keep each
+tool's permission rules, choose **Restricted** before starting the campaign
+or use `hammer campaign new NAME --restricted` before your first `hammer ask`.
+
 The goal is the working method of the peer skills: a coordinator you talk to,
 which assigns planning pairs and implementation pairs and is replaced by a
 fresh successor before its context degrades. The
@@ -223,9 +229,10 @@ task given under a name that is not a task name. On every tool SysQ read
 the first two and hammer carried them out, found nothing in the third so
 that the agent was reminded as usual, and read the fourth, which waited
 until it was applied. The same ran in one campaign with SysQ on another
-tool than the agents it read. Not seen on a real tool: a mistake an agent
-made without being told to, and an answer of SysQ that hammer's checks
-set aside. The suite drives those checks with scripted agents.
+tool than the agents it read. Two things remain unverified on a real tool.
+One is SysQ reading a mistake an agent made without being told to.
+The other is an answer of SysQ that hammer's checks set aside. The suite
+drives those checks with scripted agents.
 
 Not yet built: a worktree for each pair, so all agents of a campaign work
 in the one directory; the independent positions a pair takes before its
@@ -379,11 +386,17 @@ between agents hammer holds the next ones until
 `hammer request carry-on`; `hammer campaign limit NAME N` sets another
 number.
 
-A tool in a turn cannot ask you for permission, so by default an agent can
-read and cannot change files or run every command.
-`hammer campaign allow-tools NAME on` lets the campaign's tools act without
-asking, and `off` takes it back. Only that command changes it: the page
-shows the setting and cannot.
+Existing campaigns keep their saved access. A campaign with no recorded
+setting opens restricted. Choose access when you open the campaign or use
+the access button at the top of the page. In a terminal, use
+`hammer campaign allow-tools NAME off` for restricted access or
+`hammer campaign allow-tools NAME on` for full access. Changes apply to
+each agent's next turn. SysQ always stays restricted.
+
+A restricted turn cannot ask you for permission. Grok 1.0.122 cancelled
+a turn when even a directory listing needed approval. In restricted
+campaigns hammer tells Grok to use file tools and report any shell command
+it needs.
 
 ### When hammer cannot read a request
 
@@ -473,7 +486,7 @@ hammer config init                             # write a config.toml to fill in;
 hammer config show [CAMPAIGN]                  # the tool and model each role uses
 hammer config set KEY VALUE [--campaign NAME]  # for example roles.coordinator.model
 hammer config unset KEY [--campaign NAME]
-hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--allow-all-tools]
+hammer campaign new NAME --workspace DIR [--time-limit MINUTES] [--concurrency N] [--restricted | --allow-all-tools]
                                                #   [--renew-turns N] [--renew-compactions N] [--message-limit N]
                                                #   [--decisions off|suggest|apply]
 hammer campaign list

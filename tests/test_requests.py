@@ -11,7 +11,7 @@ from pathlib import Path
 
 import stand_in
 
-from hammer import cli, engine, requests, skills, store, view
+from hammer import cli, engine, providers, requests, skills, store, view
 
 CONFIG = '[defaults]\nprovider = "copilot"\n\n[models]\ncopilot = "model-a"\ncodex = "model-c"\n'
 
@@ -129,6 +129,15 @@ class RequestCase(unittest.TestCase):
 
 
 class AddingAgentTests(RequestCase):
+    def test_an_agent_cannot_change_access_even_in_a_full_access_campaign(self):
+        for allowed in (True, False):
+            with self.subTest(allowed=allowed):
+                self.assertIs(store.open_campaign(self.home, "work").allow_all_tools, allowed)
+                self.send(says(block("allow-tools", "off" if allowed else "on")))
+                self.assertEqual(requests.listing(self.campaign)[-1]["state"], "refused")
+                self.assertIs(store.open_campaign(self.home, "work").allow_all_tools, allowed)
+                store.change_campaign(self.campaign, allow_all_tools=False)
+
     def test_a_coordinator_asks_for_an_agent_and_nothing_is_added_until_the_operator_approves(self):
         self.send(says("I will use a writer.", block("add-agent", "Writes the fixes.", name="impl-a", role="peer-writer", tool="codex", model="model-x")))
 
@@ -598,6 +607,71 @@ class BriefTests(RequestCase):
         self.assertIn(f"How to ask hammer for something, with a request block in your final reply, is in {directory / 'guide.md'}, and how you work in your role in {directory / 'method.md'}. Read them again if you are not sure.", later)
         self.assertIn("Tasks you gave:\n- fix-a: silent, with impl-a", later)
 
+    def test_a_coordinator_is_told_every_tool_and_the_models_offered_so_that_it_looks_nothing_up(self):
+        asked = []
+
+        def models(key):
+            """Two tools are installed here: one that lists its models, and one hammer suggests names for."""
+            asked.append(key)
+            found = {"claude": (("claude-opus-5-6", "claude-haiku-5-5"), False), "antigravity": (("gemini-4-neon-high", "gemini-4-neon-low"), True)}.get(key)
+            return providers.Models(providers.provider(key), found[0], listed=found[1]) if found else None
+
+        self.worker()
+        for name in ("lead", "impl-a"):
+            store.queue(self.campaign, name, "say: one")
+        stand_in.make_engine(self.campaign, self.state, models=models).run()
+        store.queue(self.campaign, "lead", "say: two")
+        stand_in.make_engine(self.campaign, self.state, models=models).run()
+
+        guide = (store.agent_directory(self.campaign, "lead") / "guide.md").read_text(encoding="utf-8")
+        self.assertIn(guide.strip(), self.brief("lead", 1))
+        self.assertIn("- claude: claude-opus-5-6, claude-haiku-5-5", guide)
+        self.assertIn("- antigravity: gemini-4-neon-high, gemini-4-neon-low", guide)
+        self.assertIn("Not installed here: codex, copilot, grok.", guide)
+        # A continued session may have read an older guide, so each of its briefs says this too.
+        for text in (guide, self.brief("lead", 2)):
+            self.assertIn("Run no command and read no file of hammer's to learn more", text)
+        # Only a coordinator may ask for an agent, so only it is told, and only its turns have the tools asked.
+        self.assertNotIn("claude-opus-5-6", self.brief("impl-a", 1))
+        self.assertEqual(sorted(asked), sorted([item.key for item in providers.PROVIDERS] * 2))
+
+    def test_an_agent_whose_tool_ends_the_turn_at_a_refused_command_is_told_so_in_every_brief(self):
+        warning = "Run no shell command in this turn."
+        store.change_campaign(self.campaign, allow_all_tools=False)
+        self.worker()
+        (self.campaign.directory / "config.toml").write_text('[roles.coordinator]\nprovider = "grok"\nmodel = "model-g"\n', encoding="utf-8")
+        for text in ("say: one", "say: two"):
+            store.queue(self.campaign, "impl-a", text)
+            self.assertEqual(self.send(text), [])
+        self.assertEqual(engine.read_result(self.campaign, "lead", 2)["reply"], "turn 2: say: two")
+        # A first brief and a continued session's: the tool cancels the turn, so the agent would never learn it otherwise.
+        for number in (1, 2):
+            brief = self.brief("lead", number)
+            self.assertIn(warning, brief)
+            self.assertLess(brief.index(warning), brief.index("## Input "))
+            # Copilot answers a refused command with an error and goes on, so its agents may try one.
+            self.assertNotIn(warning, self.brief("impl-a", number))
+        # The next turn follows the operator's change to the campaign.
+        store.change_campaign(self.campaign, allow_all_tools=True)
+        self.assertEqual(self.send("say: three"), [])
+        self.assertNotIn(warning, self.brief("lead", 3))
+        for number in (1, 2, 3):
+            command = store.read_state(store.turn_directory(self.campaign, "lead", number) / "command.json", engine.COMMAND_FORMAT)
+            self.assertEqual(command["requested"]["allow_all_tools"], number == 3)
+
+    def test_every_brief_says_which_directory_the_work_is_in(self):
+        self.worker()
+        for text in ("say: one", "say: two"):
+            store.queue(self.campaign, "impl-a", text)
+            self.send(text)
+        # The brief lies in hammer's records, and an agent told of "this directory" would otherwise take it for that one.
+        for name in ("lead", "impl-a"):
+            for number in (1, 2):
+                opening = self.brief(name, number).split("## ")[0]
+                self.assertIn(f"Work in {self.campaign.workspace}", opening)
+                self.assertIn('"this directory" and "the project"', opening)
+                self.assertIn("hammer's records, so change nothing there", opening)
+
     def test_a_coordinator_and_a_pair_are_pointed_to_the_method_of_their_role_and_others_are_not(self):
         self.worker("impl-a", "peer-writer")
         self.worker("impl-b", "peer-reviewer")
@@ -655,10 +729,10 @@ class PageTests(RequestCase):
         self.assertEqual((found["passed"], found["held"], found["holding"], found["limit"]), (2, 0, [], 30))
         self.assertEqual(found["questions"], [3])
         self.assertEqual([(task["name"], task["by"], task["with"], task["state"]) for task in found["tasks"]], [("parse-dates", "lead", "impl-a", "open")])
-        self.assertIs(state["allow_all_tools"], False)
-        store.change_campaign(self.campaign, allow_all_tools=True)
+        self.assertIs(state["allow_all_tools"], True)
+        store.change_campaign(self.campaign, allow_all_tools=False)
         # The setting is read again each time: a command may have changed it since the page was opened.
-        self.assertIs(view.state(self.campaign)["allow_all_tools"], True)
+        self.assertIs(view.state(self.campaign)["allow_all_tools"], False)
 
     def test_a_turn_shows_each_request_as_a_line_in_the_reply_and_a_card_under_it(self):
         long = "Fix the date parser. " * 60
@@ -729,12 +803,13 @@ class PageTests(RequestCase):
 
         self.assertEqual((status, answer), (200, {"message": "Approved request 1: impl-a was added as peer-writer of pair set default, on codex with model model-x. lead is told in its next turn."}))
         self.assertEqual(post({"action": "carry-on"})[0], 200)
-        # Nothing the page can send changes what tools may do or how many messages may pass.
-        for action in ("allow-tools", "limit"):
-            with self.subTest(action=action):
-                status, answer = post({"action": action, "agent": "lead", "text": "on"})
-                self.assertEqual(status, 400, answer)
-                self.assertIn("unknown action", answer["error"])
+        self.assertEqual(post({"action": "limit", "text": "on"})[0], 400)
+        change = {"action": "allow-tools", "allow_all_tools": False}
+        self.assertEqual(post(change, token=None)[0], 403)
+        for bad in (None, "false", 0, 1):
+            self.assertEqual(post(dict(change, allow_all_tools=bad))[0], 400)
+        self.assertTrue(store.open_campaign(self.home, "work").allow_all_tools)
+        self.assertEqual(post(change)[0], 200)
         self.assertIs(store.open_campaign(self.home, "work").allow_all_tools, False)
 
 
@@ -818,6 +893,18 @@ class SysQTests(RequestCase):
         store.note(self.campaign, "sys-q", "Read result as outcome.")
         self.assertIn("## What the operator wants of you", requests.decision_brief(self.campaign, 2, []))
         self.assertIn("Read result as outcome.", requests.decision_brief(self.campaign, 2, []))
+
+    def test_sysq_on_grok_is_warned_even_when_the_campaign_allows_all_tools(self):
+        (self.campaign.directory / "config.toml").write_text('[roles.sys-q]\nprovider = "grok"\nmodel = "model-g"\n', encoding="utf-8")
+        self.assertTrue(self.campaign.allow_all_tools)
+        self.given(WRONG_HEADER)
+        self.script("sys-q", decision(2, "none", "Nothing."))
+        self.assertEqual(self.send("Have the rounding fixed."), [])
+        directory = store.turn_directory(self.campaign, "sys-q", 1)
+        brief = (directory / "brief.md").read_text(encoding="utf-8")
+        self.assertIn("Run no shell command in this turn.", brief.split("## What hammer asks in this turn")[0])
+        self.assertNotIn(f"Work in {self.campaign.workspace}", brief)
+        self.assertFalse(store.read_state(directory / "command.json", engine.COMMAND_FORMAT)["requested"]["allow_all_tools"])
 
     def test_a_reply_that_reports_in_plain_words_is_read_as_the_report_it_owed(self):
         self.given("Rounded once, after summing. The suite passes.\n\nThat is the task done.")

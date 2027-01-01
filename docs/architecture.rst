@@ -29,8 +29,9 @@ What exists
     is offered in its own order. Where it has none, or the command fails,
     a short list kept beside the provider is offered, with the version it
     was read from and the reason the tool's own list is not shown. These
-    are suggestions for the operator to choose from. Nothing else in hammer
-    reads them: a turn asks for the model that was set, whatever it is.
+    are suggestions for the operator to choose from. The coordinator's guide
+    uses them for new agent requests. A turn asks for the model that was set,
+    whatever it is.
 
 ``launch``
     Builds the command for one headless turn and reads what the turn printed.
@@ -104,6 +105,13 @@ What exists
     model other than the one requested, leaves the agent blocked with the
     reason until the operator retries or releases it. The engine never
     retries by itself and never changes a model, effort or permission.
+
+    The engine reads the campaign's permission setting once for both the
+    brief and the launch. Grok 1.0.122 ended a turn when a shell command
+    needed approval. The provider records this behavior so every Grok
+    brief with restricted access warns against shell commands, even
+    in a continued session. SysQ always runs with restricted access
+    and gets the warning on Grok along with its rule to take no action.
 
     A turn's result file is the authority on how the turn ended; the agent's
     state is derived from it by one step that can be repeated, so an engine
@@ -183,6 +191,16 @@ What exists
     reads no file. Choosing binds the view to one campaign for the rest of
     that run, and both requests are refused from then on. A view started
     for a campaign never has them.
+
+    A new campaign defaults to full access, including one created by
+    ``hammer ask``. This lets agents run commands and change files as the
+    operator outside the workspace without confirmation and disables the
+    Codex sandbox. ``hammer campaign new NAME --restricted`` leaves the
+    tool's own rules in place. The chooser shows the stored access of each
+    existing campaign, treating an absent value as restricted. An explicit
+    change on opening is written before the viewer starts the engine.
+    The page's access control and ``hammer campaign allow-tools`` both
+    use ``store.change_campaign``. No agent request can change access.
 
     A second page, the tutorial, is reading matter in one file. It runs no
     script, asks the server for nothing and says nothing of any campaign,
@@ -272,6 +290,14 @@ command, so a tool that must ask refuses the step or gives up the turn. A
 reply needs no permission. Only the blocks of the final reply count, never
 text in a file or in a tool's output, so a document an agent reads cannot
 ask hammer for anything.
+
+Before the first coordinator turn of a run, the engine collects the model
+lists for installed tools in parallel, outside the agent lock. It reuses
+those lists for every coordinator in the run. The guide gives the accepted
+tool names, marks missing tools and lists the model suggestions. A resumed
+brief points back to the guide and repeats the warning against running a
+command to check names. A pair takes two ``add-agent`` blocks with the
+same set, each subject to operator approval.
 
 What a request may do is narrow. Adding an agent, and a question put to the
 operator, wait for the operator. A task, a report, a question to another

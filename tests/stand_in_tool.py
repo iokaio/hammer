@@ -1,7 +1,7 @@
 """A stand-in AI tool: a real child process that behaves as its brief directs.
 
-It prints the same JSON lines as a headless Copilot turn or, when started with
-``--format codex``, as a headless Codex turn. A line in the brief
+It prints JSON lines for a headless Copilot, Codex or Grok turn, chosen
+with ``--format``. A line in the brief
 of the form ``stand-in: <directive>`` makes it fail, give the turn up while
 exiting cleanly, print nothing, hang,
 pause, wait until other turns have started, report compactions, report
@@ -48,6 +48,17 @@ FORMATS = {
         "fail": lambda session, message: [{"type": "turn.failed", "error": {"message": message}}],
         "reply": lambda reply, model: [{"type": "item.completed", "item": {"type": "agent_message", "text": reply}}],
         "end": lambda session: [{"type": "turn.completed"}],
+    },
+    # Grok reports the session only at the end of the turn.
+    "grok": {
+        "start": lambda session: [{"type": "available_commands", "tools": ["read_file", "run_terminal_command"]}],
+        "call": lambda command: [
+            {"type": "tool_call", "toolCallId": "call-1", "toolName": "run_terminal_command", "rawInput": {"command": command}},
+            {"type": "tool_call_update", "toolCallId": "call-1", "status": "completed"},
+        ],
+        "fail": lambda session, message: [{"type": "error", "message": message}],
+        "reply": lambda reply, model: [{"type": "text", "data": reply}],
+        "end": lambda session: [{"type": "end", "stopReason": "end_turn", **({"sessionId": session} if session else {})}],
     },
 }
 
