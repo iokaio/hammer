@@ -48,8 +48,8 @@ You need:
 | The `src/hammer` folder | `python -m hammer`, from the folder that contains `hammer` |
 | hammer installed with `pip` | `hammer` |
 
-Download `hammer.pyz` from
-[release 9000.42.1](https://github.com/iokaio/hammer/releases/tag/9000.42.1).
+Download `hammer.pyz` from [hammer.ioka.io](https://hammer.ioka.io) or the
+[latest release](https://github.com/iokaio/hammer/releases/latest).
 To make the file yourself on a machine that has this repository, run
 `python tools/build_pyz.py`. It writes `dist/hammer.pyz`, which you copy to
 the other machine.

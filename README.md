@@ -20,7 +20,8 @@ before giving agents work.
 
 ## Start here
 
-1. Download `hammer.pyz` from [release 9000.42.1](https://github.com/iokaio/hammer/releases/tag/9000.42.1).
+1. Download `hammer.pyz` from [hammer.ioka.io](https://hammer.ioka.io) or
+   the [latest release](https://github.com/iokaio/hammer/releases/latest).
    For a source build, run `python tools/build_pyz.py` from the repository
    root and use `dist/hammer.pyz`.
 2. Put the file in its own folder outside your project. The default data

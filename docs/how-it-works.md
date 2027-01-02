@@ -73,7 +73,7 @@ replaces, so each must be adapted to hammer's requests first.
 ![Building one file on a development machine, copying it to the locked-down machine, and installing skills from it](diagrams/02-deployment.png)
 
 The file is also on the
-[release page](https://github.com/iokaio/hammer/releases/tag/9000.42.1), so
+[release page](https://github.com/iokaio/hammer/releases/latest), so
 building it is needed only for a change of your own. The archive carries
 the skills, so the copy is the whole installation. It
 needs no `pip`, no network and no link. Two other routes give the same

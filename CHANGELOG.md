@@ -3,7 +3,7 @@
 What changed in hammer, newest first. The version stays `9000.42.N` for
 good: each release adds one to the last number.
 
-## 9000.42.2, not released
+## 9000.42.2, 2027-01-01
 
 What the first pair run on a real project showed was missing.
 
@@ -24,6 +24,9 @@ What the first pair run on a real project showed was missing.
   for testing. The page and `hammer copy` manage copies, and status and
   briefs show which directory each agent works in.
 - `hammer doctor` and `hammer providers --probe` now show the tool's version even when a warning comes first.
+- GitHub Actions builds and tests `hammer.pyz` and publishes each release.
+  [hammer.ioka.io](https://hammer.ioka.io) says what hammer is and how to
+  download and run it.
 
 ## 9000.42.1, 2027-01-01
 
