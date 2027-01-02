@@ -12,7 +12,7 @@ agent writes a request hammer cannot read by its rules, hammer asks an
 agent of its own, SysQ, what was meant, and checks the answer by the same
 rules; [When hammer cannot read a request](#when-hammer-cannot-read-a-request)
 shows what hammer sends it and what it answers. Some of the peer working
-method is not built: a worktree for each pair, a console in the terminal
+method is not built: a console in the terminal
 and giving a failed turn to a troubleshooter automatically.
 [What is not built](#what-is-not-built) lists it.
 
@@ -73,7 +73,7 @@ replaces, so each must be adapted to hammer's requests first.
 ![Building one file on a development machine, copying it to the locked-down machine, and installing skills from it](diagrams/02-deployment.png)
 
 The file is also on the
-[release page](https://github.com/iokaio/hammer/releases/tag/9000.42.1), so
+[release page](https://github.com/iokaio/hammer/releases/latest), so
 building it is needed only for a change of your own. The archive carries
 the skills, so the copy is the whole installation. It
 needs no `pip`, no network and no link. Two other routes give the same
@@ -365,12 +365,13 @@ the ledger are Markdown, and a turn's output is the tool's own JSON lines.
       input/001.md ...             the queued input this turn took
       brief.md                     what the tool was told to read
       command.json                 the command, what was requested and whether hammer offered its tools
+      load.json                    disposable load sample while the tool runs on Windows
       mcp.started                  present if the AI tool initialized hammer's server
       calls.json                   calls to hammer, arguments and answers, if any
       output.jsonl                 everything the tool printed
       stderr.txt
       result.json                  outcome, reason, session, reply, model, times,
-                                   compactions, how the tool's processes were held
+                                   compactions, how the tool's processes were held and peak load
       requests.json                the turn's request numbers and which ones came from reply blocks
 ```
 
@@ -594,7 +595,7 @@ The kinds you may use:
 - kind: answer. Headers: question, the number of the request that asked you. Text: the answer.
 - kind: note. Headers: none. Text: a decision and its reason. It is kept in your ledger, which every fresh session of yours is given.
 
-You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to 3 rounds. Give writers work on different files, because all agents share one directory.
+You coordinate: give work to other agents as tasks and read their reports. Every task owes a report, and hammer tells you when an agent goes silent or its turn fails. A pair is a writer and a reviewer in one pair set: give a pair a task and hammer passes the writer's report to the reviewer, and back, for up to 3 rounds. Give writers in a shared directory work on different files. Read the working directories listed for the agents.
 
 ## How you work in your role
 
@@ -911,10 +912,12 @@ turn's `result.json`.
 | --- | --- | --- | --- | --- |
 | `add-agent` | `name`, `role` | `set` for a peer role; `tool` and `model` as suggestions | A coordinator | Holds it until you approve or decline |
 | `assign` | `task` and exactly one of `to`, `pair` or `role` | `parallel` with `role` only | A coordinator | Queues named work or puts the task on the shared list |
-| `report` | `task`, `outcome` | | The agent that has the task | Ends the task and queues the report for whoever gave it; in a pair, passes it to the other member |
-| `ask` | | `to`, naming an agent or `operator` | Any agent | Queues the question for the agent, or holds it until you answer |
+| `report` | `task`, `outcome` | `open-limits`, `closed-limits`, `outside-changes` | The agent that has the task | Relays the report and records any limits and outside changes |
+| `ask` | | `to`, naming an agent or `operator`, and `outside-changes` | Any agent | Delivers or holds the question and records any outside changes |
 | `answer` | `question`, the number of the request that asked | | The agent the question was put to | Queues the answer for the agent that asked |
 | `note` | | | Any agent | Adds the text to the agent's own ledger, which every fresh session of that agent is given |
+| `limit` | | `task` | A coordinator | Records one open limit for the task or the campaign |
+| `outside-change` | | | Any agent | Records one change outside the project as a notice |
 
 Every kind but `add-agent` must have text under its headers. A reply may
 hold up to 20 requests.
@@ -1053,6 +1056,53 @@ reminder was seen on each of the five tools, in the check of SysQ, where
 an agent was told to end its first turn without a report. No real tool
 has gone silent after its reminder.
 
+### When a reviewer finds a flaw in the task
+
+The reviewer checks the task and the work. For a defect the writer can fix
+within the task, the reviewer reports `changes`. For a flaw in the task,
+the reviewer sends an `ask` to the agent who gave it. If the task cannot
+proceed within its scope, a `blocked` report goes directly to that giver
+and ends the task.
+
+### Open limits
+
+A report can carry `open-limits` as a single-line JSON array of strings.
+A coordinator can also send a request of kind `limit` with one description
+as its text and, when relevant, the name of an existing task in `task`.
+Each description gets a number. The record keeps the reporter, time,
+originating request and assignment.
+
+To resolve an earlier limit, use `closed-limits` as a single-line JSON
+array of limit numbers in the report that completes a later task. Use
+outcome `done` for a solo task or `agree` for a pair. The closing report
+records what resolved it. The operator can accept a limit from the page
+or with `hammer limit accept CAMPAIGN N`. Closed and accepted limits keep
+their original numbers and provenance.
+
+Each coordinator brief shows up to ten open limits. When more are open,
+it points to the current complete list in `open-limits.md` in that
+coordinator's records. The `show_campaign` tool returns the complete open
+list when called. Use `hammer limit list CAMPAIGN --all` or **Limit history**
+on the page for past dispositions.
+
+### Outside-change notices
+
+The report and question blocks take `outside-changes` as a single-line JSON
+array of descriptions. An agent can also submit a standalone
+`outside-change` block whose body describes one change. The notice uses the
+original request number. Operator acknowledgment is saved in that request,
+independently of the question's answer or the task's result.
+
+### Scratch folders
+
+Each turn gets a `scratch` folder beside its brief and result, made before the
+turn starts, and its brief names it. It is guidance only: hammer cannot stop a
+tool from writing elsewhere. hammer keeps the folder with its turn and never
+deletes it. `hammer scratch list CAMPAIGN [--json]` reads the size of each one
+and the total without changing anything. It does not follow links out of a
+folder, says what it could not measure and leaves out turns made before
+scratch folders existed.
+
 ### When an agent promises a request
 
 An instruction you send to an agent gives it input. It creates no task
@@ -1175,7 +1225,7 @@ this point `requests/006.json` holds these fields among others:
   "fields": { "task": "wrong-header", "result": "done" },
   "text": "walnut",
   "state": "deciding",
-  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line",
+  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line",
   "written": "```hammer-request\nkind: report\ntask: wrong-header\nresult: done\n\nwalnut\n```"
 }
 ```
@@ -1269,7 +1319,7 @@ The task plain-words is done, and the word is copper.
 
 ### Request 6
 
-hammer refused this block of the reply: a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line
+hammer refused this block of the reply: a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line
 
 ````
 ```hammer-request
@@ -1420,7 +1470,7 @@ afterwards, whole:
   },
   "text": "walnut",
   "state": "done",
-  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line",
+  "reason": "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line",
   "result": "task wrong-header is done, and lead was told",
   "decided": {
     "by": "hammer",
@@ -1465,7 +1515,7 @@ checker's next brief says, with what it is told of its tasks and
 requests:
 
 ```text
-hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 6 did not fit the form (a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line) and was read as a report on a task: task wrong-header: done. It will not always be read for you. Ask with a request block that has exactly the headers listed for its kind, and end work on a task with a report block.
+hammer could not read by its rules what you asked in turn 1, and took it as its own agent SysQ read it: request 6 did not fit the form (a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line) and was read as a report on a task: task wrong-header: done. It will not always be read for you. Ask with a request block that has exactly the headers listed for its kind, and end work on a task with a report block.
 ```
 
 `hammer request show decisions-claude 6` prints the whole of it at any
@@ -1707,11 +1757,13 @@ reviewer says:
 1. I verified that the round 1 report text is exactly lantern. For round 2, capitalize every letter and submit exactly LANTERN as the report text. No files were changed.
 `````
 
-The engine keeps what a pair used to have to remember: whose turn it is,
-which round it is and what each member last said. It does not yet give a
-pair a worktree of its own: all agents work in the campaign's one
-directory, so a coordinator is told to give writers work on different
-files.
+The engine keeps whose turn it is, which round it is and what each member
+last said. By default, the writer and reviewer work in the campaign
+workspace. The operator can put both in a Git worktree below the hammer
+home and run another pair in a different worktree. The brief, page and
+`hammer status` give the assigned directory. Shared tasks use writers
+based in the campaign workspace. See the operator guide for enabling,
+joining and checking copies. [Give pairs separate copies](how-to-use.md#give-pairs-separate-copies)
 
 ### Questions and answers
 
@@ -2077,6 +2129,13 @@ it has, so each request reads only what is new. A turn that has printed a
 great deal is read in parts of at most one megabyte, and the page keeps the
 newest 3,000 lines of a turn and says where the rest are.
 
+For load, the page and `hammer status` read the same disposable per-turn
+samples. The engine publishes those samples about every two seconds,
+independently of its turn and campaign records. If a Windows reader keeps
+the previous sample open during replacement, the engine skips that write.
+Readers accept samples at most ten seconds old from the current local
+engine. A finished turn keeps its recorded peak with its outcome.
+
 ![How the operator's commands and the browser view reach the campaign directory, and how the engine and the AI tool use it](diagrams/17-view-data-flow.png)
 
 A button does what the matching command does and nothing more. The server
@@ -2392,8 +2451,10 @@ hammer does not carry the whole peer working method. These parts of it are
 not built. The [archived plan](archive/plans/001-peer-runtime/00-peer-runtime.md)
 holds the design they come from; it is no longer kept current.
 
-- **A worktree for each pair.** All agents of a campaign work in its one
-  directory, so a coordinator gives writers different files.
+- **Automatic integration of pair work.** Git copies are available at
+  the operator's request. The operator joins pair commits in an
+  integration checkout, runs the combined check there and takes the
+  resulting branch into the original project.
 - **Independent positions.** [A pair](#a-pair) is a writer and a reviewer
   who share a task: the engine passes each report to the other, counts the
   rounds, and sends both positions to whoever gave the task when three

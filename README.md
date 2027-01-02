@@ -1,4 +1,4 @@
-# Hammer Agent Layer (HAL 9000.42.1)
+# Hammer Agent Layer (HAL 9000.42.2)
 
 hammer runs AI command-line tools as a team. Give a coordinator a goal,
 approve the agents it requests, and follow their work in a browser or
@@ -20,7 +20,8 @@ before giving agents work.
 
 ## Start here
 
-1. Download `hammer.pyz` from [release 9000.42.1](https://github.com/iokaio/hammer/releases/tag/9000.42.1).
+1. Download `hammer.pyz` from [hammer.ioka.io](https://hammer.ioka.io) or
+   the [latest release](https://github.com/iokaio/hammer/releases/latest).
    For a source build, run `python tools/build_pyz.py` from the repository
    root and use `dist/hammer.pyz`.
 2. Put the file in its own folder outside your project. The default data
@@ -40,6 +41,9 @@ before giving agents work.
    **Tutorial** for a guided first project. Press Ctrl+C in the terminal
    to stop hammer. Run it again to reopen a campaign.
 
+On Windows, the page and `hammer status` show the load from running turns.
+Open a finished turn or run `hammer agent show` to see its recorded peak.
+
 The examples below use `hammer` for the command that runs the file.
 [How to use hammer](docs/how-to-use.md#before-you-start) shows how to
 define that shortcut, run from source and
@@ -55,13 +59,20 @@ For a machine without a browser, follow the
 - Agents can use [hammer's tools](docs/mcp.md) during a turn or put
   requests in their final reply. hammer acts after a successful turn.
   Its own agent, SysQ, can help [interpret unclear requests](docs/how-it-works.md#when-hammer-cannot-read-a-request).
+- Writers, reviewers and coordinators can record [open limits](docs/how-to-use.md#open-limits).
+  They stay visible until a later task closes them or you accept them.
+- Each turn has a scratch folder. [Outside-change notices](docs/how-to-use.md#outside-change-notices)
+  stay in view until you mark them seen.
 - hammer records turns, blocks an agent after a failed turn and can start
   a fresh session from the records.
   [Recovery instructions](docs/how-to-use.md#carry-on-after-an-interruption)
   cover restarting the engine, retrying input and releasing an agent.
 
-All agents in a campaign share one directory. Give concurrent tasks
-separate files. One writer and reviewer pair on two models has
+Agents share the campaign workspace by default. Give concurrent tasks
+separate files there. With Git, you can give each pair its own worktree
+under the hammer home and join their commits in a separate checkout.
+See [pair copies](docs/how-to-use.md#give-pairs-separate-copies).
+One writer and reviewer pair on two models has
 [changed a real project through hammer](docs/compatibility.rst#a-pair-that-changed-a-real-project).
 Its agents reported passing tests. An independent review of the changes
 then found two defects and two gaps in the tests.
@@ -152,7 +163,7 @@ hammer start [--port N] [--no-browser]
 hammer ask TEXT [--to AGENT]                   # give input, run the turn, print the reply; or --file PATH
 hammer send TEXT [--to AGENT]                  # queue input, or use --file PATH
 hammer show [AGENT] [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
-hammer status [NAME] [--json]                  # a campaign's agents and whether an engine runs
+hammer status [NAME] [--json]                  # a campaign's agents, running-turn load and engine state
 hammer withdraw [AGENT] [--input N]            # take queued input back
 hammer stop [AGENT] [--turn N]
 hammer retry [AGENT] [--new-session] [--turn N]
@@ -190,6 +201,11 @@ hammer campaign agent-tools NAME on|off        # offer hammer's tools or use req
 hammer campaign limit NAME N                   # how many messages agents may pass each other before hammer holds them
 hammer campaign allow-tools NAME on|off        # let the campaign's tools act without asking, or stop
 hammer campaign decisions NAME off|suggest|apply   # what hammer does with a request it cannot read by its rules
+hammer copy list NAME [--json]
+hammer copy enable NAME [--pair SET] --acknowledge-git
+hammer copy disable NAME [--pair SET]
+hammer copy join NAME
+hammer copy remove NAME --pair SET
 hammer agent add CAMPAIGN NAME --role ROLE [--set NAME]   # or --profile PROFILE
 hammer agent send CAMPAIGN NAME TEXT           # or --file PATH
 hammer agent show CAMPAIGN NAME [--turn N] [--sent] [--output] [--list] [--ledger] [--json]
@@ -209,9 +225,14 @@ hammer request keep CAMPAIGN N                 # set SysQ's reading aside; the r
 hammer request carry-on CAMPAIGN               # deliver the messages held at the limit
 hammer task list CAMPAIGN [--json]             # the tasks agents gave each other
 hammer task withdraw CAMPAIGN N                # shared work still waiting or with an idle writer, by request number
+hammer limit list CAMPAIGN [--all] [--json]    # open limits, with history if requested
+hammer limit accept CAMPAIGN N                 # record that you accept an open limit
+hammer notice list CAMPAIGN [--all] [--json]   # outside-change notices, including seen ones with --all
+hammer notice seen CAMPAIGN N                  # mark a notice seen
+hammer scratch list CAMPAIGN [--json]          # bytes kept in each turn's scratch folder; changes nothing
 hammer mcp CAMPAIGN AGENT --turn N --home DIR  # serve agent tools over standard input and output
 hammer status examples/plan.json               # show a plan status file
-hammer --version                               # prints HAL 9000.42.1
+hammer --version                               # prints HAL 9000.42.2
 hammer monitor examples/plan.json --interval 5 # reread it until Ctrl-C
 ```
 

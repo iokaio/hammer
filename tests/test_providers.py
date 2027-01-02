@@ -2,6 +2,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import sys
 import threading
 import time
 import unittest
@@ -134,6 +135,37 @@ class ProbeTests(unittest.TestCase):
         output, problem = providers._run(["hammer-test-no-such-executable", "--version"], {})
         self.assertEqual(output, "")
         self.assertIn("could not run", problem)
+
+    def probe_script(self, script):
+        """Probe a stand-in tool that is a real process, so its two output streams are real."""
+
+        def run(argv, environment):
+            return providers._run([sys.executable, "-c", script], environment)
+
+        with patch("hammer.providers.shutil.which", return_value="/bin/copilot"):
+            return providers.probe(providers.provider("copilot"), run=run)
+
+    def test_a_warning_on_the_error_stream_is_not_taken_for_the_version(self):
+        result = self.probe_script(
+            "import sys; print('WARNING: proceeding, even though 9.9.9 could not update PATH', file=sys.stderr, flush=True); print('GitHub Copilot CLI 1.0.125.')"
+        )
+        self.assertEqual(result.version_text, "GitHub Copilot CLI 1.0.125.")
+        self.assertEqual(result.version, (1, 0, 125))
+
+    def test_a_warning_printed_before_the_version_is_not_shown_as_the_version(self):
+        result = self.probe_copilot("WARNING: the cache could not be read\nGitHub Copilot CLI 1.0.125.\n")
+        self.assertEqual(result.version_text, "GitHub Copilot CLI 1.0.125.")
+        self.assertEqual(result.version, (1, 0, 125))
+
+    def test_a_tool_that_answers_only_on_the_error_stream_is_still_read(self):
+        result = self.probe_script("import sys; print('GitHub Copilot CLI 1.0.125.\\n  --model <model>', file=sys.stderr)")
+        self.assertEqual(result.version_text, "GitHub Copilot CLI 1.0.125.")
+        self.assertTrue(result.capabilities["model"])
+
+    def test_an_answer_without_a_version_number_is_shown_as_it_is(self):
+        result = self.probe_copilot("development build\nsecond line\n")
+        self.assertEqual(result.version_text, "development build")
+        self.assertIsNone(result.version)
 
 
 class ProbeListingTests(unittest.TestCase):

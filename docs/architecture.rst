@@ -98,6 +98,12 @@ The modules
     the job the process still runs and the result records that its tree was
     not held. Elsewhere the process leads its own process group.
 
+    On Windows, the wait loop samples the job's active process count,
+    cumulative user and kernel CPU time, private commit of live members and
+    the OS commit peak. The final sample is taken before the job handle is
+    closed. Read failures leave figures unavailable and preserve the turn's
+    outcome. Work delegated outside the job is outside its accounting.
+
 ``engine``
     Runs a campaign. For each agent with queued input and no turn running, up
     to the campaign's limit, it writes the input into a brief, builds the
@@ -106,6 +112,13 @@ The modules
     model other than the one requested, leaves the agent blocked with the
     reason until the operator retries or releases it. The engine never
     retries by itself and never changes a model, effort or permission.
+
+    A running Windows turn publishes a disposable sample about every two
+    seconds. It replaces that file once per publication attempt and skips
+    a collision. A reader requires the current local engine guard, its
+    instance identifier and a monotonic timestamp at most ten seconds old.
+    The turn record keeps the OS memory peak, cumulative CPU time and the
+    highest sampled count and rate.
 
     The engine reads access and the agent tools setting once for both the
     brief and the launch. Grok 1.0.122 ended a turn when a shell command
@@ -250,8 +263,8 @@ The design
 ----------
 
 The sections below give the reasons for what the modules do. Each says
-where the program stops short of the design: there is no console and no
-worktree for each pair, and no failed turn is given to a troubleshooter
+where the program stops short of the design: there is no console, and no
+failed turn is given to a troubleshooter
 automatically.
 
 The design follows from how the peer skills were actually used over several
@@ -357,11 +370,37 @@ operator, wait for the operator. A named task, a report, a question to another
 agent and an answer are carried out by queueing input for the agent named,
 exactly as ``hammer agent send`` would, and a note is added to the sender's
 own ledger. No request changes what tools may do, another agent's tool or
-model, or a limit, and none stops, retries or releases a turn. Every input
+model, or the message limit, and none stops, retries or releases a turn. Every input
 queued because an agent asked counts against the campaign's limit, 30 by
 default; at the limit such inputs wait until the operator lets the agents
 carry on. Reading a turn's requests twice changes nothing, so an engine
 stopped between recording a turn and reading its reply loses none.
+
+Open limits are kept in one campaign file, ``limits.json``, each keyed by a
+stable number. A report publishes its closures and its new limits together in
+one write under the requests lock, and the operator's acceptance is one write
+under the same lock, so an interruption leaves the old list or the new one,
+never a mix. The request and its index identify each new record on replay, and
+the closing request identifies a closure already made.
+Closing a limit links the later assignment and the report that completed it.
+Only operator actions can accept a limit, through the command or the page.
+The coordinator's brief reads the current open records on every turn, with an
+excerpt and a pointer to the full snapshot when there are more than ten. The
+snapshot, ``open-limits.md``, is replaced atomically and refreshed at every
+brief once it exists.
+
+An outside-change disclosure on a report, question or standalone request
+becomes a notice under that request's number. The page and command read it
+without opening a turn. Marking it seen updates the original request under
+the requests lock and keeps its delivery and answer state.
+
+Each turn's records hold a ``scratch`` folder, made before the turn takes its
+input and named in the brief. hammer keeps it with the turn and never deletes
+it. ``hammer scratch list`` measures the ordinary files in every such folder
+and reports agent, turn, path and bytes with a campaign total. It reads only,
+follows no link or junction out of a folder and names anything it could not
+measure. Turns made before scratch folders have none and are left out. The
+size of a turn still running can change between two reads.
 
 An assignment with ``role: peer-writer`` creates a waiting task in request
 order. After scheduling queued input, a campaign engine uses free slots
@@ -369,7 +408,9 @@ to give each waiting task its own turn. Engines restricted to selected
 agents make no new assignments. Only tasks explicitly marked
 ``parallel: yes`` can overlap other marked tasks. A failed turn or silence
 keeps the writer and the restriction until resolution. Named work is
-independent. The coordinator must check for workspace conflicts.
+independent. The coordinator must check for workspace conflicts. The
+shared list skips writers using a copy because its tasks run in the
+original workspace.
 
 Under the requests lock, then the writer's lock, the engine checks for
 an empty inbox and reserves an input number. One atomic replacement of
@@ -515,12 +556,38 @@ copied alone. The program and its data are then one folder to copy to
 another machine and one folder to remove, and hammer's records put nothing
 in the user profile. A hammer installed into Python's own package folder
 keeps it in ``~/.hammer``, and ``HAMMER_HOME`` names any other directory.
-Skills are the one thing hammer writes elsewhere, and only where
-``hammer skills install`` is told to. hammer itself writes nothing into a
-workspace, so adopting it adds no file to a project and needs no ignore
-rule there. All agents of a campaign work in its one workspace, so a
-coordinator gives writers different files. A worktree for each pair is not
-built.
+Skills can be installed elsewhere with ``hammer skills install``. With
+copies off, hammer leaves the workspace to the agents. By default, they
+work from the original directory, so a coordinator gives concurrent
+writers different files.
+
+Pair copies
+~~~~~~~~~~~
+
+``copies`` owns the opt-in Git worktrees. The operator can enable one set
+or all current sets. Pair and integration worktrees and their records
+live in the hammer home. With the operator's acknowledgement, Git
+registers worktrees and creates branches in the repository's common Git
+directory. The original branch, index and checkout stay under the
+operator's control. The Git probe runs only when a copy operation or a
+copied turn needs it.
+
+Mode changes hold the campaign's request lock and affected agents' locks
+in that order. Open work prevents a mode change. The creation record
+precedes the Git command. If creation stops, an explicit retry can adopt
+the matching clean worktree at its recorded commit or retry with an
+unused path and branch. Ambiguous Git or filesystem remnants stay in
+place. Before starting a copied turn, the engine checks the directory,
+repository and branch. It records the working directory in the launch
+record and renews a session that began in a different directory.
+
+The operator joins commits with ``hammer copy join`` or the page. Merges
+run in a dedicated integration worktree. Conflict resolution and the
+project check run there under the operator's direction. The operator
+takes the integration branch into their project. Removal checks for dirty
+or untracked files, including ignored files, and for commits outside the
+integration branch before asking Git to remove the worktree. The branch
+and turn records are retained.
 
 Pairs
 ~~~~~
@@ -529,7 +596,11 @@ A pair is a peer writer and a peer reviewer in one pair set. Given a task,
 the writer does it and reports; the engine sends the task and the report to
 the reviewer, who agrees, which ends the task, or asks for changes, which
 returns it to the writer. After three rounds without agreement both of
-their last statements go to whoever gave the task. The skill
+their last statements go to whoever gave the task. Every reviewer's brief
+asks them to question the task itself, including its failure paths and
+missing tests. A question about a flawed brief goes to the task giver
+through the existing question route. A blocked report ends the task and
+goes directly to the giver. The skill
 ``hammer-pair`` carries the judgment: what a report must say, that the
 reviewer judges the files and changes nothing, and that neither agrees to
 end the rounds. The engine carries the mechanics: whose turn it is and how

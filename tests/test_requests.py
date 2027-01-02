@@ -871,11 +871,273 @@ class PairTests(RequestCase):
         self.send(says(block("report", "Not mine yet.", task="fix-a", outcome="agree")), name="check")
         self.assertIn("task fix-a is not yours to report on now: it is silent and write has it", requests.listing(self.campaign)[-1]["reason"])
 
+    def test_a_reviewer_is_told_to_question_the_task_and_a_flaw_goes_to_its_giver_and_not_the_writer(self):
+        self.worker("lead-two", "coordinator")
+        self.script("write", block("report", "The callback is wired up.", task="fix-a", outcome="done"))
+        self.script(
+            "check",
+            block("ask", "The callback can throw, and then the lock is never released. Should the task allow a change to the caller?", to="lead"),
+            block("report", "The task cannot be made safe without the change to the caller.", task="fix-a", outcome="blocked"),
+        )
+        self.script(
+            "lead",
+            block("assign", "Wire up the callback.", task="fix-a", pair="default"),
+            block("answer", "No change to the caller is allowed.", question=3),
+        )
+        self.send("Begin.")
+
+        with self.subTest("the reviewer is told to question the task itself"):
+            for number in (1, 2):
+                brief_path = store.turn_directory(self.campaign, "check", number) / "brief.md"
+                guidance = brief_path.read_text(encoding="utf-8").lower().split("## what to do in this turn", 1)[0]
+                for duty in (
+                    "question the task", "safe", "complete", "callback", "dependency", "cleanup", "untrusted", "missing test", "ask",
+                ):
+                    self.assertIn(duty, guidance)
+        with self.subTest("the question goes to the named giver and the answer comes back"):
+            self.assertEqual((self.request(3)["kind"], self.request(3)["fields"]["to"]), ("ask", "lead"))
+            self.assertEqual(self.request(4)["kind"], "answer")
+            self.assertEqual(self.inputs("lead-two"), [])
+        with self.subTest("blocked reaches the giver in round one and the writer is sent no changes"):
+            task = self.task("fix-a")
+            self.assertEqual((task["state"], task["rounds"]), ("blocked", 1))
+            self.assertIn("check reports the task fix-a as blocked", self.inputs("lead")[-1])
+            self.assertFalse([item for item in requests.listing(self.campaign) if item["fields"].get("outcome") == "changes"])
+            self.assertEqual(len(self.inputs("write")), 1)
+
     def test_a_pair_set_needs_one_writer_and_one_reviewer(self):
         self.worker("write-two", "peer-writer")
         self.send(says(block("assign", "Do it.", task="fix-a", pair="default"), block("assign", "Do it.", task="fix-b", pair="second")))
         self.assertIn("pair set default has 2 writers: write, write-two; a pair needs exactly one writer and one reviewer", self.request(1)["reason"])
         self.assertIn("pair set second has no writer", self.request(2)["reason"])
+
+
+class OpenLimitTests(RequestCase):
+    def test_a_writers_open_limits_reach_the_coordinator_after_agreement(self):
+        self.worker("write", "peer-writer")
+        self.worker("check", "peer-reviewer")
+        self.script(
+            "write",
+            block(
+                "report", "The label display is fixed.", task="fix-labels", outcome="done",
+                **{"open-limits": json.dumps(["Check non-ASCII labels.", "No large-file test."])},
+            ),
+        )
+        self.script("check", block("report", "The display matches the brief.", task="fix-labels", outcome="agree"))
+        self.send(says(block("assign", "Fix the label display.", task="fix-labels", pair="default")))
+
+        with self.subTest("report routes to the reviewer and agreement completes the task"):
+            self.assertEqual(self.task("fix-labels")["state"], "done")
+        with self.subTest("first open limit persists into the coordinator's next turn"):
+            brief = store.turn_directory(self.campaign, "lead", 2) / "brief.md"
+            self.assertTrue(brief.is_file(), "The coordinator did not get a turn after the task")
+            self.assertRegex(brief.read_text(encoding="utf-8"), r"(?m)^- (?:Limit )?#?1\b(?=[^\n]*fix-labels)[^\n]*Check non-ASCII labels\.")
+        with self.subTest("the report's second limit has a separate number"):
+            brief = store.turn_directory(self.campaign, "lead", 2) / "brief.md"
+            self.assertTrue(brief.is_file(), "The coordinator did not get a turn after the task")
+            self.assertRegex(brief.read_text(encoding="utf-8"), r"(?m)^- (?:Limit )?#?2\b(?=[^\n]*fix-labels)[^\n]*No large-file test\.")
+
+    def test_a_coordinator_can_record_campaign_limits_without_a_task_report(self):
+        self.worker()
+        self.send(says(block("limit", "The export format is deferred.")))
+        self.send(says(block("limit", "This agent does not have a task.")), name="impl-a")
+
+        with self.subTest("only the coordinator's standalone limit was recorded"):
+            self.assertEqual(
+                [(item["number"], item["by"], item["task"], item["text"]) for item in requests.limits(self.campaign)],
+                [(1, "lead", None, "The export format is deferred.")],
+            )
+        with self.subTest("attempts by another agent are refused on authority"):
+            self.assertEqual(self.request(2)["state"], requests.REFUSED)
+            self.assertIn("only a coordinator", self.request(2)["reason"])
+
+    def test_a_later_pairs_agreement_closes_a_limit_and_keeps_its_origin(self):
+        self.worker("write", "peer-writer")
+        self.worker("check", "peer-reviewer")
+        self.script(
+            "write",
+            block("report", "Small files pass.", task="small-files", outcome="done",
+                  **{"open-limits": '["Large files were not checked.", "Empty files were not checked."]'}),
+            block("report", "Large files now pass.", task="large-files", outcome="done"),
+        )
+        self.script(
+            "check",
+            block("report", "Verified the small-file cases.", task="small-files", outcome="agree"),
+            "\n\n".join([
+                block("report", "Verified large files.", task="large-files", outcome="agree",
+                      **{"closed-limits": "[1, 99]"}),
+                block("ask", "Is there another large-file case to check?", to="lead"),
+            ]),
+        )
+        self.send(says(block("assign", "Check small files.", task="small-files", pair="default")))
+        self.send(says(block("assign", "Check large files.", task="large-files", pair="default")))
+        self.assertEqual([item["state"] for item in requests.limits(self.campaign)], ["open", "open"])
+        self.assertEqual(self.task("large-files")["with"], "check")
+
+        self.send(says(
+            block("report", "Verified large files.", task="large-files", outcome="agree", **{"closed-limits": "[1]"})
+        ), name="check")
+        self.assertEqual(self.task("large-files")["state"], "done")
+        first, second = requests.limits(self.campaign)
+        self.assertEqual((first["state"], second["state"]), ("closed", "open"))
+        self.assertEqual((first["task"], first["by"], first["assignment"]), ("small-files", "write", 1))
+        closing = first["closed"]
+        self.assertEqual((closing["task"], closing["by"]), ("large-files", "check"))
+        self.assertEqual(self.request(closing["request"])["text"], "Verified large files.")
+
+    def test_the_page_shows_every_limit_with_its_history_and_lets_the_operator_accept_one(self):
+        self.worker("write", "peer-writer")
+        self.worker("check", "peer-reviewer")
+        self.script(
+            "write",
+            block("report", "Small files pass.", task="small-files", outcome="done",
+                  **{"open-limits": '["Large files were not checked.", "Empty files were not checked."]'}),
+        )
+        self.script("check", block("report", "Verified.", task="small-files", outcome="agree"))
+        self.send(says(block("assign", "Check small files.", task="small-files", pair="default")))
+        self.assertEqual(self.task("small-files")["state"], "done")
+
+        shown = view.state(self.campaign)["task_limits"]
+        self.assertEqual([(item["number"], item["state"], item["task"], item["text"]) for item in shown], [
+            (1, "open", "small-files", "Large files were not checked."),
+            (2, "open", "small-files", "Empty files were not checked."),
+        ])
+        self.assertIn("accept-limit", view.page())
+        self.assertIn("accept-limit", view.REQUEST_ACTIONS)
+
+        self.assertEqual(view.decide(self.campaign, "accept-limit", 2), "Accepted limit 2.")
+        shown = view.state(self.campaign)["task_limits"]
+        self.assertEqual([(item["number"], item["state"]) for item in shown], [(1, "open"), (2, "accepted")])
+        self.assertEqual(shown[1]["accepted"]["by"], "operator")
+        with self.assertRaises(store.StoreError):
+            view.decide(self.campaign, "accept-limit", 2)
+        with self.assertRaises(store.StoreError):
+            view.decide(self.campaign, "accept-limit")
+
+    def test_an_unreadable_open_limits_header_refuses_the_report_and_changes_nothing(self):
+        self.worker()
+        self.send(says(block("assign", "Fix it.\nsay: working", task="fix-a", to="impl-a")))
+        bad = {
+            "blank": "",
+            "deeply nested": "[" * 100000 + "]" * 100000,
+            "escaped lone surrogate": '["Case \\ud800 is unchecked."]',
+        }
+        for label, value in bad.items():
+            with self.subTest(label):
+                before = len(requests.listing(self.campaign))
+                self.send(says(block("report", "Fixed.", task="fix-a", outcome="done", **{"open-limits": value})), name="impl-a")
+                (request,) = requests.listing(self.campaign)[before:]
+                self.assertEqual(request["state"], requests.REFUSED)
+                self.assertIn("open-limits", request["reason"])
+                self.assertEqual(self.task("fix-a")["with"], "impl-a")
+                self.assertEqual(requests.limits(self.campaign), [])
+
+        self.send(says(block("report", "Fixed.", task="fix-a", outcome="done", **{"open-limits": '["Case 1 is unchecked."]'})), name="impl-a")
+        self.assertEqual(self.task("fix-a")["state"], "done")
+        self.assertEqual([item["text"] for item in requests.limits(self.campaign)], ["Case 1 is unchecked."])
+
+    def test_an_interrupted_closure_leaves_no_partial_changes_before_operator_action(self):
+        self.worker()
+        self.send(says(
+            block("limit", "Large files are unchecked."),
+            block("limit", "Empty files are unchecked."),
+            block("assign", "Check both sizes.", task="check-sizes", to="impl-a"),
+        ))
+        number = max(store.turn_numbers(self.campaign, "impl-a")) + 1
+        store.turn_directory(self.campaign, "impl-a", number).mkdir()
+        result = {"outcome": "completed", "reply": block(
+            "report", "Checked both sizes.", task="check-sizes", outcome="done", **{"closed-limits": "[1, 2]"}
+        )}
+        write = store.write_state
+
+        def interrupt(path, kind, data):
+            if path == self.campaign.directory / "limits.json" or (
+                path.parent == self.campaign.directory / "limits" and data.get("number") == 2
+            ):
+                raise RuntimeError("engine stopped before publication")
+            write(path, kind, data)
+
+        with mock.patch.object(store, "write_state", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "engine stopped before publication"):
+                requests.take(self.campaign, "impl-a", number, result, decide=False)
+
+        with self.subTest("both limits are still open when the operator acts"):
+            self.assertEqual([item["state"] for item in requests.limits(self.campaign)], ["open", "open"])
+        requests.accept_limit(self.campaign, 2)
+        requests.take(self.campaign, "impl-a", number, result, decide=False)
+        with self.subTest("the replay refuses the now-invalid report without partial closure"):
+            self.assertEqual(requests.listing(self.campaign)[-1]["state"], requests.REFUSED)
+            self.assertEqual([item["state"] for item in requests.limits(self.campaign)], ["open", "accepted"])
+
+    def test_a_fresh_coordinator_brief_links_the_complete_list_when_the_excerpt_is_full(self):
+        campaign = self.make(name="renewing", renew_after_turns=1)
+        self.send(says(*(block("limit", f"Unchecked case {number:02}.") for number in range(1, 12))), campaign=campaign)
+        self.send("say: Checking the list.", campaign=campaign)
+
+        directory = store.turn_directory(campaign, "lead", 2)
+        brief = (directory / "brief.md").read_text(encoding="utf-8")
+        standing = brief.split("## What to do in this turn", 1)[0].split("Open limits, reported by agents and still open:", 1)[-1]
+        self.assertIn("Unchecked case 01.", standing)
+        self.assertNotIn("Unchecked case 11.", standing)
+        complete = store.agent_directory(campaign, "lead") / "open-limits.md"
+        self.assertIn(str(complete), standing)
+        self.assertIn("Unchecked case 11.", complete.read_text(encoding="utf-8"))
+        self.assertIn("Unchecked case 11.", requests.standing(campaign, store.read_agent(campaign, "lead"), lookup=True))
+
+        requests.accept_limit(campaign, 1)
+        requests.standing(campaign, store.read_agent(campaign, "lead"))
+        self.assertNotIn("Unchecked case 01.", complete.read_text(encoding="utf-8"))
+
+
+class OutsideChangeTests(RequestCase):
+    def test_outside_changes_on_a_report_a_question_and_alone_are_shown_to_the_operator(self):
+        self.worker("write", "peer-writer")
+        self.worker("other", "coordinator-reviewer")
+        self.worker("impl-a", "peer-writer")
+        self.send(says(block("assign", "Fix the export.", task="export", to="write")))
+        self.send(
+            says(block("report", "Fixed.", task="export", outcome="done", **{"outside-changes": '["Edited ~/.gitconfig to set autocrlf."]'})),
+            name="write",
+        )
+        self.send(says(block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'})), name="other")
+        self.send(says(block("outside-change", "Wrote a cache file under the user profile.")), name="impl-a")
+
+        notices = requests.outside_notices(self.campaign)
+        with self.subTest("each request yields a notice numbered like the request"):
+            self.assertEqual(
+                [(item["number"], item["by"], item["changes"], item["seen"]) for item in notices],
+                [
+                    (2, "write", ["Edited ~/.gitconfig to set autocrlf."], False),
+                    (3, "other", ["Installed a global tool."], False),
+                    (4, "impl-a", ["Wrote a cache file under the user profile."], False),
+                ],
+            )
+        with self.subTest("a notice names its turn and time"):
+            self.assertTrue(all(item["turn"] and item["time"] for item in notices))
+        with self.subTest("the question is still waiting while its notice is shown"):
+            self.assertEqual(self.request(3)["state"], requests.WAITING)
+
+    def test_the_page_lists_unread_notices_and_marks_one_seen_apart_from_answering(self):
+        self.worker("other", "coordinator-reviewer")
+        self.worker("impl-a", "peer-writer")
+        self.send(says(block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'})), name="other")
+        self.send(says(block("outside-change", "Wrote a cache file under the user profile.")), name="impl-a")
+        self.assertIn("notice-seen", view.page())
+        self.assertIn("notice-seen", view.REQUEST_ACTIONS)
+        self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1, 2])
+
+        with self.subTest("answering the question leaves its notice unread"):
+            view.decide(self.campaign, "answer", 1, text="Yes.")
+            self.assertEqual(self.request(1)["state"], requests.DONE)
+            self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1, 2])
+        with self.subTest("marking a notice seen removes it from the page and keeps its record"):
+            self.assertEqual(view.decide(self.campaign, "notice-seen", 2), "Marked notice 2 seen.")
+            self.assertEqual([item["number"] for item in view.state(self.campaign)["outside_notices"]], [1])
+            self.assertEqual([(item["number"], bool(item["seen"])) for item in requests.outside_notices(self.campaign)], [(1, False), (2, True)])
+        with self.subTest("a notice that does not exist or is already seen is refused"):
+            for number in (2, 9):
+                with self.assertRaises(store.StoreError):
+                    view.decide(self.campaign, "notice-seen", number)
 
 
 class LimitTests(RequestCase):
@@ -1410,7 +1672,7 @@ def decision(number, verdict="repair", why="The header was named wrongly.", text
 
 
 WRONG_HEADER = "I rounded once.\n\n```hammer-request\nkind: report\ntask: fix-rounding\nresult: done\n\nRounded once, after summing.\n```"
-WRONG_REASON = "a request of kind report has no header result; its headers are: kind, task, outcome. Put everything else in the text, after an empty line"
+WRONG_REASON = "a request of kind report has no header result; its headers are: kind, task, outcome, open-limits, closed-limits, outside-changes. Put everything else in the text, after an empty line"
 
 
 class SysQTests(RequestCase):

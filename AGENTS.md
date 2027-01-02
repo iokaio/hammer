@@ -45,6 +45,8 @@ command-line tool. Every rule below protects that.
   and what is verified. `docs/archive/` holds documents that are no longer
   current; each says so at its top. `docs/roadmap/` holds plans that are not
   built.
+- `website/` is the page at https://hammer.ioka.io, published by
+  `.github/workflows/website.yml` when it changes on `main`.
 
 ## Checks
 
@@ -60,6 +62,15 @@ needs a live AI tool does not belong in the suite; record such a check in
 `docs/compatibility.rst` with the tool version it ran on.
 `python tools/live_check.py --model TOOL=MODEL` makes such checks on each
 tool named, alone and together. It runs real turns using those accounts.
+
+## Releases
+
+`.github/workflows/build.yml` builds `hammer.pyz` and runs the suite on
+Windows for every pull request and change to `main`. To release, give the
+version's `CHANGELOG.md` heading its date, merge to `main` and push a tag
+that is the version alone, such as `9000.42.2`. The workflow then publishes
+the file with the text of `tools/release_notes.py`. Never move a released
+tag or replace its file: release the next number.
 
 ## Bundled skills
 

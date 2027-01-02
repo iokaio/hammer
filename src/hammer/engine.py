@@ -11,6 +11,7 @@ permission to make a turn succeed.
 
 import concurrent.futures
 import contextlib
+import json
 import os
 import queue
 import socket
@@ -20,11 +21,16 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import launch, process, providers, requests, skills, store
+from . import copies, launch, process, providers, requests, skills, store
 
 LOCK_FORMAT = "hammer engine lock"
 COMMAND_FORMAT = "hammer turn command"
 RESULT_FORMAT = "hammer turn result"
+LOAD_FILE = "load.json"
+LOAD_SAMPLE_CHARACTERS = 1024
+LOAD_FIGURES = ("processes", "cpu_seconds", "cpu_percent", "memory_bytes")
+# How old a live sample may be and still be shown, several sampling intervals.
+LOAD_FRESH_SECONDS = 10
 OUTCOMES = ("completed", "failed", "timed-out", "interrupted", "refused")
 ERROR_EXCERPT_CHARACTERS = 400
 # How many of the latest turns a fresh session is given in full, and how much
@@ -53,6 +59,7 @@ class Lock:
         self.guard = campaign.directory / "engine.guard"
         self.pid = os.getpid() if pid is None else pid
         self.host = socket.gethostname() if host is None else host
+        self.instance = None
         self._handle = None
 
     def __enter__(self):
@@ -72,7 +79,8 @@ class Lock:
             raise EngineError(f"an engine is already running this campaign{who}")
         try:
             self._check_record()
-            store.write_state(self.path, LOCK_FORMAT, {"pid": self.pid, "host": self.host, "started": store.now()})
+            self.instance = uuid.uuid4().hex
+            store.write_state(self.path, LOCK_FORMAT, {"pid": self.pid, "host": self.host, "started": store.now(), "instance": self.instance})
         except BaseException:
             store.drop_guard(handle)
             raise
@@ -117,6 +125,51 @@ class _Running:
     # Set to end this turn's tool: by the operator for one turn, or by the
     # engine for every turn when it stops.
     stop: threading.Event = field(default_factory=threading.Event)
+
+
+class _TurnLoad:
+    """Keep the peak in memory and publish small, disposable live samples."""
+
+    def __init__(self, directory, instance):
+        self.path = directory / LOAD_FILE
+        self.temporary = directory / f"{LOAD_FILE}.tmp"
+        self.instance = instance
+        self.peak = process.Peak()
+        self.previous = None
+        self.peak_rate = None
+
+    def observe(self, figures, *, final):
+        self.peak.add(figures)
+        if final:
+            return
+        sampled = time.monotonic()
+        cpu = figures["cpu_seconds"]
+        rate = None
+        if self.previous is not None and cpu is not None:
+            earlier, used = self.previous
+            if earlier < sampled and used <= cpu:
+                rate = 100 * (cpu - used) / (sampled - earlier)
+                self.peak_rate = rate if self.peak_rate is None else max(self.peak_rate, rate)
+        self.previous = (sampled, cpu) if cpu is not None else None
+        if not process.WINDOWS:
+            return
+        live = {key: figures[key] for key in ("processes", "cpu_seconds", "memory_bytes")}
+        live.update(instance=self.instance, sampled=sampled, cpu_percent=rate)
+        # A reader may keep the old file open on Windows. Skip the sample on
+        # failure, with no retries and no writes to campaign or agent state.
+        self.temporary.write_text(json.dumps(live), encoding="utf-8")
+        os.replace(self.temporary, self.path)
+
+    def record(self):
+        peak = self.peak.record()
+        if peak is not None:
+            peak["cpu_percent"] = self.peak_rate
+        return peak
+
+    def close(self):
+        for path in (self.path, self.temporary):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
 
 
 def _say(line):
@@ -204,7 +257,7 @@ SHELL_WARNING = (
 )
 
 
-def _brief(campaign, name, number, items, context="", guide="", standing="", warning=""):
+def _brief(campaign, name, number, items, context="", guide="", standing="", warning="", scratch=None, copy=None):
     """Return a turn's brief: who the agent is, how it asks hammer for things, what it should know, and its input.
 
     ``guide`` is how the agent asks hammer for something: whole at the
@@ -216,9 +269,24 @@ def _brief(campaign, name, number, items, context="", guide="", standing="", war
         "",
         f"You are the agent named {name}. hammer runs you one turn at a time. Do what the input below asks, then end your turn; your final reply is recorded as this turn's result.",
         "",
-        f'Work in {campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
-        "The folder containing this brief holds hammer's records, so change nothing there.",
+        f'Work in {copy["directory"] if copy else campaign.workspace}, which is what "this directory" and "the project" mean in the input. '
+        "The folder containing this brief holds hammer's records, so change nothing there"
+        + (", except in the scratch folder below." if scratch else "."),
     ]
+    if copy:
+        lines += [
+            "",
+            f"Your pair shares this copy on branch {copy['branch']}. Keep project work here and commit the intended changes on this branch for the operator to join.",
+            "The original workspace and other pairs' copies are outside your project.",
+        ]
+    if scratch:
+        lines += [
+            "",
+            f"Scratch folder for this turn: {scratch}",
+            "Keep temporary files here. hammer retains this folder with the turn.",
+            "Never delete or overwrite anything outside the project that you did not create. Disclose changes outside the project "
+            "and your turn's scratch folder in a report, question or standalone outside-change request.",
+        ]
     if warning:
         lines += [
             "",
@@ -235,11 +303,12 @@ def _brief(campaign, name, number, items, context="", guide="", standing="", war
     return "\n".join(lines) + "\n"
 
 
-def due_for_renewal(campaign, agent, provider=None):
+def due_for_renewal(campaign, agent, provider=None, directory=None):
     """Return why an agent's next turn should start a fresh session, or None.
 
     ``provider`` is the tool the turn will ask: a session made by one tool
-    cannot be continued by another.
+    cannot be continued by another. ``directory`` is where the turn will run:
+    a tool may tie a session to the directory it began in.
     """
     if not agent.get("session"):
         return None
@@ -251,11 +320,29 @@ def due_for_renewal(campaign, agent, provider=None):
             return "the tool that made the agent's session is not on record"
         if made_by != provider:
             return f"the agent's tool was changed from {made_by} to {provider}"
+    if directory:
+        began_in = session_directory(campaign, agent)
+        if os.path.normcase(os.path.abspath(began_in)) != os.path.normcase(os.path.abspath(directory)):
+            return f"the agent's directory was changed from {began_in} to {directory}"
     if agent.get("session_turns", 0) >= campaign.renew_after_turns:
         return f"the session has run {agent['session_turns']} turns"
     if agent.get("session_compactions", 0) >= campaign.renew_after_compactions:
         return f"the session's context was compacted {agent['session_compactions']} times"
     return None
+
+
+def session_directory(campaign, agent):
+    """Return the directory the turn that began an agent's session ran in; the workspace for a session made before copies."""
+    sessions = agent.get("sessions") or []
+    first = sessions[-1].get("first_turn") if sessions and isinstance(sessions[-1], dict) else None
+    if type(first) is int:
+        try:
+            cwd = store.read_state(store.turn_directory(campaign, agent["name"], first) / "command.json", COMMAND_FORMAT).get("cwd")
+        except store.StoreError:
+            cwd = None
+        if isinstance(cwd, str) and cwd:
+            return cwd
+    return campaign.workspace
 
 
 def session_provider(campaign, agent):
@@ -354,7 +441,8 @@ class Engine:
         ``until()`` is true, before another turn is started. Returns the
         names of the agents that are blocked when the engine ends.
         """
-        with Lock(self.campaign):
+        with Lock(self.campaign) as lock:
+            self._instance = lock.instance
             self._stop.clear()
             self._offers = None
             self._waiting = None
@@ -502,6 +590,12 @@ class Engine:
                 guide += " " + requests.ADD_AGENT_REMINDER
         elif method:
             guide += f"\n\n## How you work in your role\n\nYour role is {store.assigned(agent)}. How an agent of that role works under hammer is in {method_file}, the skill {method}. Read that file before you act in this turn, and follow it."
+        if agent.get("role") == "peer-reviewer":
+            guide += (
+                "\n\nQuestion the task as well as the work. Is the task safe and complete? "
+                "Check what happens when a callback, a dependency or cleanup fails, what untrusted input can do, "
+                "and which missing test matters. If the task needs revision, ask whoever gave it."
+            )
         return guide
 
     def _start(self, name):
@@ -517,19 +611,23 @@ class Engine:
                 return False
             number = max(store.turn_numbers(self.campaign, name), default=0) + 1
             directory = store.turn_directory(self.campaign, name, number)
+            scratch = directory / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
             items = store.take_inbox(self.campaign, name, directory / "input")
             # Read both settings once for the brief and the command. The operator can change them between turns.
             own = store.is_system(agent)
+            copy = None
             try:
                 profile, unusable = store.assignment(self.campaign, agent), None
                 current = store.open_campaign(self.campaign.home, self.campaign.name)
                 allow_all_tools = not own and current.allow_all_tools
+                copy = copies.for_agent(self.campaign, agent)
             except store.StoreError as exc:
                 profile, unusable, allow_all_tools = None, str(exc), False
             warning = SHELL_WARNING if profile and not allow_all_tools and providers.provider(profile.provider).approval_ends_turn else ""
             # hammer's own agent reads one thing at a time and remembers nothing: every turn of it is a
             # fresh session, in its own directory and never with leave to use every tool.
-            renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None)
+            renewing = None if own else due_for_renewal(self.campaign, agent, profile.provider if profile else None, copy["directory"] if copy else self.campaign.workspace)
             resume = bool(agent.get("session")) and not renewing and not own
             brief = directory / "brief.md"
             context = renewal_context(self.campaign, name, number) if renewing else ""
@@ -540,9 +638,14 @@ class Engine:
         try:
             if unusable:
                 raise store.StoreError(unusable)
+            home = store.agent_directory(self.campaign, name)
+            cwd = self.campaign.workspace
+            if own:
+                cwd = str(home)
+            elif copy:
+                cwd = copies.turn_directory(self.campaign, copy)
             probe = self._probe_once(profile.provider)
             session = agent["session"] if resume else (str(uuid.uuid4()) if launch.documented(probe, "session-id") else None)
-            home = store.agent_directory(self.campaign, name)
             # The brief is outside the workspace. A tool that documents no way
             # to be granted another directory runs without the grant, and the
             # record says so.
@@ -555,7 +658,7 @@ class Engine:
             request = launch.TurnRequest(
                 prompt=f"Read the file {brief} and follow the instructions in it.",
                 # The brief of hammer's own agent is inside the directory it runs in, and it has no business in the workspace.
-                cwd=str(home) if own else self.campaign.workspace,
+                cwd=cwd,
                 model=profile.model,
                 effort=profile.effort,
                 session=session,
@@ -568,11 +671,11 @@ class Engine:
         except (launch.LaunchError, store.StoreError, ValueError) as exc:
             command, unusable = None, str(exc)
         if own:
-            text = requests.decision_brief(self.campaign, number, items, warning)
+            text = requests.decision_brief(self.campaign, number, items, warning, scratch)
         else:
             using = profile.provider if command and command.agent_tools else None
             guide = self._instructions(agent, resume, using)
-            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning)
+            text = _brief(self.campaign, name, number, items, context, guide, requests.standing(self.campaign, agent), warning, scratch, copy)
         brief.write_text(text, encoding="utf-8", newline="\n")
         if command is None:
             self._record(name, number, "refused", unusable, started=started)
@@ -629,6 +732,7 @@ class Engine:
 
     def _work(self, name, command, directory, stop):
         """Run the tool. This is the only part of a turn that happens off the engine's own thread."""
+        load = _TurnLoad(directory, self._instance)
         try:
             status, how, containment = process.run(
                 command.argv,
@@ -638,10 +742,15 @@ class Engine:
                 directory / "stderr.txt",
                 self.campaign.time_limit_seconds,
                 stop,
+                observe=load.observe,
             )
-            self._done.put((name, status, how, None, containment))
+            problem = None
         except Exception as exc:  # Whatever went wrong, the engine must hear that this turn is over.
-            self._done.put((name, None, "exited", f"{type(exc).__name__}: {exc}", None))
+            status, how, containment = None, "exited", None
+            problem = f"{type(exc).__name__}: {exc}"
+        finally:
+            load.close()
+        self._done.put((name, status, how, problem, containment, load.record()))
 
     def _collect(self, wait):
         """Finish the turns whose tools have ended, waiting a moment for one when asked."""
@@ -662,7 +771,7 @@ class Engine:
             except queue.Empty:
                 return
 
-    def _conclude(self, name, running, status, how, problem, containment=None):
+    def _conclude(self, name, running, status, how, problem, containment=None, load_peak=None):
         """Decide a turn's outcome from how its tool ended and what it printed, and record it."""
         directory = store.turn_directory(self.campaign, name, running.number)
         if running.agent_tools and not (directory / "mcp.started").exists():
@@ -717,6 +826,7 @@ class Engine:
                 "errors": list(turn.errors),
                 "compactions": turn.compactions,
                 "containment": containment,
+                "load_peak": load_peak,
             },
         )
 
@@ -802,7 +912,64 @@ def holder(campaign):
         if handle is not None:
             store.drop_guard(handle)
             running = False
-    return {"pid": pid, "host": host, "started": record.get("started"), "here": here, "running": running}
+    return {"pid": pid, "host": host, "started": record.get("started"), "instance": record.get("instance"), "here": here, "running": running}
+
+
+_LOAD_LARGEST = 2**63
+
+
+def _figure(value):
+    """A recorded figure as a finite, non-negative number, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    # Compared directly: a huge integer cannot be converted to a float.
+    if not 0 <= value <= _LOAD_LARGEST:
+        return None
+    return value
+
+
+def clean_load(figures):
+    """Return the four load figures of a record read from disk, each a finite number or None."""
+    figures = figures if isinstance(figures, dict) else {}
+    return {figure: _figure(figures.get(figure)) for figure in LOAD_FIGURES}
+
+
+def read_load(campaign, name, number, held):
+    """Return a running turn's live figures, or None when they cannot be trusted.
+
+    They are trusted only from the engine that now holds the campaign, on
+    this machine, and only while fresh. A missing, unreadable or malformed
+    file, and a stamp that lies in the future, give None.
+    """
+    if not held or not held.get("running") or not held.get("instance"):
+        return None
+    try:
+        path = store.turn_directory(campaign, name, number) / LOAD_FILE
+        with path.open(encoding="utf-8") as snapshot:
+            text = snapshot.read(LOAD_SAMPLE_CHARACTERS + 1)
+        if len(text) > LOAD_SAMPLE_CHARACTERS:
+            return None
+        data = json.loads(text)
+        sampled = _figure(data["sampled"])
+        if sampled is None:
+            return None
+        age = time.monotonic() - sampled
+        if data["instance"] != held["instance"] or not 0 <= age <= LOAD_FRESH_SECONDS:
+            return None
+        return clean_load(data)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def total_load(loads):
+    """Return the sum of each figure over running turns, or None when none run. A figure is None when any turn lacks it."""
+    if not loads:
+        return None
+    total = {}
+    for figure in LOAD_FIGURES:
+        values = [load[figure] if load is not None else None for load in loads]
+        total[figure] = sum(values) if None not in values else None
+    return total
 
 
 def read_result(campaign, name, number):

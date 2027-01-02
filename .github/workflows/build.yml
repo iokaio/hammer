@@ -1,0 +1,85 @@
+# Builds hammer.pyz, tests it on Windows and, for a version tag, publishes it
+# as a GitHub release. AGENTS.md says how to make a release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["9000.42.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check that the tag is this version and its changes are dated
+        if: github.ref_type == 'tag'
+        run: python tools/release_notes.py "$GITHUB_REF_NAME"
+      - name: Build hammer.pyz
+        run: |
+          python tools/build_pyz.py
+          python dist/hammer.pyz --version
+          sha256sum dist/hammer.pyz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hammer-pyz
+          path: dist/hammer.pyz
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run the suite
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hammer-pyz
+          path: built
+      - name: Run the built file
+        run: |
+          python built/hammer.pyz --version
+          python built/hammer.pyz skills install --dest built/skills
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hammer-pyz
+          path: built
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release_notes.py "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" built/hammer.pyz --verify-tag --title "HAL $GITHUB_REF_NAME" --notes-file notes.md

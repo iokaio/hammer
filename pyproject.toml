@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hammer"
-version = "9000.42.1"
+version = "9000.42.2"
 description = "A Python command-line tool and browser view for coordinating AI agents"
 readme = "README.md"
 requires-python = ">=3.12"

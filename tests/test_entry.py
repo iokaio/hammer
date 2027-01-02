@@ -15,6 +15,7 @@ from hammer import cli, compat, entry, providers
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import build_pyz  # noqa: E402
+import release_notes  # noqa: E402
 
 
 class InterpreterTests(unittest.TestCase):
@@ -230,6 +231,32 @@ class SingleFileTests(unittest.TestCase):
             script = "import sys; sys.path.insert(0, sys.argv[1]); from hammer import view; page = view.page(); print('__NONCE__' in page, 'Roles and models' in page)"
             done = subprocess.run([sys.executable, "-c", script, str(archive)], cwd=directory, env=environment, capture_output=True, encoding="utf-8")
             self.assertEqual((done.returncode, done.stderr, done.stdout.strip()), (0, "", "True True"))
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def tree(self, directory, heading):
+        root = Path(directory)
+        (root / "src" / "hammer").mkdir(parents=True)
+        (root / "src" / "hammer" / "__init__.py").write_text('"""hammer"""\n\n__version__ = "9000.42.7"\n', encoding="utf-8")
+        (root / "CHANGELOG.md").write_text(f"# Changelog\n\n## {heading}\n\n- New\n  [thing](docs/mcp.md).\n- Next.\n\n## 9000.42.6, 2027-01-01\n\n- Old thing.\n", encoding="utf-8")
+        return root
+
+    def test_the_notes_hold_the_changes_of_that_version_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = release_notes.notes("9000.42.7", self.tree(directory, "9000.42.7, 2027-02-03"))
+        self.assertIn("- New [thing](https://github.com/iokaio/hammer/blob/9000.42.7/docs/mcp.md).\n- Next.", text)
+        self.assertNotIn("Old thing", text)
+        self.assertIn("/blob/9000.42.7/docs/how-to-use.md", text)
+
+    def test_a_version_that_is_not_ready_has_no_notes(self):
+        for version, heading, reason in (
+            ("9000.42.6", "9000.42.7, 2027-02-03", "not the version"),
+            ("9000.42.7", "9000.42.7, not released", "no release date"),
+            ("9000.42.7", "9000.42.8, 2027-02-03", "no section"),
+        ):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, reason):
+                    release_notes.notes(version, self.tree(directory, heading))
 
 
 if __name__ == "__main__":

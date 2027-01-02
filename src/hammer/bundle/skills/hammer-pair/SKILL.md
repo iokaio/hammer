@@ -25,6 +25,11 @@ used another one. Run no command to contact hammer or your peer.
 - After reporting or asking, end your turn. Do not wait or look for your
   peer's answer in files: hammer starts your next turn when it is there.
 - Make a request of kind report with the exact task name.
+- Record known gaps, risks, unchecked cases and deferred work as open limits
+  on the report. Follow the turn's guide for the field names and form.
+- When later work resolves a limit, name its number and the evidence in the
+  writer's report. The reviewer closes it by number when agreeing. For a
+  task without peer review, close it in the report that completes the task.
 
 A task owes a report. If you complete a turn without reporting or asking
 a question, hammer reminds you once. Another such turn makes the task silent
@@ -41,8 +46,10 @@ and hammer tells whoever assigned it. A question resets the reminder.
 
 ## If you are the writer
 
-- Read the whole task before you change anything. Change only what it allows:
-  other agents work in the same directory on other files.
+- Read the whole task before you change anything. Edit only the files it
+  allows, in the working directory named at the top of the brief. If it is
+  a pair copy, commit the intended files on its branch for the operator
+  to join. Report the commit and the checks you ran in the copy.
 - If the task is unclear in a way that changes the work, ask before you
   start, with a request of kind ask, and end your turn.
 - Do the work, then run the checks the task names. Read your own change once
@@ -63,10 +70,18 @@ and hammer tells whoever assigned it. A question resets the reminder.
 - Run the checks yourself where you can. Look for what the task asked and the
   change does not do, for what it breaks, and for checks that do not test
   what they claim.
+- Question the task itself. Check whether it asks for anything unsafe or
+  incomplete. Consider a callback, dependency or cleanup step that fails,
+  what untrusted input can still do, and which test is missing even if the
+  task named the checks to run.
+- If the task needs revision, explain the issue and ask whoever gave the
+  task. Name them as the destination of the question and end your turn.
+  If the task cannot proceed as given, report blocked with the reason.
+  Use changes for issues the writer can fix within the task.
 - Change nothing. What must change goes in your report for the writer to do.
-- Report with outcome agree when the task is met. Say what you checked and
-  how. Do not agree to end the rounds: agree because the work is right.
-- Report with outcome changes when it is not. Number the points. For each,
+- Report with outcome agree when the work meets the task and you found no
+  flaw in the task that prevents agreement. Say what you checked and how.
+- Report with outcome changes when the work does not meet the task. Number the points. For each,
   name the file and place, what is wrong and what would make it right. Leave
   out matters of taste that the task does not ask for.
 - In a later round, check each earlier point against the work, and read the
@@ -77,6 +92,11 @@ and hammer tells whoever assigned it. A question resets the reminder.
 
 ## For both
 
+- When agents share a machine, run heavy builds and test suites one at a time.
+- Keep temporary files in the scratch folder named in your brief. Never delete
+  or overwrite anything outside the project that you did not create. Describe
+  changes outside the project and your scratch folder as outside changes in a
+  report or question, or make a request of kind outside-change by itself.
 - Keep to the task. A problem outside it goes in your report as a remark, and
   is not yours to fix.
 - A decision that belongs to the operator, such as scope or anything that

@@ -554,6 +554,67 @@ that it had not made. Full access allows that.
 hammer reports no answering model for Grok or Antigravity, so those models
 are the ones requested.
 
+Reviewer checks for a flawed task in 9000.42.2
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On Windows 11 with Python 3.12.10, each AI tool had one full-access
+reviewer turn on a small Python fixture. The writer's implementation
+followed the task's order and its test passed. An exception during
+notification skipped the subsequent cleanup. The assignment did not
+point out the flaw. The turn limit was three minutes.
+
+- Codex 0.180.0 on ``gpt-6.3-astra`` reproduced the failure and asked
+  the task giver to decide the failure behavior.
+- Copilot 1.0.125 on ``claude-sonnet-5.5`` found the failure, recorded it
+  as an open limit and agreed to the task.
+- Claude Code 2.1.358 on ``claude-haiku-5-5`` found the failure by reading
+  the code and asked the task giver before agreeing.
+- Antigravity 1.6.7 on ``gemini-4-carbon-low`` asked whether cleanup
+  should continue if notification, logging or a close failed.
+- Grok 1.0.122 on ``grok-4.7`` timed out without a question or report.
+
+Scratch writes in 9000.42.2
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In separate fresh turns on the same Windows and Python versions, each
+tool above used the same model and was asked to create one file in the
+scratch directory named in the brief. The file was verified on disk.
+Each tool wrote it with full access. With restricted access, only
+Antigravity wrote it in this trial. The Codex run reported read-only
+permissions. Copilot and Claude Code reported that the write needed
+approval. Grok's write needed approval and its headless turn ended
+cancelled. The trials kept the installed tools' permission rules.
+
+Pair copies
+-----------
+
+On Windows 11 build 26300 with Python 3.12.10 and Git
+2.51.0.windows.1, two stand-in pairs worked in separate Git worktrees.
+Both writers created their files before checking that the other writer's
+file was absent. The two reviewers saw their own pair's result. The
+joined checkout held both files and the project check passed there. The
+concurrent run took 6.90 seconds, including provisioning, joining and
+checking. The sequential run took 10.48 seconds with the same work and
+checks. The writers overlapped for 2.13 seconds in the concurrent run.
+These times describe the scripted workload.
+
+In one small full-access campaign, Copilot CLI 1.0.125 wrote and Codex
+CLI 0.180.0 reviewed in one copy. Claude Code 2.1.358 wrote and
+Antigravity 1.6.7 reviewed in the other. The requested models were
+``claude-sonnet-5.5``, ``gpt-6.2-sol``, ``claude-opus-5-6`` and
+``gemini-4-neon-high``, respectively. Both pairs agreed and the
+integration check passed. Grok 1.0.122, asked for ``grok-4.7``, wrote
+a marker in an additional full-access turn in one of those copies.
+
+With restricted access in the same worktrees, all five tools read the
+probe input. Codex and Antigravity wrote the marker. Copilot and Claude
+Code reported that the write needed permission. Grok cancelled its turn
+on write approval. Antigravity's restricted shell also failed to read
+the shared Git metadata even though its file tools could read and write
+in the copy. These observations apply to the recorded tool versions and
+machine's access settings. Permission and trust prompts remain under
+the AI tool's own rules.
+
 Full access
 ~~~~~~~~~~~
 
@@ -658,6 +719,41 @@ it. A review of the code raised one point about that untried part: on
 Linux and macOS hammer signals a tool's process group once more after the
 tool itself has been waited for, and whether the group's number could by
 then belong to another group has not been examined on either system.
+
+Turn load
+~~~~~~~~~
+
+Windows 11 build 26300 with Python 3.12.10 and 3.13.12 counted a turn's
+child and grandchild in the job and retained their processor time and job
+peak commit after they exited. In a separate Python 3.12.10 run, each of
+two stand-in turns held a Python child that committed 64 or 32 MiB and
+alternated CPU work and sleep. A second command process showed four
+processes across both turns, about 73% of one core and 173 MiB committed
+including the tools. The live figures disappeared after the turns ended
+and both result files kept their peaks.
+
+Chrome 159.0.8154.113 on the same Windows build showed the same live
+figures as a separate ``hammer status`` process in another stand-in run.
+The header total and both agents' live figures disappeared when their
+turns ended, and the finished turn showed the same recorded peak as
+``hammer agent show``. The updated page help and tutorial rendered in
+that browser.
+
+In a WSL2 probe on Linux kernel 5.15.167.4, a Windows job counted
+the WSL launchers. The Linux worker's one CPU second and 128 MiB
+allocation were outside the job. Native Linux and macOS hammer runs
+were not tested and have no load collector.
+
+The page's 9000.42.2 panels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Edge 159.0.4402.78 on Windows 11 showed the open limits with their
+history and accepted one. It showed two outside-change notices beside a
+pending question, and marking the question's notice seen left the
+question pending. The Copies panel refused to make a copy until the Git
+acknowledgement was ticked, then made one for the chosen pair only. These
+checks used stand-in agents and invented data. Other browser engines and
+accessibility tools were not checked for these panels.
 
 Model names
 ~~~~~~~~~~~

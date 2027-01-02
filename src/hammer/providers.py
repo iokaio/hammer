@@ -324,8 +324,7 @@ def _run(argv, environment, timeout=PROBE_TIMEOUT_SECONDS):
         done = subprocess.run(
             argv,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            capture_output=True,
             env={**os.environ, **environment},
             timeout=timeout,
             encoding="utf-8",
@@ -336,8 +335,9 @@ def _run(argv, environment, timeout=PROBE_TIMEOUT_SECONDS):
     except OSError as exc:
         return "", f"{' '.join(argv[1:])} could not run: {exc}"
     if done.returncode != 0:
-        return done.stdout, f"{' '.join(argv[1:])} exited with status {done.returncode}"
-    return done.stdout, None
+        return done.stdout + done.stderr, f"{' '.join(argv[1:])} exited with status {done.returncode}"
+    # Some tools answer on stderr. Otherwise it may contain unrelated warnings.
+    return (done.stdout if done.stdout.strip() else done.stderr), None
 
 
 def probe(item, run=_run):
@@ -354,12 +354,13 @@ def probe(item, run=_run):
         helps[name], problem = run([path, *arguments], item.environment)
         if problem:
             problems.append(problem)
-    version_text = (version_output.strip().splitlines() or [None])[0]
+    lines = version_output.strip().splitlines()
+    version_text = next((line for line in lines if _VERSION.search(line)), lines[0] if lines else None)
     return Probe(
         item,
         path=path,
         version_text=version_text,
-        version=parse_version(version_output),
+        version=parse_version(version_text),
         capabilities={
             name: bool(re.search(pattern, helps.get(name.rpartition("/")[0], "")))
             for name, pattern in item.capabilities.items()

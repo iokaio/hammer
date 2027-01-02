@@ -306,6 +306,81 @@ class StateTests(ServerCase):
             self.assertEqual(holder["pid"], __import__("os").getpid())
         self.assertIsNone(self.get("/api/state")["engine"])
 
+    def test_status_and_page_state_count_only_fresh_samples_from_the_current_engine(self):
+        store.add_agent(self.campaign, "beta", "main")
+        samples = []
+        for name in ("alpha", "beta"):
+            agent = store.read_agent(self.campaign, name)
+            agent.update(status="running", running={"turn": 1, "started": store.now()})
+            store.write_agent(self.campaign, agent)
+            directory = store.turn_directory(self.campaign, name, 1)
+            directory.mkdir()
+            samples.append(directory / "load.json")
+        alpha, beta = samples
+        figures = {"processes": 2, "cpu_seconds": 7, "cpu_percent": 50, "memory_bytes": 200}
+        with engine.Lock(self.campaign) as lock:
+            def sample(path, **changes):
+                data = {**figures, "sampled": time.monotonic(), "instance": lock.instance, **changes}
+                path.write_text(json.dumps(data), encoding="utf-8")
+
+            sample(alpha)
+            sample(beta, processes=3, memory_bytes=400)
+            fresh = self.get("/api/state")
+            with self.subTest(case="per-turn"):
+                self.assertEqual(fresh["agents"][0]["load"], figures)
+            with self.subTest(case="total"):
+                self.assertEqual(fresh["load_total"], {"processes": 5, "cpu_seconds": 14, "cpu_percent": 100, "memory_bytes": 600})
+            for condition, changes in (
+                ("expired", {"sampled": time.monotonic() - 60}),
+                ("another engine", {"instance": "previous-engine"}),
+                ("unavailable field", {"memory_bytes": None}),
+            ):
+                with self.subTest(case=condition):
+                    sample(beta, **changes)
+                    partial = self.get("/api/state")
+                    self.assertIsNone(partial["load_total"]["memory_bytes"])
+                    self.assertEqual(partial["agents"][0]["load"], figures)
+            sample(beta)
+            with self.subTest(case="running turn has no detail record"):
+                agent = store.read_agent(self.campaign, "beta")
+                agent["running"] = None
+                store.write_agent(self.campaign, agent)
+                self.assertIsNone(self.get("/api/state")["load_total"]["processes"])
+        stopped = self.get("/api/state")
+        with self.subTest(case="engine gone"):
+            self.assertIsNone(stopped["agents"][0]["load"])
+            self.assertIsNone(stopped["load_total"]["processes"])
+
+    def test_invalid_load_values_cannot_break_campaign_state(self):
+        agent = store.read_agent(self.campaign, "alpha")
+        agent.update(status="running", running={"turn": 1, "started": store.now()})
+        store.write_agent(self.campaign, agent)
+        directory = store.turn_directory(self.campaign, "alpha", 1)
+        directory.mkdir()
+        path = directory / "load.json"
+        with engine.Lock(self.campaign) as lock:
+            sample = {"instance": lock.instance, "sampled": time.monotonic(), "processes": 2, "cpu_percent": 20}
+            with self.subTest(case="missing file"):
+                self.assertIsNone(view.state(self.campaign)["agents"][0]["load"])
+            with self.subTest(case="invalid JSON"):
+                path.write_text("{", encoding="utf-8")
+                self.assertIsNone(view.state(self.campaign)["agents"][0]["load"])
+            with self.subTest(case="oversized file"):
+                path.write_text(json.dumps(sample) + " " * 1024, encoding="utf-8")
+                self.assertIsNone(view.state(self.campaign)["agents"][0]["load"])
+            with self.subTest(case="future timestamp"):
+                path.write_text(json.dumps({**sample, "sampled": time.monotonic() + 60}), encoding="utf-8")
+                self.assertIsNone(view.state(self.campaign)["agents"][0]["load"])
+            with self.subTest(case="oversized timestamp"):
+                path.write_text(json.dumps({**sample, "sampled": 10**400}), encoding="utf-8")
+                self.assertIsNone(view.state(self.campaign)["agents"][0]["load"])
+            with self.subTest(case="oversized or non-finite figures"):
+                path.write_text(json.dumps({**sample, "memory_bytes": 10**400, "cpu_seconds": float("nan")}), encoding="utf-8")
+                state = view.state(self.campaign)
+                load = state["agents"][0]["load"]
+                self.assertEqual(load, {"processes": 2, "cpu_percent": 20, "memory_bytes": None, "cpu_seconds": None})
+                self.assertEqual(state["load_total"], load)
+
     def test_a_profile_that_can_no_longer_be_used_is_shown_not_hidden(self):
         (self.home / "config.toml").write_text("", encoding="utf-8")
         alpha = self.get("/api/state")["agents"][0]
@@ -1029,8 +1104,47 @@ class PictureTests(ServerCase):
         self.assertIn('$("hal-close").addEventListener("click", closeHal);', text)
         self.assertEqual(text.count("showHal()"), 2, "something other than a sent input shows the picture")
 
+    def test_the_page_draws_live_load_per_running_agent_and_for_all_running_turns(self):
+        text = view.page()
+        for marker in ("agent.load", "campaign.load_total", "now running: ", "All running turns: ", "not available", "function loadWords("):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+        self.assertEqual(text.count("function oneDecimal("), 1, "the live and finished figures need one formatter")
+        self.assertIn("loadWords(agent.load)", text)
+        self.assertIn("loadWords(campaign.load_total)", text)
+
 
 class CommandTests(ViewCase):
+    def test_the_finished_turn_shows_recorded_peak_load_and_still_reads_older_results(self):
+        self.assertEqual(self.send_and_run("say: orchard"), [])
+        result_path = store.turn_directory(self.campaign, "alpha", 1) / "result.json"
+        result = engine.read_result(self.campaign, "alpha", 1)
+        peak = {"processes": 4, "cpu_percent": 225, "cpu_seconds": 8.5, "memory_bytes": 320 * 1024**2}
+
+        def show():
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, {"HAMMER_HOME": str(self.home)}), contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(["agent", "show", "work", "alpha", "--turn", "1"]), 0)
+            written = output.getvalue()
+            self.assertIn("turn 1 of 1: completed", written)
+            self.assertIn("say: orchard", written)
+            return written
+
+        store.write_state(result_path, engine.RESULT_FORMAT, {**result, "load_peak": peak})
+        with self.subTest(case="turn data"):
+            self.assertEqual(view.turn(self.campaign, "alpha", 1)["load_peak"], peak)
+        with self.subTest(case="page label"):
+            self.assertIn("Peak job load", view.page())
+        written = show()
+        for piece in ("Peak job load", "4 processes (sampled)", "225% of one core (sampled peak)", "8.5 s used", "320 MiB committed (OS peak)"):
+            with self.subTest(figure=piece):
+                self.assertIn(piece, written)
+
+        for saved in ({**result, "load_peak": None}, {key: value for key, value in result.items() if key != "load_peak"}):
+            with self.subTest(peak_field_present="load_peak" in saved):
+                store.write_state(result_path, engine.RESULT_FORMAT, saved)
+                self.assertIn("Peak job load: not available", show())
+
     def test_the_view_command_prints_an_address_that_answers_and_stops_when_the_command_stops(self):
         environment = {**os.environ, "HAMMER_HOME": str(self.home), "PYTHONPATH": str(Path(__file__).parent.parent / "src")}
         served = subprocess.Popen([sys.executable, "-m", "hammer", "view", "work", "--no-browser"], env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")

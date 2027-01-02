@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -152,6 +153,31 @@ class DirectoryTests(CommandCase):
         self.assertIn("Campaign billing: workspace", output)
         status, _output, errors = self.run_cli("monitor", "billing")
         self.assertEqual((status, errors), (1, "hammer: there is no plan file named billing. Watch a campaign with: hammer view\n"))
+
+    def test_status_shows_each_running_turns_load_and_the_total_and_says_not_available_otherwise(self):
+        campaign = self.campaign()
+        for name in ("alpha", "beta"):
+            store.add_agent(campaign, name, role="coordinator")
+            agent = store.read_agent(campaign, name)
+            agent.update(status="running", running={"turn": 1, "started": store.now()})
+            store.write_agent(campaign, agent)
+            store.turn_directory(campaign, name, 1).mkdir()
+        mebibyte = 1024 * 1024
+        with engine.Lock(campaign) as lock:
+            def sample(name, **changes):
+                data = {"processes": 2, "cpu_seconds": 7, "cpu_percent": 50, "memory_bytes": 200 * mebibyte, "sampled": time.monotonic(), "instance": lock.instance, **changes}
+                (store.turn_directory(campaign, name, 1) / "load.json").write_text(json.dumps(data), encoding="utf-8")
+
+            sample("alpha")
+            sample("beta", processes=3, cpu_percent=None, memory_bytes=400 * mebibyte)
+            said = self.run_cli("status", "orders")[1]
+            self.assertIn("    now running: 2 processes, processor 50% of one core (7.0 s used), memory 200 MiB committed\n", said)
+            self.assertIn("    now running: 3 processes, processor not available (7.0 s used), memory 400 MiB committed\n", said)
+            self.assertIn("  All running turns: 5 processes, processor not available (14.0 s used), memory 600 MiB committed\n", said)
+        said = self.run_cli("status", "orders")[1]
+        self.assertIn("    now running: not available\n", said)
+        self.assertIn("  All running turns: not available\n", said)
+        self.assertNotIn(" 0 processes", said)
 
     def test_status_reads_a_campaign_whose_name_is_also_a_folder_here_and_a_plan_only_from_a_file(self):
         # A campaign named as a folder of the directory the command runs in is still a campaign.
@@ -510,6 +536,17 @@ class ReadingTests(CommandCase):
                     parsed = parser.parse_args(["task", "withdraw", "work", "7"])
                     self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("withdraw", "work", 7))
                     continue
+                if action == "accept-limit":
+                    parsed = parser.parse_args(["limit", "accept", "work", "3"])
+                    self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("accept", "work", 3))
+                    continue
+                if action == "notice-seen":
+                    parsed = parser.parse_args(["notice", "seen", "work", "7"])
+                    self.assertEqual((parsed.action, parsed.campaign, parsed.number), ("seen", "work", 7))
+                    continue
+                if action.startswith("copy-"):
+                    self.assertIn(action.removeprefix("copy-"), parser.groups["copy"]._subparsers._group_actions[0].choices)
+                    continue
                 # Retrying in a fresh session is the retry command with --new-session.
                 # What decides a request is the hammer request command of the same name.
                 self.assertIn("retry" if action == "retry-fresh" else action, request_actions if action in view.REQUEST_ACTIONS else agent_actions)
@@ -525,6 +562,112 @@ class ReadingTests(CommandCase):
 
 
 class RequestCommandTests(CommandCase):
+    def test_scratch_list_shows_the_size_of_retained_scratch_folders(self):
+        status, _, errors = self.started("First turn.")
+        self.assertEqual((status, errors), (0, ""))
+        campaign = store.open_campaign(self.home, "orders")
+        first = store.turn_directory(campaign, "lead", 1) / "scratch"
+        (first / "probe.txt").write_text("first", encoding="utf-8")
+        status, _, errors = self.run_cli("agent", "send", "orders", "lead", "stand-in: write-scratch second!")
+        self.assertEqual((status, errors), (0, ""))
+        status, _, errors = self.run_cli("run", "orders")
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("scratch", "list", "orders", "--json")
+        self.assertEqual((status, errors), (0, ""))
+        data = json.loads(said)
+        self.assertEqual(data["bytes"], 12)
+        second = store.turn_directory(campaign, "lead", 2) / "scratch"
+        self.assertEqual(
+            [(item["agent"], item["turn"], item["path"], item["bytes"]) for item in data["turns"]],
+            [("lead", 1, str(first), 5), ("lead", 2, str(second), 7)],
+        )
+        self.assertEqual((first / "probe.txt").read_text(encoding="utf-8"), "first")
+        self.assertEqual((second / "probe.txt").read_text(encoding="utf-8"), "second!")
+
+    def test_scratch_list_skips_turns_without_a_folder_and_does_not_follow_links_out(self):
+        self.assertEqual(self.started("First turn.")[0], 0)
+        campaign = store.open_campaign(self.home, "orders")
+        scratch = store.turn_directory(campaign, "lead", 1) / "scratch"
+        outside = Path(self.home) / "outside-data"
+        outside.mkdir()
+        (outside / "big.txt").write_text("x" * 100, encoding="utf-8")
+        (scratch / "own.txt").write_text("abc", encoding="utf-8")
+        linked = scratch / "linked"
+        try:
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(linked), str(outside)], check=True, capture_output=True)
+            else:
+                linked.symlink_to(outside, target_is_directory=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("this machine cannot make a directory link")
+        data = json.loads(self.run_cli("scratch", "list", "orders", "--json")[1])
+        self.assertEqual(data["bytes"], 3)
+        self.assertEqual([str(linked)], data["turns"][0]["unmeasured"])
+        self.assertIn("Not measured completely", self.run_cli("scratch", "list", "orders")[1])
+        linked.rmdir() if os.name == "nt" else linked.unlink()
+        shutil.rmtree(scratch)
+        self.assertEqual(json.loads(self.run_cli("scratch", "list", "orders", "--json")[1]), {"bytes": 0, "turns": []})
+        self.assertEqual((outside / "big.txt").stat().st_size, 100)
+
+    def test_the_operator_lists_and_accepts_open_limits_and_keeps_their_history(self):
+        status, _, errors = self.started(
+            "Two things are deferred.",
+            block("limit", "The export format is deferred."),
+            block("limit", "Large files are not tested."),
+        )
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("limit", "list", "orders")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("The export format is deferred.", said)
+        self.assertIn("Large files are not tested.", said)
+        status, said, errors = self.run_cli("limit", "accept", "orders", "1")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("1", said)
+
+        with self.subTest("an accepted limit leaves the default list"):
+            said = self.run_cli("limit", "list", "orders")[1]
+            self.assertNotIn("The export format is deferred.", said)
+            self.assertIn("Large files are not tested.", said)
+            self.assertIn("limit list orders --all", said)
+        with self.subTest("its history stays under its number"):
+            everything = json.loads(self.run_cli("limit", "list", "orders", "--all", "--json")[1])
+            self.assertEqual(
+                [(item["number"], item["state"], item["text"]) for item in everything["limits"]],
+                [(1, "accepted", "The export format is deferred."), (2, "open", "Large files are not tested.")],
+            )
+            self.assertEqual(everything["limits"][0]["accepted"]["by"], "operator")
+        with self.subTest("a limit that does not exist or is already accepted is refused"):
+            self.assertEqual(self.run_cli("limit", "accept", "orders", "1")[0], 1)
+            self.assertEqual(self.run_cli("limit", "accept", "orders", "9")[0], 1)
+
+    def test_the_operator_lists_and_marks_outside_change_notices_seen_and_keeps_their_history(self):
+        status, _, errors = self.started(
+            "Two changes were made outside the project.",
+            block("outside-change", "Edited a shared config file."),
+            block("ask", "May I keep it?", to="operator", **{"outside-changes": '["Installed a global tool."]'}),
+        )
+        self.assertEqual((status, errors), (0, ""))
+
+        status, said, errors = self.run_cli("notice", "list", "orders")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Edited a shared config file.", said)
+        self.assertIn("Installed a global tool.", said)
+        self.assertEqual(self.run_cli("notice", "seen", "orders", "1")[0], 0)
+
+        with self.subTest("a seen notice leaves the default list but the question stays waiting"):
+            said = self.run_cli("notice", "list", "orders")[1]
+            self.assertNotIn("Edited a shared config file.", said)
+            self.assertIn("Installed a global tool.", said)
+            self.assertIn("notice list orders --all", said)
+        with self.subTest("its history stays under its number"):
+            everything = json.loads(self.run_cli("notice", "list", "orders", "--all", "--json")[1])
+            self.assertEqual([(item["number"], bool(item["seen"])) for item in everything["notices"]], [(1, True), (2, False)])
+        with self.subTest("a notice that does not exist or is already seen is refused"):
+            self.assertEqual(self.run_cli("notice", "seen", "orders", "1")[0], 1)
+            self.assertEqual(self.run_cli("notice", "seen", "orders", "9")[0], 1)
+
     def started(self, *parts, limit=None):
         """Make a campaign whose coordinator's first reply holds these parts, and run it."""
         self.run_cli("campaign", "new", "orders", *(("--message-limit", str(limit)) if limit is not None else ()))

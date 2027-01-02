@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import threading
 import time
@@ -1120,6 +1121,49 @@ def turn_directory(campaign, name, number):
 
 def turn_numbers(campaign, name):
     return _ordinals(agent_directory(campaign, name) / "turns")
+
+
+def _measure(directory):
+    """Return the bytes of the ordinary files under a folder and what could not be measured; never follow a link out."""
+    total, problems = 0, []
+
+    def failed(error):
+        problems.append(str(error.filename or directory))
+
+    for folder, names, files in os.walk(directory, onerror=failed, followlinks=False):
+        for name in list(names):
+            if os.path.islink(os.path.join(folder, name)) or os.path.isjunction(os.path.join(folder, name)):
+                names.remove(name)
+                problems.append(os.path.join(folder, name))
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                status = os.lstat(path)
+            except OSError:
+                problems.append(path)
+                continue
+            if stat.S_ISREG(status.st_mode):
+                total += status.st_size
+            else:
+                problems.append(path)
+    return total, problems
+
+
+def scratch_sizes(campaign):
+    """Return the bytes kept in every turn's scratch folder. Turns made before scratch folders have none and are left out."""
+    turns, total = [], 0
+    for agent in agents(campaign):
+        for number in turn_numbers(campaign, agent["name"]):
+            path = turn_directory(campaign, agent["name"], number) / "scratch"
+            if not path.is_dir():
+                continue
+            if path.is_symlink() or os.path.isjunction(path):
+                size, problems = 0, [str(path)]
+            else:
+                size, problems = _measure(path)
+            total += size
+            turns.append({"agent": agent["name"], "turn": number, "path": str(path), "bytes": size, "unmeasured": problems})
+    return {"bytes": total, "turns": turns}
 
 
 def inbox(campaign, name):

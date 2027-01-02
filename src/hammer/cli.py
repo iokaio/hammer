@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION_LINE, __version__, engine, launch, providers, requests, skills, store, view
+from . import VERSION_LINE, __version__, copies, engine, launch, providers, requests, skills, store, view
 from .compat import MINIMUM_PYTHON, python_problem
 from .plans import format_plan, load_plan
 
@@ -100,7 +100,7 @@ the same, command by command:
   hammer agent add NAME AGENT --role coordinator add an agent with a role
   hammer agent send NAME AGENT "what to do"      queue input for its next turn
   hammer run NAME --view                         run the turns and open the campaign in your browser
-  hammer agent show NAME AGENT                   read the agent's latest reply here in the terminal
+  hammer agent show NAME AGENT                   read the latest turn's reply and recorded peak load
   hammer agent show NAME AGENT --sent            read the recorded command and brief and the current guides
 
 when agents work together:
@@ -114,6 +114,11 @@ when agents work together:
   hammer request carry-on NAME                   deliver the messages hammer held at the limit
   hammer task list NAME                          the work agents gave each other, and what was reported
   hammer task withdraw NAME N                    withdraw shared work that waits or has an idle writer
+  hammer limit list NAME                         show open limits; add --all to include their history
+  hammer limit accept NAME N                     record that you accept an open limit
+  hammer notice list NAME                        see changes agents reported outside the project
+  hammer notice seen NAME N                      mark a notice seen
+  hammer scratch list NAME                       see what each turn's scratch folder keeps, in bytes
   hammer campaign limit NAME N                   how many messages agents may pass each other before hammer holds them
   hammer campaign allow-tools NAME on            let the tools run commands and change files without asking
 
@@ -142,6 +147,9 @@ the words used here:
   ledger    an agent's notes of decisions and reasons, given to each fresh session
   request   what an agent asks hammer for through a tool or in its final reply
   task      work one agent gave another. A missing report prompts a reminder unless the agent asks a question
+  limit     limits the agents reported, and who closed or accepted them
+  notice    changes agents reported outside the project
+  scratch   the folder inside each turn's records where an agent may keep temporary files
   pair      a peer-writer and a peer-reviewer in one pair set: the reviewer is given what the writer reports
 
 for scripts and for agents that drive hammer:
@@ -239,7 +247,7 @@ def _parser():
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
     send.add_argument("--to", metavar="AGENT", help="The agent (default: the campaign's only agent).")
     _add_campaign_option(send)
-    show = _add(commands, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. Short for agent show.")
+    show = _add(commands, "show", "Print a turn's input, calls to hammer and their answers, outcome, reply and recorded peak load. Short for agent show.")
     _add_agent_argument(show)
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
     show.add_argument("--output", action="store_true", help="Also print what the tool did during the turn.")
@@ -327,7 +335,7 @@ def _parser():
     tools = _add(actions, "agent-tools", "Choose how agents make requests from their next turn. This leaves agent access unchanged.")
     tools.add_argument("campaign", help="Campaign name.")
     tools.add_argument("setting", choices=("on", "off"), help="on gives agents hammer's tools where supported. off uses request blocks in replies.")
-    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, and whether an engine is running.", aliases=("show",))
+    shown = _add(actions, "status", "Show each agent's status, role, turn count and block reason, whether an engine is running, and load from running turns.", aliases=("show",))
     shown.add_argument("campaign", help="Campaign name.")
     shown.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
 
@@ -351,7 +359,7 @@ def _parser():
     send.add_argument("name", help="Agent name.")
     send.add_argument("text", nargs="?", help="The input. Use --file for anything longer than a line.")
     send.add_argument("--file", help="Read the input from this UTF-8 file.")
-    show = _add(actions, "show", "Print a turn's input, calls to hammer and their answers, outcome and reply. The latest turn unless you name one.")
+    show = _add(actions, "show", "Print a turn's input, calls to hammer and their answers, outcome, reply and recorded peak load. The latest turn unless you name one.")
     show.add_argument("campaign", help="Campaign name.")
     show.add_argument("name", help="Agent name.")
     show.add_argument("--turn", type=_positive_count, metavar="N", help="The turn to print (default: the latest).")
@@ -431,6 +439,50 @@ def _parser():
     withdraw.add_argument("campaign", help="Campaign name.")
     withdraw.add_argument("number", type=_positive_count, metavar="N", help="Assignment request number from task list.")
 
+    limit = parser.groups["limit"] = _add(commands, "limit", "Read open limits and their history, or record that you accept one.")
+    actions = limit.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List reported limits still open.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--all", action="store_true", help="Include limits closed by later work or accepted by the operator.")
+    listed.add_argument("--json", action="store_true", help="Print the records as JSON.")
+    accept = _add(actions, "accept", "Record that you accept an open limit and remove it from the open list.")
+    accept.add_argument("campaign", help="Campaign name.")
+    accept.add_argument("number", type=_positive_count, metavar="N", help="Limit number from limit list.")
+
+    notice = parser.groups["notice"] = _add(commands, "notice", "Read changes agents reported outside the project, or mark a notice seen.")
+    actions = notice.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List outside-change notices you have yet to mark seen.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--all", action="store_true", help="Include notices you already marked seen.")
+    listed.add_argument("--json", action="store_true", help="Print the records as JSON.")
+    seen = _add(actions, "seen", "Mark one notice seen and keep it in the history.")
+    seen.add_argument("campaign", help="Campaign name.")
+    seen.add_argument("number", type=_positive_count, metavar="N", help="Notice number from notice list.")
+
+    copy = parser.groups["copy"] = _add(commands, "copy", "Give a pair set its own copy of the project, a Git worktree in the hammer home, so pairs can work side by side.")
+    actions = copy.add_subparsers(dest="action")
+    enable = _add(actions, "enable", "Enable one pair copy or every current pair set. Git records new worktrees and branches in its common directory.")
+    enable.add_argument("campaign", help="Campaign name.")
+    enable.add_argument("--pair", metavar="SET", default=None, help="The pair set (default: every pair set the campaign has now).")
+    enable.add_argument("--acknowledge-git", action="store_true", help="Allow Git to add worktree and branch records in the project's common Git directory.")
+    join = _add(actions, "join", "Join committed pair work in a dedicated integration worktree and branch under hammer's control.")
+    join.add_argument("campaign", help="Campaign name.")
+    remove = _add(actions, "remove", "Remove a clean, joined pair worktree and keep its branch.")
+    remove.add_argument("campaign", help="Campaign name.")
+    remove.add_argument("--pair", required=True, metavar="SET", help="Pair set whose worktree to remove.")
+    listed = _add(actions, "list", "List pair worktrees and the integration checkout.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--json", action="store_true", help="Print JSON, as the page reads it.")
+    disable = _add(actions, "disable", "Send a pair's later turns back to the project. The copy and the work in it stay.")
+    disable.add_argument("campaign", help="Campaign name.")
+    disable.add_argument("--pair", default=None, metavar="SET", help="Pair set whose copy to stop using (default: every pair set with a copy).")
+
+    scratch = parser.groups["scratch"] = _add(commands, "scratch", "See how much each turn's scratch folder keeps. It changes and deletes nothing.")
+    actions = scratch.add_subparsers(dest="action")
+    listed = _add(actions, "list", "List the scratch folders, their sizes and the total.")
+    listed.add_argument("campaign", help="Campaign name.")
+    listed.add_argument("--json", action="store_true", help="Print the sizes as JSON.")
+
     server = _add(commands, "mcp", "Serve hammer's tools for one agent turn over standard input and output. The AI tool starts this command.")
     server.add_argument("campaign", help="Campaign name.")
     server.add_argument("agent", help="Name of the agent making the calls.")
@@ -447,7 +499,7 @@ def _parser():
     viewing.add_argument("campaign", nargs="?", help="Campaign name (default: the campaign for the directory you are in).")
     _add_view_options(viewing)
 
-    status = _add(commands, "status", "Show a campaign's status: the one for the directory you are in, or the one named. Given a plan file, show the status in it.")
+    status = _add(commands, "status", "Show the current or named campaign's status and load from running turns. Given a plan file, show the status in it.")
     status.add_argument("plan", nargs="?", help="A campaign name or the path to a plan JSON file (default: the campaign for the directory you are in).")
     status.add_argument("--json", action="store_true", help="For a campaign: print JSON, as the page reads it.")
     monitor = _add(commands, "monitor", "Watch the status in a plan file.")
@@ -601,8 +653,32 @@ def _nth(number):
     return f"{number}{'th' if 10 <= number % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')}"
 
 
+def _load_words(figures, *, peak=False):
+    """Describe the observed figures with their units."""
+    if not figures or all(value is None for value in figures.values()):
+        return "not available"
+    count = figures.get("processes")
+    used = figures.get("cpu_seconds")
+    rate = figures.get("cpu_percent")
+    memory = figures.get("memory_bytes")
+    processes = "processes not available" if count is None else f"{count} process{'' if count == 1 else 'es'}"
+    processor = "processor not available" if rate is None else f"processor {rate:.1f}".removesuffix(".0") + "% of one core"
+    if peak and count is not None:
+        processes += " (sampled)"
+    if peak and rate is not None:
+        processor += " (sampled peak)"
+    if used is not None:
+        processor += f" ({used:.1f} s used)"
+    committed = "memory not available" if memory is None else f"memory {memory / 1024**2:.1f}".removesuffix(".0") + " MiB committed"
+    if peak and memory is not None:
+        committed += " (OS peak)"
+    return ", ".join((processes, processor, committed))
+
+
 def _print_status(campaign):
     agents = store.agents(campaign)
+    held = engine.holder(campaign) if any(agent["status"] == "running" for agent in agents) else None
+    loads = []
     print(f"Campaign {campaign.name}: workspace {campaign.workspace}")
     if not agents:
         print("  no agents")
@@ -614,9 +690,18 @@ def _print_status(campaign):
             session = ""
         assigned = f"{store.SYSQ}, hammer's own agent" if store.is_system(agent) else store.assigned(agent)
         print(f"  {agent['name']}: {store.status(campaign, agent)}, {assigned}, {agent['turns']} turn{'' if agent['turns'] == 1 else 's'}{session}")
+        if copy := copies.for_agent(campaign, agent):
+            print(f"    pair copy ({copy['state']}): {copy['directory']}")
+        if agent["status"] == "running":
+            running = agent.get("running") or {}
+            load = engine.read_load(campaign, agent["name"], running.get("turn"), held)
+            loads.append(load)
+            print(f"    now running: {_load_words(load)}")
         if agent["blocked"]:
             print(f"    turn {agent['blocked']['turn']} {agent['blocked']['outcome']}: {agent['blocked']['reason']}")
             print(f"    to give it that input again: hammer agent retry {campaign.name} {agent['name']}   to drop that input: hammer agent release {campaign.name} {agent['name']}")
+    if loads:
+        print(f"  All running turns: {_load_words(engine.total_load(loads))}")
     found = requests.summary(campaign)
     waiting = len(found["waiting"])
     if waiting:
@@ -908,6 +993,102 @@ def _task(args):
     return 0
 
 
+def _limit(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "accept":
+        print(requests.accept_limit(campaign, args.number))
+        return 0
+    found = [item for item in requests.limits(campaign) if args.all or item["state"] == requests.OPEN]
+    if args.json:
+        print(json.dumps({"limits": found}, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {len(found)} {'reported' if args.all else 'open'} limits.")
+    for item in found:
+        subject = f"task {item['task']}" if item["task"] else "the campaign"
+        print(f"  {item['number']} ({item['state']}), {subject}, reported by {item['by']} at {item['at']}: {item['text']}")
+        if accepted := item.get("accepted"):
+            print(f"    Accepted by {accepted['by']} at {accepted['at']}.")
+    if not args.all:
+        print(f"Include the history: hammer limit list {campaign.name} --all")
+    return 0
+
+
+def _copy(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "list":
+        report = copies.summary(campaign)
+        if args.json:
+            print(json.dumps(report, indent=2))
+            return 0
+        print(f"Copies for campaign {campaign.name}")
+        active = {item["set"]: item for item in report["pairs"]}
+        for set_name in report["sets"]:
+            item = active.get(set_name)
+            if item:
+                state = "disabled" if item["state"] == "ready" and not item.get("active", True) else item["state"]
+                print(f"  {set_name} ({state}): {item['directory']} on {item['branch']}")
+            else:
+                print(f"  {set_name}: works in the original project")
+        if item := report["integration"]:
+            print(f"  Integration ({item['state']}): {item['directory']} on {item['branch']}")
+        return 0
+    if args.action == "join":
+        record = copies.join(campaign)
+        print(f"Test the joined result in this integration copy: {record['directory']}")
+        print(f"When the check passes, you can merge branch {record['branch']} into your project yourself.")
+        return 0
+    if args.action == "disable":
+        records = copies.disable(campaign, args.pair)
+        for record in records:
+            print(f"Pair set {record['set']} now works in {campaign.workspace} again. Its copy at {record['directory']} and the work in it are kept.")
+        return 0
+    if args.action == "remove":
+        record = copies.remove(campaign, args.pair)
+        print(f"Removed the pair worktree at {record['directory']}. The branch {record['branch']} is kept.")
+        return 0
+    for record in copies.enable(campaign, args.pair, args.acknowledge_git):
+        print(f"Pair set {record['set']} of campaign {campaign.name} now works in its own copy: {record['directory']}")
+        print(f"The copy uses branch {record['branch']}, created from commit {record['base'][:12]}. Ignored untracked files stay in the original project.")
+    return 0
+
+
+def _notice(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    if args.action == "seen":
+        print(requests.mark_notice_seen(campaign, args.number))
+        return 0
+    notices = [item for item in requests.outside_notices(campaign) if args.all or not item["seen"]]
+    if args.json:
+        print(json.dumps({"notices": notices}, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {len(notices)} {'recorded' if args.all else 'unseen'} outside-change notices.")
+    for notice in notices:
+        print(f"  Notice {notice['number']}, from {notice['by']} turn {notice['turn']} at {notice['time']}")
+        for change in notice["changes"]:
+            print(f"    {change}")
+        if seen := notice["acknowledgment"]:
+            print(f"    Marked seen by {seen['by']} at {seen['at']}.")
+    if not args.all:
+        print(f"Include seen notices: hammer notice list {campaign.name} --all")
+    return 0
+
+
+def _scratch(args):
+    campaign = store.open_campaign(store.home(), args.campaign)
+    found = store.scratch_sizes(campaign)
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return 0
+    print(f"Campaign {campaign.name}: {found['bytes']} bytes in {len(found['turns'])} scratch folders. hammer keeps them with their turns and never deletes them.")
+    for item in found["turns"]:
+        print(f"  {item['agent']} turn {item['turn']}: {item['bytes']} bytes, {item['path']}")
+        for path in item["unmeasured"]:
+            print(f"    Not measured completely: {path}")
+    if any(item["unmeasured"] for item in found["turns"]):
+        print("Links and unreadable entries are not counted. A turn still running may add more.")
+    return 0
+
+
 def _campaign_status(campaign, as_json=False):
     if as_json:
         print(json.dumps(view.state(campaign), indent=2))
@@ -967,6 +1148,8 @@ def _show(campaign, args):
         print(f"Reason: {turn['reason']}")
     if turn["tools"]:
         print(f"Agent tools: {turn['tools']}")
+    if turn["outcome"] != "running":
+        print(f"Peak job load: {_load_words(turn['load_peak'], peak=True)}")
     if turn["calls"]:
         print("\n--- calls to hammer ---")
         for index, call in enumerate(turn["calls"], 1):
@@ -1558,7 +1741,7 @@ def main(argv=None):
         except skills.SkillError as exc:
             print(f"hammer: {exc}", file=sys.stderr)
             return 1
-    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "run": _run, "view": _view, "start": _start, "ask": _ask}
+    commands = {"config": _config, "campaign": _campaign, "agent": _agent, "request": _request, "task": _task, "limit": _limit, "notice": _notice, "copy": _copy, "scratch": _scratch, "run": _run, "view": _view, "start": _start, "ask": _ask}
     commands.update({name: _short for name in ("send", "show", "withdraw", "stop", "retry", "release", "renew", "note")})
     if args.command is None:
         args = parser.parse_args(["start"])

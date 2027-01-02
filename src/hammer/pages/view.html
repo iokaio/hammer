@@ -40,6 +40,7 @@
   #attention .item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; flex: none; }
   #attention .text { flex: 1 1 22rem; overflow-wrap: anywhere; }
   #attention .explain { font-size: .9rem; }
+  #attention ul { margin: .2rem 0; padding-left: 1.3rem; }
   #start { background: var(--card); border-bottom: 2px solid var(--accent); padding: .1rem 1rem .7rem; }
   #start h2 { padding: .6rem 0 .3rem; }
   #start ol { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: .3rem; }
@@ -102,17 +103,21 @@
   .request .warn, .turn .missed { margin: 0; border: 1px solid var(--alert-line); background: var(--alert-bg); border-radius: .4rem; padding: .35rem .6rem; font-size: .9rem; overflow-wrap: anywhere; }
   .request .said { margin: 0; color: var(--bad); font-weight: 600; font-size: .9rem; overflow-wrap: anywhere; }
   .request .said:empty { display: none; }
-  #work { margin: 0 .75rem .55rem; flex: none; }
+  #work, #task-limits { margin: 0 .75rem .55rem; flex: none; }
   #work summary { flex-wrap: nowrap; align-items: baseline; }
   #work summary span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-  #work .body { max-height: 14rem; overflow: auto; }
+  #work .body, #task-limits > .body { max-height: 14rem; overflow: auto; }
   #work .task { margin: .45rem 0 0; display: flex; flex-wrap: wrap; gap: .2rem .5rem; align-items: center; overflow-wrap: anywhere; }
   #work .who { flex: 1 0 100%; color: var(--soft); font-size: .85rem; }
+  #task-limits .task { padding: .45rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  #task-limits .task p { margin: .3rem 0; }
+  #task-limits .task .pill { margin-left: .4rem; }
+  #task-limits .who { color: var(--soft); font-size: .85rem; }
   details.turn { background: var(--card); border: 1px solid var(--edge); border-radius: .45rem; margin-bottom: .55rem; }
   details.turn summary { cursor: pointer; padding: .5rem .7rem; display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; font-weight: 600; list-style: none; }
   details.turn summary::-webkit-details-marker { display: none; }
   details.turn summary::before { content: "\25B8"; width: 1rem; color: var(--soft); }
-  details.turn[open] > summary::before { content: "\25BE"; }
+  details.turn[open] > summary::before, #task-limits-history[open] > summary::before { content: "\25BE"; }
   details.turn summary .when { margin-left: auto; font-weight: 400; color: var(--soft); font-size: .85rem; }
   .body { padding: .2rem .7rem .7rem; border-top: 1px solid var(--line); }
   .label { color: var(--soft); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; margin: .6rem 0 .15rem; }
@@ -223,6 +228,7 @@
     button:disabled, button[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
     #log { border: 1px solid CanvasText; }
   }
+  #copies > .body { max-height: min(45vh, 26rem); overflow: auto; }
 </style>
 </head>
 <body>
@@ -230,6 +236,7 @@
   <h1 id="title">hammer</h1>
   <span class="meta" id="workspace"></span>
   <span class="meta" id="counts"></span>
+  <span class="meta" id="load-total" hidden></span>
   <button id="tools" aria-haspopup="dialog" hidden></button>
   <label id="agent-tools-label" hidden>Agent tools <select id="agent-tools" title="Change how agents make requests from their next turn"></select></label>
   <span class="meta" id="decisions"></span>
@@ -286,9 +293,29 @@
   <section aria-labelledby="agents-title">
     <h2 id="agents-title">Agents</h2>
     <div class="scroll" id="agents"></div>
+    <details class="turn" id="copies" hidden>
+      <summary id="copies-title">Copies</summary>
+      <div class="body">
+        <p class="hint">Give pairs separate working directories to keep ordinary edits apart. Check the joined results in the integration copy.</p>
+        <label class="field"><input type="checkbox" id="copies-ack"> <span>I allow hammer to add worktrees and branches to this project's Git repository (its common Git directory).</span></label>
+        <p class="row"><button id="copies-enable">Give every pair its own copy</button> <button id="copies-disable">Send every pair back to the original project</button> <button id="copies-join">Join the committed work</button></p>
+        <p id="copies-said" role="status" aria-live="polite"></p>
+        <div id="copies-list"></div>
+      </div>
+    </details>
     <details class="turn" id="work" hidden>
       <summary><span id="work-title">Work</span></summary>
       <div class="body" id="work-list"></div>
+    </details>
+    <details class="turn" id="task-limits" open hidden>
+      <summary id="task-limits-title">Open limits</summary>
+      <div class="body">
+        <div id="task-limits-open"></div>
+        <details id="task-limits-history" hidden>
+          <summary>Limit history</summary>
+          <div id="task-limits-ended"></div>
+        </details>
+      </div>
     </details>
     <details class="turn" id="adding">
       <summary>Add an agent</summary>
@@ -404,6 +431,7 @@
         <li>Type what it should do under Steer and press Send. You can take queued input back from the Turns column until the agent takes it.</li>
         <li>Watch the turn under Tool output. When it ends, its reply is in the Turns column, marked by a coloured bar.</li>
       </ol>
+      <p>On Windows, a running agent's card shows the load of its job and the header shows the total for all running turns. Processor use is a recent average where 100% means one fully used core. Memory is committed memory in MiB. Work in WSL, an existing build server or a service outside the job is outside these figures. Open a finished turn for its peak job load. <code data-command="status NAME"></code> and <code data-command="agent show NAME AGENT"></code> show these figures in the terminal.</p>
       <p>A long reply is shown by its first lines. The button beside <strong>Reply</strong> shows all of it, and the same button brings the first lines back. The button beside <strong>Input</strong> shows the recorded command and brief and the current contents of the guides the brief names. The tool adds its own instructions and skills, which hammer cannot see. <code data-command="agent show NAME AGENT --sent"></code> prints the same.</p>
       <p><strong>Save Note</strong> keeps what you typed in the agent's ledger instead of sending it. <strong>New Session</strong> starts the agent's next turn in a fresh session. Point at a button under Steer, or move the keyboard to it, to read what it does and the command that does the same. <strong>Options</strong>, above the output, chooses what the output shows and whether it follows new lines.</p>
       <h3>When a turn does not complete</h3>
@@ -415,9 +443,14 @@
       <p>A request to <strong>add an agent</strong> and a <strong>question put to you</strong> wait for you: the strip at the top names them, and the request itself has the buttons. Before you approve a new agent you can change the tool and model it would use. hammer delivers work and answers to the agents named and saves notes in the sender's ledger. It explains a refused call at once and tells the agent about a refused block or your decision in a later turn.</p>
       <p>An unclear request block or a report in plain words need not be lost. Unless decisions are off, hammer can ask its own agent, <strong>SysQ</strong>, what the agent meant. SysQ decides nothing: it answers with the request as it should have been written, and hammer takes that only if it passes the same checks as the agent's own request, keeps the kind of request the agent wrote, names nothing the agent did not write and holds no text that is not in the agent's reply. Such a request says that SysQ read it, and shows what the agent wrote. New work is never given on a reading alone: it waits for you, with <strong>Apply</strong> and <strong>Keep as written</strong>. SysQ is listed under Agents like any other: select it to read what hammer sent it and what it answered, and save a note to tell it how you want unclear requests read. Its tool and model are the role sys-q under <strong>Roles and models</strong>. In commands its name is sys-q, and no agent of yours can have that name. <code data-command="campaign decisions NAME suggest"></code> makes every reading wait for you, and <code data-command="campaign decisions NAME off"></code> stops hammer asking.</p>
       <p>Work one agent gives another is a task, and a task owes a report. When an agent completes a turn without reporting or asking a question, hammer reminds it once. Another such turn makes the task silent and hammer tells the agent that assigned it. A question resets the reminder. <strong>Work</strong>, under Agents, lists the tasks. hammer counts the messages it passes between them and holds the next ones at a limit until you press <strong>Let the agents carry on</strong>. <code data-command="campaign limit NAME 30"></code> changes the limit.</p>
+      <p><strong>Open limits</strong>, under Agents, shows gaps, risks, missing checks and deferred work reported by agents. A later task can close a limit with its report. Press <strong>Accept limit</strong> to record that you accept one. Closed and accepted limits stay under <strong>Limit history</strong>. The same actions and records are available with <code data-command="limit accept NAME N"></code> and <code data-command="limit list NAME --all"></code>.</p>
+      <p>Changes agents report outside the project appear in the attention strip at the top. Press <strong>Mark seen</strong> to remove a notice from the strip. The notice stays in <code data-command="notice list NAME --all"></code>. Use <code data-command="notice seen NAME N"></code> to mark one seen from the terminal. A question still needs its own answer.</p>
       <p>New campaigns start with full access. Choose Restricted when starting or opening a campaign to keep each tool's own rules. To change access later, press the access button at the top of the page. Full access lets agents run commands and change files anywhere your account can, without confirmation. Codex runs without its sandbox.</p>
       <p>A coordinator can give work to the next free peer writer. Each shared task gets its own turn. Only shared tasks marked <strong>parallel</strong> may run together. Work sent by name can still overlap them. Check which files each writer may change.</p>
       <p><strong>Work</strong> and <code data-command="task list NAME"></code> show why tasks wait and who owes each answer. Use <strong>Withdraw task</strong> or <code data-command="task withdraw NAME N"></code> with the assignment request number. You can withdraw waiting work, or an open or silent task once the writer is idle, the inbox is empty and hammer has read the last reply. Taking back the task input or releasing the blocked writer ends the task too. Retry keeps it with that writer. Outstanding questions still need answers.</p>
+      <h3>Pairs in separate copies</h3>
+      <p>By default every agent works in the campaign's directory. Under <strong>Copies</strong>, each pair can work in its own Git worktree below the hammer home on its own branch. Separate directories keep ordinary overlapping edits apart. The tool's selected access rules still apply in a copy. Tick the box to let Git add worktree and branch records in the repository's common Git directory. Use a clean repository root with a commit and a hammer home outside the original project. Ignored untracked files stay in the original, and hammer refuses projects with submodules. Finish the pair's open work before switching directories. Git needs an identity when creating commits.</p>
+      <p>Pairs commit what they mean to keep. <strong>Join the committed work</strong> merges every pair's commits in a separate integration copy and never touches your project or its branch. Run your own checks in that directory and merge its branch yourself. A conflict stays open there for you to resolve or abort. <strong>Back to the original project</strong> sends a pair's later turns to the project and keeps the copy and its work. <strong>Remove the copy</strong> refuses unless all of its work is joined and it has no uncommitted or ignored files; the branch stays. <code data-command="copy enable NAME --acknowledge-git"></code>, <code data-command="copy join NAME"></code>, <code data-command="copy disable NAME"></code>, <code data-command="copy remove NAME --pair SET"></code> and <code data-command="copy list NAME"></code> do the same from a terminal.</p>
       <h3>The words used here</h3>
       <dl>
         <dt>Campaign</dt><dd>One piece of work in one directory, its workspace, with the agents that work on it.</dd>
@@ -730,6 +763,8 @@
     const tally = {};
     campaign.agents.forEach((agent) => { tally[agent.status] = (tally[agent.status] || 0) + 1; });
     setText($("counts"), [plural(campaign.agents.length, "agent")].concat(Object.keys(tally).sort().map((status) => tally[status] + " " + status)).join(" · "));
+    $("load-total").hidden = !campaign.load_total;
+    if (campaign.load_total) setText($("load-total"), "All running turns: " + loadWords(campaign.load_total));
     const engine = campaign.engine;
     const on = !!(engine && engine.running);
     $("engine").className = "engine " + (on ? "on" : "off");
@@ -755,7 +790,8 @@
     const on = !!(engine && engine.running);
     const elsewhere = !on && engine && !engine.here ? engine.pid + " on " + engine.host : "";
     const asked = requestsNow();
-    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.suggested.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit]);
+    const notices = campaign.outside_notices || [];
+    const wanted = JSON.stringify([on, elsewhere, blocked.map((agent) => [agent.name, agent.blocked]), asked.waiting.map((request) => [request.number, request.line]), asked.suggested.map((request) => [request.number, request.line]), asked.held, asked.passed, asked.limit, notices]);
     if (region.dataset.drawn === wanted) return;
     region.dataset.drawn = wanted;
     const active = document.activeElement;
@@ -798,6 +834,21 @@
       region.append(item);
     });
     if (blocked.length) region.append(make("div", "explain", "Retry gives the agent the same input again in a new turn. Release drops that input and ends any shared task the writer holds. Either way the turn that ended stays on record."));
+    notices.forEach((notice) => {
+      const item = make("div", "item");
+      const text = make("div", "text");
+      const changes = make("ul");
+      notice.changes.forEach((change) => changes.append(make("li", "", change)));
+      text.append(make("strong", "", "Outside-project notice " + notice.number),
+        document.createTextNode(" from " + notice.by + ", turn " + notice.turn), changes);
+      const seen = make("button", "", "Mark seen");
+      seen.dataset.agent = notice.by;
+      seen.dataset.action = "notice-seen-" + notice.number;
+      seen.setAttribute("aria-label", "Mark notice " + notice.number + " seen");
+      seen.addEventListener("click", () => recordAction("notice-seen", notice.number, seen, "said"));
+      item.append(text, seen);
+      region.append(item);
+    });
     // What agents asked for that only the operator can decide. The request itself, under its turn, has the buttons.
     asked.waiting.forEach((request) => {
       const item = make("div", "item");
@@ -905,11 +956,13 @@
       parts.push(agent.last_output ? "last output " + span(agent.last_output, campaign.time) + " ago" : "no output yet");
     } else if (agent.blocked) parts.push("turn " + agent.blocked.turn + " " + agent.blocked.outcome);
     else parts.push(plural(agent.turns, "turn"));
+    if (agent.status === "running") parts.push("now running: " + loadWords(agent.load));
     if (agent.queued) parts.push(plural(agent.queued, "input") + " queued");
     if (agent.stop_requested) parts.push("stop requested");
     if (agent.name !== selected && drafts.get(agent.name)) parts.push("text typed here and not sent");
     if (agent.provider) parts.push(agent.provider + ", " + agent.model);
     parts.push(agent.assigned);
+    if (agent.directory && agent.directory !== campaign.workspace && !agent.system) parts.push("copy at " + agent.directory);
     if (agent.renewal_due) parts.push("fresh session next turn, because " + agent.renewal_due);
     return parts.join(" · ");
   }
@@ -944,6 +997,59 @@
       setText(button.querySelector(".third"), agent.problem ? "Cannot run: " + agent.problem : "");
       button.setAttribute("aria-pressed", String(agent.name === selected));
     });
+  }
+
+  function drawTaskLimits() {
+    const limits = campaign.task_limits || [];
+    const box = $("task-limits");
+    const wanted = JSON.stringify(limits);
+    if (box.dataset.drawn === wanted) return;
+    box.dataset.drawn = wanted;
+    box.hidden = !limits.length;
+
+    const open = limits.filter((limit) => limit.state === "open");
+    const ended = limits.filter((limit) => limit.state !== "open");
+    setText($("task-limits-title"), "Open limits (" + open.length + ")");
+    $("task-limits-open").replaceChildren(...open.map(limitRow));
+    $("task-limits-history").hidden = !ended.length;
+    $("task-limits-ended").replaceChildren(...ended.map(limitRow));
+  }
+
+  function limitRow(limit) {
+    const row = make("div", "task");
+    row.append(
+      make("strong", "", "Limit " + limit.number),
+      make("span", "pill " + limit.state, limit.state),
+      make("p", "who", (limit.task ? "Task " + limit.task : "Campaign") + " · " + limit.by + " · " + limit.at),
+      make("p", "", limit.text)
+    );
+    if (limit.state === "open") {
+      const button = make("button", "", "Accept limit");
+      button.setAttribute("aria-label", "Accept limit " + limit.number);
+      button.addEventListener("click", () => recordAction("accept-limit", limit.number, button, "task-limits-title"));
+      row.append(button);
+    } else if (limit.closed) {
+      const closed = limit.closed;
+      row.append(make("p", "who", "Closed by " + closed.by + " in task " + closed.task + ", report " + closed.request + " · " + closed.at));
+    } else if (limit.accepted) {
+      row.append(make("p", "who", "Accepted by " + limit.accepted.by + " · " + limit.accepted.at));
+    }
+    return row;
+  }
+
+  async function recordAction(action, number, button, focus) {
+    const was = document.activeElement;
+    button.disabled = true;
+    try {
+      const result = await ask("/api/action", { action, request: number });
+      say(result.message);
+      await refresh();
+    } catch (error) {
+      say(error.message, true);
+    } finally {
+      button.disabled = false;
+      if (!button.isConnected && !movedSince(was)) $(focus).focus();
+    }
   }
 
   // The work agents gave each other, and how many messages hammer has passed between them.
@@ -1664,6 +1770,7 @@
     if (turn.call_count) summary.append(make("span", "when", plural(turn.call_count, "call")));
     const body = make("div", "body");
     const whole = () => ask("/api/turn?name=" + encodeURIComponent(agent) + "&turn=" + turn.number);
+    if (turn.outcome !== "running") body.append(make("p", "facts", "Peak job load: " + loadWords(turn.load_peak, true)));
     // The input's button is always there: however short the input, hammer gave the tool more than it.
     foldText(body, key + "/input", "Input", turn.input, "", {
       more: "Everything hammer sent",
@@ -1718,6 +1825,19 @@
     }
     details.append(summary, body);
     return details;
+  }
+
+  function oneDecimal(value) {
+    return String(Number(value.toFixed(1)));
+  }
+
+  function loadWords(figures, peak = false) {
+    if (!figures || Object.values(figures).every((value) => value === null)) return "not available";
+    const processes = figures.processes === null ? "processes not available" : figures.processes + (figures.processes === 1 ? " process" : " processes") + (peak ? " (sampled)" : "");
+    let processor = figures.cpu_percent === null ? "processor not available" : "processor " + oneDecimal(figures.cpu_percent) + "% of one core" + (peak ? " (sampled peak)" : "");
+    if (figures.cpu_seconds !== null) processor += " (" + figures.cpu_seconds.toFixed(1) + " s used)";
+    const memory = figures.memory_bytes === null ? "memory not available" : "memory " + oneDecimal(figures.memory_bytes / 1048576) + " MiB committed" + (peak ? " (OS peak)" : "");
+    return [processes, processor, memory].join(", ");
   }
 
   function queuedNode(item) {
@@ -1922,6 +2042,65 @@
     finally { shown.busy = false; }
   }
 
+  // The pair copies: each set's directory, branch and state, with the operator's actions on them.
+  let copiesShown = "";
+  const copiesSaid = (text, bad) => { $("copies-said").className = bad ? "bad" : ""; $("copies-said").textContent = text || ""; };
+  async function copyAction(change, button) {
+    button.disabled = true;
+    try { copiesSaid((await ask("/api/action", change)).message); copiesShown = ""; await refresh(); }
+    catch (error) { copiesSaid(error.message, true); }
+    finally { button.disabled = false; }
+  }
+  function enableButton(name, label) {
+    const button = make("button", null, label);
+    button.addEventListener("click", () => {
+      if (!$("copies-ack").checked) { copiesSaid("Tick the box first: creating a copy writes to the project's Git repository.", true); return; }
+      copyAction({ action: "copy-enable", set: name, acknowledge_git: true }, button);
+    });
+    return button;
+  }
+  function drawCopies() {
+    const data = campaign.copies, panel = $("copies");
+    panel.hidden = !data.sets.length;
+    const key = JSON.stringify(data);
+    if (panel.hidden || key === copiesShown) return;
+    copiesShown = key;
+    const list = $("copies-list");
+    list.replaceChildren();
+    const byName = new Map(data.pairs.map((item) => [item.set, item]));
+    data.sets.forEach((name) => {
+      const item = byName.get(name), row = make("p", "row");
+      if (!item || item.state === "removed") {
+        row.append(make("span", null, "Pair set " + name + ": works in the original project. "));
+        if (item) row.append(make("span", "hint", "Its branch " + item.branch + " is kept. "));
+        row.append(enableButton(name, "Give this pair its own copy"));
+      } else {
+        const on = item.active !== false;
+        row.append(make("span", null, "Pair set " + name + " (" + (on ? item.state : "disabled") + "): " + item.directory + " on branch " + item.branch + ". "));
+        if (on) {
+          const off = make("button", null, "Back to the original project");
+          off.addEventListener("click", () => copyAction({ action: "copy-disable", set: name }, off));
+          row.append(off);
+        } else {
+          row.append(enableButton(name, "Use this pair's copy again"));
+        }
+        const gone = make("button", null, "Remove the copy");
+        gone.addEventListener("click", () => copyAction({ action: "copy-remove", set: name }, gone));
+        row.append(" ", gone);
+      }
+      list.append(row);
+    });
+    if (data.integration && data.integration.state === "ready") {
+      list.append(make("p", null, "Integration copy, where you check the joined result: " + data.integration.directory + " on branch " + data.integration.branch + "."));
+    }
+  }
+  $("copies-enable").addEventListener("click", () => {
+    if (!$("copies-ack").checked) { copiesSaid("Tick the box first: creating a copy writes to the project's Git repository.", true); return; }
+    copyAction({ action: "copy-enable", set: "", acknowledge_git: true }, $("copies-enable"));
+  });
+  $("copies-disable").addEventListener("click", () => copyAction({ action: "copy-disable", set: "" }, $("copies-disable")));
+  $("copies-join").addEventListener("click", () => copyAction({ action: "copy-join" }, $("copies-join")));
+
   async function refresh() {
     let latest;
     try {
@@ -1946,7 +2125,9 @@
     drawStart();
     drawHeader();
     drawAgents();
+    drawCopies();
     drawWork();
+    drawTaskLimits();
     drawAdding();
     drawSteer();
     await refreshTurns();

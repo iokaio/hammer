@@ -48,8 +48,8 @@ You need:
 | The `src/hammer` folder | `python -m hammer`, from the folder that contains `hammer` |
 | hammer installed with `pip` | `hammer` |
 
-Download `hammer.pyz` from
-[release 9000.42.1](https://github.com/iokaio/hammer/releases/tag/9000.42.1).
+Download `hammer.pyz` from [hammer.ioka.io](https://hammer.ioka.io) or the
+[latest release](https://github.com/iokaio/hammer/releases/latest).
 To make the file yourself on a machine that has this repository, run
 `python tools/build_pyz.py`. It writes `dist/hammer.pyz`, which you copy to
 the other machine.
@@ -240,7 +240,7 @@ The other everyday commands follow the same pattern:
 | --- | --- |
 | Read the latest turn's input, calls to hammer, outcome and reply | `hammer show` |
 | List every turn and the input that waits | `hammer show --list` |
-| See what each agent is doing and whether an engine is running | `hammer status` |
+| See what each agent is doing, its live load and whether an engine is running | `hammer status` |
 | Queue input without running it | `hammer send "..."` |
 | Take queued input back | `hammer withdraw` |
 | End the turn that is running | `hammer stop` |
@@ -252,6 +252,29 @@ When the campaign has several agents, name the one you mean:
 `hammer ask "..." --to checker`, `hammer show checker`. When you are in
 another directory, name the campaign: `--campaign notes`. hammer never
 picks one of several for you; it lists them and stops.
+
+### Reading turn load
+
+On Windows, the running agent's card and `hammer status` show processes in
+the turn's job, processor use and committed memory. The page header and
+status command also show the total for all running turns. Processor use is
+averaged between samples about two seconds apart. One fully used core is
+100%, so a busy turn can exceed 100%. The seconds used include CPU time from
+job members that have already exited. Memory sums the sampled private
+commit of live members, in MiB. Work in WSL, a service or an existing
+build server outside the job falls outside these figures.
+
+A figure is **not available** if hammer has no fresh, readable measurement.
+The processor rate needs two samples, and the live memory reading needs
+a readable, stable set of at most 1,024 job members. A campaign total for a
+figure needs a reading from every running turn. Linux and macOS show load
+as unavailable.
+
+Open a finished turn in **Turns** or use `hammer agent show NAME AGENT`.
+The record keeps the highest sampled process count and processor rate, the
+job's peak committed memory and the cumulative processor seconds through
+the final reading. Brief bursts can fall between samples of count and rate.
+Turns recorded before this feature show their other details as usual.
 
 ## Step by step
 
@@ -574,10 +597,11 @@ request work either way.
 | --- | --- | --- | --- |
 | `add-agent` | A new agent with a name and a role | A coordinator | Waits for you to approve or decline |
 | `assign` | Work for an agent, a pair or the next free peer writer | A coordinator | Queues named work or adds a shared task to the list. Each task owes a report. |
-| `report` | The outcome of a task | Any agent | Queues it for whoever gave the task |
+| `report` | The outcome of a task, with any new or resolved limits | The agent holding the task | Relays the report and records the limits |
 | `ask` | A question for an agent or for you | Any agent | Queues it for the agent, or waits for your answer |
 | `answer` | The answer to another agent's question | Any agent | Queues it for the agent that asked |
 | `note` | A decision and its reason | Any agent | Adds it to the agent's own ledger |
+| `limit` | A gap, risk, missing check or deferral | A coordinator | Records an open limit |
 
 When asking for a pair, you can name the tools and models in ordinary
 words. The coordinator can look up model names or read them in the guide
@@ -716,13 +740,106 @@ and passes the reviewer's changes back, for up to three rounds. When the
 reviewer agrees the task is done; after three rounds without agreement
 both positions go to whoever gave the task.
 
+The reviewer questions the task as well as the implementation. When a
+problem needs a change to the task, the reviewer asks the agent who gave it.
+A blocked report can stop the task in the first round and explain why.
+
 ```sh
 hammer agent add notes writer --role peer-writer --set default
 hammer agent add notes reviewer --role peer-reviewer --set default
 ```
 
-All agents work in the one workspace, so a coordinator is told to give
-writers work on different files.
+Give concurrent writers different files when they share a workspace.
+With Git, the operator can give each pair its own copy.
+
+#### Give pairs separate copies
+
+Open **Copies** on the campaign page. Read and accept the notice that
+Git will add worktree and branch records in the repository's common Git
+directory. Choose **Give this pair its own copy** beside a set, or
+**Give every pair its own copy** to enable each set in the campaign
+today. New sets can be enabled when you add them.
+
+```sh
+hammer copy enable notes --acknowledge-git
+hammer copy enable notes --pair docs --acknowledge-git
+hammer copy list notes
+```
+
+Use the root of a Git repository with a commit and a hammer home outside
+that workspace. A Git worktree can be the original project. hammer
+refuses a dirty checkout, a folder within a repository, and projects
+with submodules. Each worktree starts from a commit. Set up any build
+files or dependencies you need in the copy, since ignored untracked
+files stay in the original. Give the pair a named assignment with
+`pair: SET`. Shared work still goes to free writers based in the original
+workspace.
+
+The writer and reviewer share a directory and branch, which the page,
+`hammer status` and the coordinator's brief show. A turn's brief treats
+the original checkout and other copies as outside its project. Directory
+changes start fresh tool sessions. Copies keep relative file edits
+separate. The AI tool still enforces the campaign's selected access mode,
+including any trust prompts. Run heavy builds and test suites one at a
+time and watch the campaign load as pairs overlap.
+
+Have each writer commit the intended files on the pair's branch and
+complete its review. Select **Join the committed work** or run
+`hammer copy join notes`. Run your project check from the integration
+checkout the command or page gives you. When that check passes, merge the
+reported integration branch into your own branch. You control that last
+step. If Git reports a conflict, resolve and commit it in the integration
+checkout or run `git merge --abort` there. Then run the join again to
+include any remaining pair results and check the combined work.
+
+Choose **Back to the original project** beside a pair or run
+`hammer copy disable notes --pair docs`. Omit `--pair` to disable all
+current copies. Disabling keeps the files and branch for later use.
+Complete affected tasks and settle pending turns before switching.
+Choose **Remove the copy** or run `hammer copy remove notes --pair docs`
+when the checkout is clean, including ignored files, and its work has
+been joined. Removal keeps the Git branch and past turn records.
+
+If creation stops, repeat the enable command for that set. hammer can
+finish a completed checkout or retry if Git left no branch or checkout.
+It refuses ambiguous partial state and keeps the remaining files and
+refs for inspection. If Windows or Git refuses the path length, choose
+a shorter hammer home or campaign name. A copy removed by hand needs its recorded
+worktree restored before a refused turn can be retried.
+
+#### Open limits
+
+Writers and reviewers can list what is missing, unsafe, untested or deferred
+in a report. A coordinator can file a limit directly for a task or for the
+campaign. hammer assigns each limit a number and records who reported it,
+when and on which task.
+
+Open **Open limits** under Agents on the page, or run `hammer limit list notes`.
+A later task closes a limit by number in the completed report. For a pair, the
+reviewer includes the number when agreeing. If you accept the gap, press
+**Accept limit** or run `hammer limit accept notes N` with its number. **Limit
+history** and `hammer limit list notes --all` include closed and accepted
+limits and their dispositions.
+
+#### Outside-change notices
+
+If an agent reports a change outside the project in a report, question or
+standalone disclosure, the notice appears at the top of the campaign page.
+Read it there or run `hammer notice list notes`. Press **Mark seen** or run
+`hammer notice seen notes N` to remove it from the unread list. Use
+`hammer notice list notes --all` to see it again. Answering a question
+leaves its notice unread until you mark it seen.
+
+Every turn's brief gives a scratch folder within the hammer home for
+temporary files. Agents are told to use it and to leave existing files
+outside the project alone. hammer keeps each scratch folder with its turn
+and never deletes it. Run `hammer scratch list notes` to see the bytes each
+folder holds and the total, or add `--json`. The command changes nothing. It
+does not follow links out of a scratch folder and says so when something could
+not be measured. Turns from before scratch folders have none and are not
+listed. You may delete a folder's files yourself when you no longer need
+them. With full access, hammer cannot prevent an
+outside change or know about one the agent does not report.
 
 #### Shared tasks
 
@@ -1257,7 +1374,7 @@ tried.
 
 - `hammer --help`, `hammer COMMAND --help` and
   `hammer COMMAND ACTION --help` explain every command.
-  `hammer --version` prints `HAL 9000.42.1`; the pages show the same.
+  `hammer --version` prints `HAL 9000.42.2`; the pages show the same.
 - [How hammer works](how-it-works.md) explains what happens in a turn, what
   hammer refuses, how sessions are renewed and what the page shows.
 - [Compatibility](compatibility.rst) records which tool versions each

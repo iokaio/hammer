@@ -3,6 +3,31 @@
 What changed in hammer, newest first. The version stays `9000.42.N` for
 good: each release adds one to the last number.
 
+## 9000.42.2, 2027-01-01
+
+What the first pair run on a real project showed was missing.
+
+- On Windows, the page and `hammer status` show the load of running turns
+  by agent and for the campaign. The page and `hammer agent show` show the
+  peak recorded with a finished turn.
+- Reports can carry numbered open limits. A coordinator can record a limit
+  directly. Limits stay open until a later task closes them or the operator
+  accepts them. The page and `hammer limit list` keep their history available.
+- Reviewers check the task itself and raise flaws with whoever gave it.
+  Coordinator assignments name the failure cases that matter.
+- Turns have a scratch folder. Agents can disclose changes outside the
+  project in reports, questions or standalone notices that stay visible
+  until the operator marks them seen. `hammer scratch list` shows what the
+  scratch folders keep; hammer never deletes them.
+- Operators can give each pair a Git worktree under the hammer home,
+  run pairs side by side and join their commits in a separate checkout
+  for testing. The page and `hammer copy` manage copies, and status and
+  briefs show which directory each agent works in.
+- `hammer doctor` and `hammer providers --probe` now show the tool's version even when a warning comes first.
+- GitHub Actions builds and tests `hammer.pyz` and publishes each release.
+  [hammer.ioka.io](https://hammer.ioka.io) says what hammer is and how to
+  download and run it.
+
 ## 9000.42.1, 2027-01-01
 
 The first release.

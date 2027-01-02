@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hammer: run AI command-line tools as a team</title>
+<meta name="description" content="hammer runs the AI command-line tools you already have as a team of agents. One Python file, no other dependencies, open source.">
+<link rel="canonical" href="https://hammer.ioka.io/">
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --ink: #1a2030; --soft: #505a6c; --line: #c9cfdb; --bg: #f2f4f8; --card: #fff; --bar: #1a2030; --accent: #1b55b0; --accent-ink: #fff; --warn: #fff3d1; --warn-line: #7d5a00; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e8ebf1; --soft: #aab2c2; --line: #3a4252; --bg: #151922; --card: #1f2531; --bar: #0d1017; --accent: #8ab8ff; --accent-ink: #0d1017; --warn: #3a300f; --warn-line: #ffd27a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1.0625rem/1.6 system-ui, "Segoe UI", sans-serif; }
+  header { background: var(--bar); color: #fff; padding: 3.5rem 1.25rem; }
+  header > div { max-width: 50rem; margin: 0 auto; }
+  main, footer { max-width: 52.5rem; margin: 0 auto; }
+  main, footer { padding: 0 1.25rem; }
+  h1 { font-size: 2.5rem; line-height: 1.15; margin: 0 0 1rem; }
+  h2 { font-size: 1.5rem; margin: 3rem 0 .75rem; }
+  header p { font-size: 1.2rem; margin: 0 0 1.75rem; max-width: 40rem; }
+  a { color: var(--accent); }
+  .actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .button { display: inline-block; padding: .7rem 1.25rem; border: 2px solid #8ab8ff; border-radius: .4rem; background: #8ab8ff; color: #0d1017; font-weight: 600; text-decoration: none; }
+  .button.plain { background: transparent; color: #fff; }
+  a:focus-visible, pre:focus-visible { outline: 3px solid #e0792b; outline-offset: 3px; }
+  pre { overflow-x: auto; padding: .9rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .4rem; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: .95em; overflow-wrap: anywhere; }
+  pre code { overflow-wrap: normal; }
+  .warning { background: var(--warn); border-left: .3rem solid var(--warn-line); padding: .9rem 1.1rem; margin: 1.5rem 0; }
+  .warning p { margin: 0; }
+  figure { margin: 2rem 0; }
+  img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .4rem; }
+  figcaption { color: var(--soft); font-size: .95rem; margin-top: .5rem; }
+  li { margin: .4rem 0; }
+  footer { color: var(--soft); border-top: 1px solid var(--line); margin-top: 3.5rem; padding-top: 1.25rem; padding-bottom: 2.5rem; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>hammer</h1>
+    <p>Run the AI command-line tools you already have as a team. Give a coordinator a goal, approve the agents it asks for, and follow every turn in your browser.</p>
+    <div class="actions">
+      <a class="button" href="https://github.com/iokaio/hammer/releases/latest/download/hammer.pyz">Download hammer.pyz</a>
+      <a class="button plain" href="https://github.com/iokaio/hammer">Read the code on GitHub</a>
+    </div>
+  </div>
+</header>
+<main>
+  <h2>What it is</h2>
+  <p>hammer is one Python file. It starts tools such as Codex, GitHub Copilot CLI, Claude Code, Antigravity and Grok, gives each agent its work one turn at a time, and keeps a record of what was asked, what the tool did and what it replied.</p>
+  <ul>
+    <li><strong>Pairs:</strong> one agent writes, another reviews, and the work goes back and forth for up to three rounds.</li>
+    <li><strong>You decide:</strong> approve new agents, answer their questions, send more instructions or stop a turn.</li>
+    <li><strong>Your records:</strong> everything hammer keeps is in one folder beside the file, on your machine.</li>
+    <li><strong>Nothing else to install:</strong> hammer uses only Python's standard library.</li>
+  </ul>
+  <figure>
+    <img src="screenshot.png" alt="hammer's page for a campaign, with requests from agents waiting for the operator's answer" width="1500" height="1250">
+    <figcaption>hammer's page during a demonstration with invented data.</figcaption>
+  </figure>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>Python 3.12 or later.</li>
+    <li>At least one of the AI tools above, installed and signed in. hammer does not install a tool or hold its password.</li>
+    <li>Windows. That is where hammer has been tested, with Python 3.12 and 3.13. It has never been run on a Mac, and Linux is unverified.</li>
+  </ul>
+
+  <h2>Download it</h2>
+  <p>Get <a href="https://github.com/iokaio/hammer/releases/latest/download/hammer.pyz"><code>hammer.pyz</code></a> and put it in a folder of its own, outside your project. Or do both in PowerShell:</p>
+  <pre tabindex="0"><code>mkdir C:\tools\hammer
+cd C:\tools\hammer
+curl.exe -LO https://github.com/iokaio/hammer/releases/latest/download/hammer.pyz</code></pre>
+  <p>The <a href="https://github.com/iokaio/hammer/releases/latest">release page</a> lists what changed and the file's SHA-256 digest. To check your copy, compare that with:</p>
+  <pre tabindex="0"><code>Get-FileHash C:\tools\hammer\hammer.pyz</code></pre>
+
+  <h2>Run it</h2>
+  <pre tabindex="0"><code>python C:\tools\hammer\hammer.pyz</code></pre>
+  <p>A page opens in your browser. Choose the folder the agents will work in, check <strong>Agent access</strong>, and start a campaign. Choose <strong>Tutorial</strong> on the page for a guided first project. Press Ctrl+C in the terminal to stop hammer.</p>
+  <div class="warning">
+    <p><strong>New campaigns give agents full access.</strong> They can run commands and change or delete files anywhere your account can, without asking. Choose <strong>Restricted</strong> before you start a campaign to keep each tool's own permission rules.</p>
+  </div>
+
+  <h2>Look before you run it</h2>
+  <p>A program that gives AI agents access to your machine deserves a careful look. All of hammer's code is public, and you can check it before you trust it:</p>
+  <ul>
+    <li><a href="https://github.com/iokaio/hammer/tree/main/src/hammer">Read the source</a>. It has no third-party packages to follow.</li>
+    <li><a href="https://github.com/iokaio/hammer/blob/main/SECURITY.md">See what hammer protects</a>, and what it does not.</li>
+    <li><a href="https://github.com/iokaio/hammer/blob/main/docs/compatibility.rst">See what has been checked</a>, on which versions, and what has not.</li>
+    <li><a href="https://github.com/iokaio/hammer/actions/workflows/build.yml">See the builds and test runs</a> on GitHub.</li>
+    <li>Build the file yourself: get the <a href="https://github.com/iokaio/hammer">repository</a> and run <code>python tools/build_pyz.py</code>.</li>
+  </ul>
+  <p>The <a href="https://github.com/iokaio/hammer/blob/main/docs/how-to-use.md">full guide</a> covers everything else. If something is wrong or unclear, <a href="https://github.com/iokaio/hammer/issues">open an issue</a>.</p>
+</main>
+<footer>
+  <p>hammer is open source under the <a href="https://github.com/iokaio/hammer/blob/main/LICENSE">Apache 2.0 licence</a>.</p>
+</footer>
+</body>
+</html>
