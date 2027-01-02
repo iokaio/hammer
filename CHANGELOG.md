@@ -23,6 +23,7 @@ What the first pair run on a real project showed was missing.
   run pairs side by side and join their commits in a separate checkout
   for testing. The page and `hammer copy` manage copies, and status and
   briefs show which directory each agent works in.
+- `hammer doctor` and `hammer providers --probe` now show the tool's version even when a warning comes first.
 
 ## 9000.42.1, 2027-01-01
 

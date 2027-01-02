@@ -744,6 +744,17 @@ the WSL launchers. The Linux worker's one CPU second and 128 MiB
 allocation were outside the job. Native Linux and macOS hammer runs
 were not tested and have no load collector.
 
+The page's 9000.42.2 panels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Edge 159.0.4402.78 on Windows 11 showed the open limits with their
+history and accepted one. It showed two outside-change notices beside a
+pending question, and marking the question's notice seen left the
+question pending. The Copies panel refused to make a copy until the Git
+acknowledgement was ticked, then made one for the chosen pair only. These
+checks used stand-in agents and invented data. Other browser engines and
+accessibility tools were not checked for these panels.
+
 Model names
 ~~~~~~~~~~~
 
